@@ -842,7 +842,10 @@ app.get('/api/profile-update-sheet',auth,roles('admin','master_admin'),(req,res)
 app.post('/api/staff',auth,roles('admin','master_admin','field_officer','officer','supervisor'),(req,res)=>{
   const x=req.body||{};
   const role=['admin','field_officer','officer','supervisor','guard'].includes(x.role)?x.role:null;
-  if(!role || !x.name || !x.staff_id || !x.password) return res.status(400).json({error:'Role, name, Staff ID and password are required'});
+  const name=String(x.name||'').trim();
+  const staffId=String(x.staff_id||'').trim();
+  const password=String(x.password||'');
+  if(!role || !name || !staffId || !password) return res.status(400).json({error:'Role, name, Staff ID and password are required'});
   if(role==='admin' && req.user.role!=='master_admin') return res.status(403).json({error:'Only Master Admin can create a new Admin'});
   const createTargets={master_admin:['admin','field_officer','officer','supervisor','guard'],admin:['field_officer','officer','supervisor','guard'],field_officer:['supervisor'],officer:[],supervisor:['guard'],guard:[]};
   if(!createTargets[req.user.role]?.includes(role)) return res.status(403).json({error:`${req.user.role} cannot create ${role}`});
@@ -850,14 +853,18 @@ app.post('/api/staff',auth,roles('admin','master_admin','field_officer','officer
   // Admin is the required parent for both Field Officer and Officer. Officer is a separate operational role; it does not create Supervisor.
   const location=String(x.location_code||'').trim(), parent=['admin','field_officer','officer'].includes(role) ? (role==='admin' ? 'adi123' : String(x.parent_id||'').trim()) : String(x.parent_id||'').trim();
   const finish=()=>{
-    bcrypt.hash(String(x.password),12,(he,hashed)=>{
+    get('SELECT id FROM staff WHERE staff_id=?',[staffId],(duplicateError,existing)=>{
+      if(duplicateError)return res.status(500).json({error:duplicateError.message});
+      if(existing)return res.status(409).json({error:'This Staff ID already exists'});
+      bcrypt.hash(password,12,(he,hashed)=>{
       if(he)return res.status(500).json({error:'Password setup failed'});
-      run(`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
-        [role,x.name,x.staff_id,hashed,x.post||role,x.salary||0,location,parent,x.dob||'',x.department||'',x.contact_number||'',x.dp||'',
-         x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||''],res,row=>{
-          audit(req.user,'STAFF_CREATED',x.staff_id,`${role} ${x.name} created`);
+      run(`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [role,name,staffId,hashed,x.post||role,Number.isFinite(Number(x.salary))?Number(x.salary):0,location,parent,x.dob||'',x.department||'',x.contact_number||'',x.dp||'',
+         x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||'',0],res,row=>{
+          audit(req.user,'STAFF_CREATED',staffId,`${role} ${name} created`);
           res.status(201).json({id:row.lastID,message:'Staff created'});
         });
+      });
     });
   };
   const validateLocation=(next)=>{
@@ -870,7 +877,7 @@ app.post('/api/staff',auth,roles('admin','master_admin','field_officer','officer
     });
   };
   validateLocation(()=>{
-    if(role==='field_officer' || role==='officer')return get('SELECT role FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='admin')return res.status(400).json({error:`${role==='field_officer'?'Field Officer':'Officer'} Parent ID must be an Admin ID`});finish();});
+    if(role==='field_officer' || role==='officer')return get('SELECT role FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||!['admin','master_admin'].includes(p.role))return res.status(400).json({error:`${role==='field_officer'?'Field Officer':'Officer'} Parent ID must be an Admin or Master Admin ID`});finish();});
     if(role==='supervisor')return get('SELECT role FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='field_officer')return res.status(400).json({error:'Supervisor Parent ID must be a Field Officer ID'});finish();});
     if(role==='guard')return get('SELECT role,location_code FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='supervisor')return res.status(400).json({error:'Guard Parent ID must be a Supervisor ID'});if(p.location_code!==location)return res.status(400).json({error:'Guard location must match the Supervisor location'});finish();});
     finish();
