@@ -1,0 +1,22 @@
+SNDF MANAGEMENT - TESTING DEPLOYMENT
+
+1. Extract this ZIP on your computer.
+2. Create a NEW PRIVATE GitHub repository named sndf-management-testing.
+3. Open the extracted SNDF_SELF_ATTENDANCE_FIXED folder and upload its CONTENTS to the repository root (not the outer folder itself).
+4. On Railway choose New Project > Deploy from GitHub Repo > sndf-management-testing.
+5. Set Start Command to: npm start
+   Build command: npm install
+6. Before first deployment, add Railway Variables:
+   NODE_ENV=production
+   ADMIN_NAME=SNDF Testing Admin
+   ADMIN_PASSWORD=<create a strong password of at least 12 characters>
+   AUTH_TOKEN_SECRET=<random secret at least 32 characters>
+7. For SQLite persistence, add a Railway Volume and mount it at /app/data.
+8. Generate a public domain in Railway Settings > Networking.
+
+IMPORTANT:
+- This package intentionally excludes node_modules, database files, generated authentication secrets, and live/demo database contents.
+- Railway will install dependencies from package.json.
+- A fresh testing database will be created. Do not connect this test service to your production database or production volume.
+- Keep the GitHub repository Private. Never upload .env files, passwords, tokens, or real employee data.
+- The package is prepared from the uploaded project; it has not been deployed or tested on your Railway account.
