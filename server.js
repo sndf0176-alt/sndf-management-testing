@@ -1,0 +1,3195 @@
+// =====================================================
+// SNDF MANAGEMENT | JAVASCRIPT SECTIONS
+// File-level guide: keep each feature inside its marked section.
+// =====================================================
+// SNDF Security Services - role based Node.js + SQLite backend
+const express = require('express');
+const cors = require('cors');
+const sqlite3 = require('sqlite3').verbose();
+const path = require('path');
+const fs = require('fs');
+const {deflateRawSync} = require('zlib');
+const bcrypt = require('bcryptjs');
+const PDFDocument = require('pdfkit');
+const webpush = require('web-push');
+const crypto = require('crypto');
+const {getLocalDate, isIsoDateOnOrAfter, parseTimeMinutes} = require('./point-monitoring-time');
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const frontendPath = __dirname;
+// Railway persistent storage: when a Volume is attached, Railway exposes its mount
+// path through RAILWAY_VOLUME_MOUNT_PATH. Locally, the database stays beside server.js.
+const dataDir = process.env.HOSTINGER_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DB_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = path.join(dataDir, 'sndf.db');
+console.log(`SNDF SQLite database: ${dbPath}`);
+const db = new sqlite3.Database(dbPath);
+
+db.configure('busyTimeout', 5000);
+
+function loadAuthTokenSecret(){
+  const configured=String(process.env.AUTH_TOKEN_SECRET||'');
+  if(configured){
+    if(Buffer.byteLength(configured,'utf8')<32)throw new Error('AUTH_TOKEN_SECRET must be at least 32 bytes');
+    return configured;
+  }
+  const secretPath=path.join(dataDir,'auth-token-secret');
+  try{
+    if(fs.existsSync(secretPath)){
+      const saved=fs.readFileSync(secretPath,'utf8').trim();
+      if(Buffer.byteLength(saved,'utf8')>=32)return saved;
+      throw new Error('Persisted auth token secret is too short');
+    }
+    const secret=crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretPath,secret,{flag:'wx',mode:0o600});
+    return secret;
+  }catch(error){
+    if(error.code==='EEXIST')return fs.readFileSync(secretPath,'utf8').trim();
+    throw new Error(`Authentication token secret could not be loaded: ${error.message}`);
+  }
+}
+const AUTH_TOKEN_SECRET=loadAuthTokenSecret();
+const AUTH_TOKEN_TTL_SECONDS=12*60*60;
+function signAuthToken(user){
+  const now=Math.floor(Date.now()/1000);
+  const payload=Buffer.from(JSON.stringify({
+    staff_id:user.staff_id,role:user.role,iat:now,exp:now+AUTH_TOKEN_TTL_SECONDS
+  })).toString('base64url');
+  const signature=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+function verifyAuthToken(req){
+  const header=String(req.get('authorization')||'');
+  const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(header);
+  if(!match)return null;
+  const [payload,signature]=match[1].split('.');
+  const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
+  let actual;
+  try{actual=Buffer.from(signature,'base64url');}catch(error){return null;}
+  if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))return null;
+  try{
+    const claims=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'));
+    if(typeof claims.staff_id!=='string'||typeof claims.role!=='string'||
+      !Number.isInteger(claims.exp)||claims.exp<=Math.floor(Date.now()/1000))return null;
+    return claims;
+  }catch(error){return null;}
+}
+
+app.use(cors());
+app.use(express.json({limit:'12mb'}));
+app.use(express.urlencoded({extended:true}));
+app.use(express.static(frontendPath));
+
+// Simple deployment diagnostics (does not expose database credentials).
+app.get('/api/deployment', (req,res)=>res.json({
+  service:'SNDF backend',
+  storage: process.env.RAILWAY_VOLUME_MOUNT_PATH ? 'railway-volume' : 'local',
+  database: path.basename(dbPath)
+}));
+
+// =====================================================
+
+// SECTION: FUNCTION all
+
+// =====================================================
+
+function all(sql, params, res){ db.all(sql, params || [], (err, rows)=> err ? res.status(500).json({error:err.message}) : res.json(rows)); }
+
+// END SECTION: FUNCTION all
+
+// =====================================================
+// SECTION: FUNCTION run
+// =====================================================
+function run(sql, params, res, success){ db.run(sql, params || [], function(err){ if(err) return res.status(500).json({error:err.message}); success(this); }); }
+// END SECTION: FUNCTION run
+
+// =====================================================
+// SECTION: FUNCTION get
+// =====================================================
+function get(sql, params, cb){ db.get(sql, params || [], cb); }
+// END SECTION: FUNCTION get
+
+
+const columns = {
+  staff: [
+    ['post','TEXT'],['salary','REAL DEFAULT 0'],['location_code','TEXT'],['parent_id','TEXT'],
+    ['status',"TEXT DEFAULT 'active'"],['suspended_until','TEXT'],['suspension_reason','TEXT'],
+    ['dob','TEXT'],['department','TEXT'],['contact_number','TEXT'],['dp','TEXT'],
+    ['age','INTEGER'],['height','REAL'],['weight','REAL'],['blood_group','TEXT'],['qualification','TEXT'],
+    ['physical_level','TEXT'],['medical_level','TEXT'],['skills','TEXT'],['police_verification','TEXT'],
+    ['driving_license','TEXT'],['training_details','TEXT'],['work_experience','TEXT'],
+    ['photo_front','TEXT'],['photo_back','TEXT'],['photo_left','TEXT'],['photo_right','TEXT'],['is_reliever','INTEGER DEFAULT 0'],['reliever_parent_id','TEXT'],
+    ['reliever_until','TEXT'],['reliever_original_location_code','TEXT']
+  ],
+  attendance: [['photo','TEXT'],['location','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
+  fines: [], notices: [], help_requests: [], point_transfer_requests: []
+};
+
+// Ensure the permanent Master Admin exists before accepting login requests.
+// Existing Master Admin passwords are preserved; use `npm run reset-local-demo`
+// to reset local test credentials without changing production accounts.
+function ensureMasterAdmin(done) {
+  db.get("SELECT id,role FROM staff WHERE staff_id='adi123' LIMIT 1", (err, row) => {
+    if (err) return done(err);
+    if (row && row.role === 'master_admin') return done(null);
+    const isProduction=process.env.NODE_ENV==='production'||Boolean(process.env.RAILWAY_SERVICE_ID);
+    const configuredPassword=String(process.env.ADMIN_PASSWORD||'');
+    if(isProduction&&configuredPassword.length<12)return done(new Error('Set ADMIN_PASSWORD to at least 12 characters before starting a fresh production database'));
+    const password=configuredPassword||'sndf1234';
+    const name=String(process.env.ADMIN_NAME||'SNDF Master Admin').trim()||'SNDF Master Admin';
+    bcrypt.hash(password, 12, (hashErr, hashedPassword) => {
+      if (hashErr) return done(hashErr);
+      db.run(
+        `INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,department,status)
+         VALUES('master_admin',?,'adi123',?,'Master Admin',0,'','','Management','active')
+         ON CONFLICT(staff_id) DO UPDATE SET role='master_admin',post='Master Admin',
+           name=excluded.name,password=excluded.password,status='active'`,
+        [name,hashedPassword],
+        (writeErr) => {
+          if (writeErr) return done(writeErr);
+          console.log('Master Admin account initialized: adi123');
+          done(null);
+        }
+      );
+    });
+  });
+}
+
+db.serialize(()=>{
+  db.run(`CREATE TABLE IF NOT EXISTS staff (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, name TEXT NOT NULL,
+    staff_id TEXT UNIQUE NOT NULL, password TEXT NOT NULL, post TEXT, salary REAL DEFAULT 0,
+    location_code TEXT, parent_id TEXT, status TEXT DEFAULT 'active', suspended_until TEXT,
+    suspension_reason TEXT, dob TEXT, department TEXT, contact_number TEXT, dp TEXT,
+    age INTEGER, height REAL, weight REAL, blood_group TEXT, qualification TEXT,
+    physical_level TEXT, medical_level TEXT, skills TEXT, police_verification TEXT,
+    driving_license TEXT, training_details TEXT, work_experience TEXT,
+    photo_front TEXT, photo_back TEXT, photo_left TEXT, photo_right TEXT,
+    is_reliever INTEGER DEFAULT 0, reliever_parent_id TEXT,
+    reliever_until TEXT, reliever_original_location_code TEXT
+  )`);
+  columns.staff.forEach(([c,t])=>db.run(`ALTER TABLE staff ADD COLUMN ${c} ${t}`,()=>{}));
+
+  db.run(`CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT,
+    location TEXT, shift TEXT, duty_hours INTEGER DEFAULT 12, check_in TEXT, check_in_at TEXT, check_out TEXT, hours_worked REAL DEFAULT 0,
+    attendance_status TEXT DEFAULT 'Present'
+  )`);
+  columns.attendance.forEach(([c,t])=>db.run(`ALTER TABLE attendance ADD COLUMN ${c} ${t}`,()=>{}));
+
+  db.run(`CREATE TABLE IF NOT EXISTS fines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guard_id TEXT, reason TEXT, amount REAL,
+    issued_by TEXT, created_at TEXT
+  )`);
+  db.run("ALTER TABLE fines ADD COLUMN photo TEXT DEFAULT ''",()=>{});
+  db.run(`CREATE TABLE IF NOT EXISTS advances (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, amount REAL NOT NULL,
+    note TEXT, given_by TEXT, created_at TEXT
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, amount REAL NOT NULL,
+    paid_by TEXT NOT NULL, paid_at TEXT NOT NULL, note TEXT, payroll_period TEXT
+  )`);
+  db.run("ALTER TABLE payments ADD COLUMN payroll_period TEXT",()=>{});
+  db.run("UPDATE payments SET payroll_period=substr(paid_at,1,7) WHERE payroll_period IS NULL OR payroll_period=''",()=>{});
+  db.run('CREATE INDEX IF NOT EXISTS idx_payments_staff_period ON payments(staff_id,payroll_period)');
+  db.run(`CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, title TEXT NOT NULL,
+    message TEXT NOT NULL, type TEXT DEFAULT 'info', is_read INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_notifications_staff ON notifications(staff_id,is_read)`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, from_role TEXT, to_role TEXT, message TEXT,
+    reply TEXT, created_at TEXT
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS help_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, from_role TEXT, message TEXT, response TEXT,
+    created_at TEXT
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS suspension_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, staff_name TEXT, staff_role TEXT,
+    reason TEXT, suspended_until TEXT, created_at TEXT
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS point_transfer_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, staff_name TEXT NOT NULL, staff_role TEXT NOT NULL,
+    from_location TEXT, to_location TEXT NOT NULL, reason TEXT, status TEXT DEFAULT 'Pending',
+    requested_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by TEXT
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT, actor_role TEXT,
+    action TEXT NOT NULL, target_id TEXT, details TEXT, created_at TEXT NOT NULL
+  )`);
+  // HOURLY POINT UPDATES - mandatory during Night Shift for Guard/Supervisor.
+  db.run(`CREATE TABLE IF NOT EXISTS point_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+    location_code TEXT, location TEXT NOT NULL, photo TEXT NOT NULL, shift TEXT NOT NULL,
+    captured_at TEXT NOT NULL, status TEXT DEFAULT 'On Time', attendance_id INTEGER
+  )`);
+  
+// WEB PUSH - one or more browser subscriptions per staff member.
+  db.run(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL, auth TEXT NOT NULL, user_agent TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS point_push_state (
+    staff_id TEXT NOT NULL, attendance_id INTEGER NOT NULL, due_at TEXT NOT NULL, last_sent_at TEXT,
+    PRIMARY KEY(staff_id, attendance_id, due_at)
+  )`);
+  // TASK MANAGEMENT - hierarchical task assignment and progress/report history.
+  db.run(`CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL, description TEXT, priority TEXT DEFAULT 'Normal',
+    created_by TEXT NOT NULL, created_by_role TEXT NOT NULL,
+    assigned_to TEXT NOT NULL, assigned_role TEXT NOT NULL,
+    due_at TEXT, status TEXT DEFAULT 'Pending',
+    started_at TEXT, completed_at TEXT,
+    last_update TEXT, report_summary TEXT, report_time_summary TEXT,
+    report_result TEXT, report_issues TEXT, report_next_action TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS task_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+    staff_id TEXT NOT NULL, staff_name TEXT, update_text TEXT NOT NULL,
+    status TEXT, created_at TEXT NOT NULL
+  )`);
+
+
+  // Production database intentionally starts with Master Admin only.
+  // Master Admin creation completes before the HTTP server starts (see startup below).
+  // Real Admin accounts must be created explicitly from Master Admin -> Create / Manage Members.
+});
+
+// =====================================================
+// WEB PUSH NOTIFICATIONS
+// Push keys are generated once and persisted in the configured data directory so
+// subscriptions survive server restarts. For stricter production secret management,
+// WEB_PUSH_PUBLIC_KEY / WEB_PUSH_PRIVATE_KEY may be supplied as environment variables.
+// =====================================================
+// =====================================================
+// SECTION: FUNCTION loadWebPushKeys
+// =====================================================
+function loadWebPushKeys(){
+  let publicKey=process.env.WEB_PUSH_PUBLIC_KEY, privateKey=process.env.WEB_PUSH_PRIVATE_KEY;
+  const keyFile=path.join(dataDir,'web-push-vapid.json');
+  try{
+    if(!publicKey || !privateKey){
+      if(fs.existsSync(keyFile)){
+        const saved=JSON.parse(fs.readFileSync(keyFile,'utf8'));
+        publicKey=saved.publicKey; privateKey=saved.privateKey;
+      }
+    }
+  }catch(e){ console.error('Web Push key file read failed:',e.message); }
+  if(!publicKey || !privateKey){
+    const generated=webpush.generateVAPIDKeys(); publicKey=generated.publicKey; privateKey=generated.privateKey;
+    try{fs.writeFileSync(keyFile,JSON.stringify({publicKey,privateKey},null,2),{mode:0o600});}
+    catch(e){console.warn('Could not persist Web Push VAPID keys:',e.message);}
+  }
+  const subject=process.env.WEB_PUSH_SUBJECT || 'mailto:admin@sndfmanagementsystem.in';
+  webpush.setVapidDetails(subject,publicKey,privateKey);
+  return publicKey;
+}
+// END SECTION: FUNCTION loadWebPushKeys
+
+let WEB_PUSH_PUBLIC_KEY='';
+try{WEB_PUSH_PUBLIC_KEY=loadWebPushKeys(); console.log('Web Push notifications ready.');}
+catch(e){console.error('Web Push setup failed:',e.message);}
+
+app.get('/api/push/public-key',(req,res)=>{
+  if(!WEB_PUSH_PUBLIC_KEY) return res.status(503).json({error:'Web Push is not configured'});
+  res.json({publicKey:WEB_PUSH_PUBLIC_KEY});
+});
+
+app.post('/api/push/subscribe',auth,(req,res)=>{
+  const sub=req.body?.subscription||req.body;
+  if(!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return res.status(400).json({error:'Valid push subscription is required'});
+  const now=new Date().toISOString();
+  db.run(`INSERT INTO push_subscriptions(staff_id,endpoint,p256dh,auth,user_agent,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(endpoint) DO UPDATE SET staff_id=excluded.staff_id,p256dh=excluded.p256dh,auth=excluded.auth,user_agent=excluded.user_agent,updated_at=excluded.updated_at`,
+    [req.user.staff_id,String(sub.endpoint),String(sub.keys.p256dh),String(sub.keys.auth),String(req.get('user-agent')||''),now,now],function(err){
+      if(err)return res.status(500).json({error:err.message});
+      audit(req.user,'PUSH_SUBSCRIBED',req.user.staff_id,'Web Push enabled');
+      res.json({ok:true,id:this.lastID});
+    });
+});
+
+app.delete('/api/push/subscribe',auth,(req,res)=>{
+  const endpoint=String(req.body?.endpoint||'').trim();
+  if(endpoint) db.run('DELETE FROM push_subscriptions WHERE staff_id=? AND endpoint=?',[req.user.staff_id,endpoint],()=>res.json({ok:true}));
+  else db.run('DELETE FROM push_subscriptions WHERE staff_id=?',[req.user.staff_id],()=>res.json({ok:true}));
+});
+
+// =====================================================
+
+// SECTION: FUNCTION sendPushToStaff
+
+// =====================================================
+
+function sendPushToStaff(staffId,payload,done=()=>{}
+
+// END SECTION: FUNCTION sendPushToStaff
+){
+  db.all('SELECT * FROM push_subscriptions WHERE staff_id=?',[staffId],(e,subs)=>{
+    if(e)return done(e); if(!subs.length)return done(null,0);
+    let remaining=subs.length, sent=0;
+    subs.forEach(sub=>{
+      const subscription={endpoint:sub.endpoint,keys:{p256dh:sub.p256dh,auth:sub.auth}};
+      webpush.sendNotification(subscription,JSON.stringify(payload),{TTL:300}).then(()=>{
+        sent++; if(--remaining===0)done(null,sent);
+      }).catch(err=>{
+        if(err.statusCode===404 || err.statusCode===410) db.run('DELETE FROM push_subscriptions WHERE id=?',[sub.id],()=>{});
+        if(--remaining===0)done(null,sent);
+      });
+    });
+  });
+}
+
+// =====================================================
+
+// SECTION: FUNCTION scanPointPushDue
+
+// =====================================================
+
+function getPointMonitoringSettings(cb){
+  get('SELECT * FROM point_monitoring_settings WHERE id=1',[],cb);
+}
+
+function pointAlertRecipients(alert, cb){
+  const sql=`WITH guard AS (SELECT staff_id,parent_id,reliever_parent_id,location_code FROM staff WHERE staff_id=?)
+    SELECT 'guard' AS recipient_type,guard.staff_id AS recipient_id FROM guard
+    UNION
+    SELECT 'supervisor',s.staff_id FROM staff s,guard
+      WHERE s.role='supervisor' AND s.status='active'
+        AND s.staff_id IN (guard.parent_id,guard.reliever_parent_id)
+    UNION
+    SELECT 'field_officer',f.staff_id FROM staff f,guard
+      WHERE f.role IN ('field_officer','officer') AND f.status='active' AND (
+        f.staff_id IN (SELECT parent_id FROM staff WHERE role='supervisor'
+          AND (staff_id IN (guard.parent_id,guard.reliever_parent_id) OR location_code=guard.location_code))
+        OR f.staff_id IN (SELECT reliever_parent_id FROM staff WHERE role='supervisor'
+          AND (staff_id IN (guard.parent_id,guard.reliever_parent_id) OR location_code=guard.location_code))
+        OR f.staff_id IN (SELECT la.staff_id FROM location_assignments la WHERE la.location_code=guard.location_code)
+      )
+    UNION
+    SELECT 'admin',staff_id FROM staff WHERE role IN ('admin','master_admin') AND status='active'`;
+  db.all(sql,[alert.staff_id],(err,rows)=>cb(err,rows||[]));
+}
+
+function notifyPointAlert(alert,eventKey,eventType,done=()=>{}){
+  pointAlertRecipients(alert,(recipientError,recipients)=>{
+    if(recipientError){console.error('Point alert recipient lookup failed:',recipientError.message);return done(recipientError);}
+    const allowed=eventType==='escalated'?['admin','master_admin','field_officer','officer']:
+      eventType==='reminder'?['guard','supervisor','field_officer','officer']:
+      ['guard','supervisor','field_officer','officer','admin','master_admin'];
+    const targets=recipients.filter(row=>allowed.includes(row.recipient_type));
+    if(!targets.length)return done(null);
+    let remaining=targets.length;
+    targets.forEach(target=>{
+      db.run(`INSERT OR IGNORE INTO point_alert_deliveries(alert_id,recipient_id,event_key,delivered_at)
+        VALUES(?,?,?,?)`,[alert.id,target.recipient_id,eventKey,new Date().toISOString()],function(deliveryError){
+        if(deliveryError){console.error('Point alert delivery record failed:',deliveryError.message);}
+        if(!deliveryError && this.changes){
+          const title=eventType==='escalated'?'SNDF Point Update: High Priority':
+            eventType==='reminder'?'SNDF Point Update Reminder':'SNDF Point Update Missed';
+          const lastUpdate=alert.last_update_at?new Date(alert.last_update_at).toLocaleString():'No successful update recorded';
+          const location=alert.location_name||alert.location_code||'Assigned location';
+          const message=`${alert.staff_name||alert.staff_id} (${alert.staff_id}) at ${location}. Last update: ${lastUpdate}.`;
+          const url=['admin','master_admin'].includes(target.recipient_type)?'/admin.html#point-updates':
+            target.recipient_type==='supervisor'?'/supervisor.html#point-update':
+            target.recipient_type==='guard'?'/guard.html#point-update':'/field-officer.html';
+          db.run(`INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
+            VALUES(?,?,?,?,0,?)`,[target.recipient_id,title,message,`point-${eventType}`,new Date().toISOString()],notificationError=>{
+            if(notificationError)console.error('Point alert notification insert failed:',notificationError.message);
+          });
+          sendPushToStaff(target.recipient_id,{
+            type:`point-update-${eventType}`,
+            title,
+            body:message,
+            tag:`sndf-point-alert-${alert.id}-${eventKey}`,
+            url,
+            alert_id:alert.id,
+            staff_id:alert.staff_id,
+            location_code:alert.location_code||'',
+            due_at:alert.due_at
+          },pushError=>{if(pushError)console.error('Point alert push failed:',pushError.message);});
+        }
+        if(--remaining===0)done(null);
+      });
+    });
+  });
+}
+
+function notifyPointDemoCycle(cycle,eventKey,eventType,done=()=>{}){
+  pointAlertRecipients(cycle,(recipientError,recipients)=>{
+    if(recipientError){console.error('Demo alarm recipient lookup failed:',recipientError.message);return done(recipientError);}
+    const targets=recipients.filter(row=>['guard','supervisor','field_officer','officer','admin','master_admin'].includes(row.recipient_type));
+    if(!targets.length)return done(null);
+    let remaining=targets.length;
+    targets.forEach(target=>{
+      db.run(`INSERT OR IGNORE INTO point_monitoring_demo_deliveries(cycle_id,recipient_id,event_key,delivered_at)
+        VALUES(?,?,?,?)`,[cycle.id,target.recipient_id,eventKey,new Date().toISOString()],function(deliveryError){
+        if(deliveryError)console.error('Demo alarm delivery record failed:',deliveryError.message);
+        if(!deliveryError&&this.changes){
+          const title=eventType==='reminder'?'SNDF Demo Point Update Reminder':'SNDF Demo Point Update Missed';
+          const message=`DEMO TEST — ${cycle.staff_name||cycle.staff_id} (${cycle.staff_id}) at ${cycle.location_name||cycle.location_code}. Update required.`;
+          const url=['admin','master_admin'].includes(target.recipient_type)?'/admin.html#point-updates':
+            target.recipient_type==='supervisor'?'/supervisor.html#point-monitoring':
+            target.recipient_type==='guard'?'/guard.html#point-update':'/field-officer.html#point-monitoring';
+          db.run(`INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
+            VALUES(?,?,?,'point-demo',0,?)`,[target.recipient_id,title,message,new Date().toISOString()],notificationError=>{
+            if(notificationError)console.error('Demo alarm notification insert failed:',notificationError.message);
+          });
+          sendPushToStaff(target.recipient_id,{
+            type:`point-demo-${eventType}`,title,body:message,
+            tag:`sndf-point-demo-${cycle.id}-${eventKey}`,url,alert_id:cycle.id,
+            staff_id:cycle.staff_id,location_code:cycle.location_code||'',due_at:cycle.scheduled_at
+          },pushError=>{if(pushError)console.error('Demo alarm push failed:',pushError.message);});
+        }
+        if(--remaining===0)done(null);
+      });
+    });
+  });
+}
+
+function scanPointDemoCycles(now,done){
+  get('SELECT * FROM point_monitoring_demo_settings WHERE id=1',[],(settingsError,settings)=>{
+    if(settingsError){console.error('Demo monitoring settings lookup failed:',settingsError.message);return done();}
+    if(!settings?.enabled||!settings.staff_id||!settings.location_code)return done();
+    const scanCycles=()=>{
+      db.all(`SELECT c.*,s.name AS staff_name FROM point_monitoring_demo_cycles c
+        LEFT JOIN staff s ON s.staff_id=c.staff_id
+        WHERE c.status IN ('PENDING','MISSED') ORDER BY c.scheduled_at`,[],(cycleError,cycles)=>{
+        if(cycleError){console.error('Demo cycles scan failed:',cycleError.message);return done();}
+        let index=0;
+        const processCycle=()=>{
+          if(index>=cycles.length)return done();
+          const cycle=cycles[index++];
+          const current=now.toISOString();
+          if(cycle.status==='PENDING'&&new Date(cycle.scheduled_at)<=now){
+            db.run(`UPDATE point_monitoring_demo_cycles SET status='MISSED',triggered_at=?,last_reminded_at=?,
+              reminder_count=1,updated_at=? WHERE id=? AND status='PENDING'`,
+            [current,current,current,cycle.id],function(missError){
+              if(missError)console.error('Demo missed alarm update failed:',missError.message);
+              if(!missError&&this.changes){
+                audit({staff_id:'system',role:'system'},'POINT_DEMO_UPDATE_MISSED',cycle.staff_id,`Cycle ${cycle.id}; ${cycle.location_code}; due ${cycle.scheduled_at}`);
+                notifyPointDemoCycle(cycle,'missed','missed');
+              }
+              processCycle();
+            });
+            return;
+          }
+          if(cycle.status==='MISSED'){
+            const last=cycle.last_reminded_at?new Date(cycle.last_reminded_at).getTime():0;
+            if(last&&now.getTime()-last<Number(settings.reminder_interval_minutes)*60000)return processCycle();
+            db.run(`UPDATE point_monitoring_demo_cycles SET last_reminded_at=?,reminder_count=reminder_count+1,updated_at=?
+              WHERE id=? AND status='MISSED' AND last_reminded_at=?`,
+            [current,current,cycle.id,cycle.last_reminded_at],function(reminderError){
+              if(reminderError)console.error('Demo reminder update failed:',reminderError.message);
+              if(!reminderError&&this.changes){
+                notifyPointDemoCycle(cycle,`reminder:${Number(cycle.reminder_count||0)+1}`,'reminder');
+              }
+              processCycle();
+            });
+            return;
+          }
+          processCycle();
+        };
+        processCycle();
+      });
+    };
+    if(settings.next_cycle_at&&new Date(settings.next_cycle_at)>now)return scanCycles();
+    const dueAt=new Date(now.getTime()+Number(settings.test_interval_minutes)*60000).toISOString();
+    const nextAt=dueAt;
+    db.run(`UPDATE point_monitoring_demo_settings SET next_cycle_at=?,updated_at=?
+      WHERE id=1 AND enabled=1 AND (next_cycle_at IS NULL OR next_cycle_at<=?)`,
+    [nextAt,now.toISOString(),now.toISOString()],function(scheduleError){
+      if(scheduleError){console.error('Demo cycle schedule update failed:',scheduleError.message);return done();}
+      if(!this.changes)return scanCycles();
+      db.get(`SELECT name FROM staff WHERE staff_id=?`,[settings.staff_id],(staffError,guard)=>{
+        if(staffError){console.error('Demo test staff lookup failed:',staffError.message);return done();}
+        if(!guard)return done();
+        db.get('SELECT name FROM locations WHERE code=?',[settings.location_code],(locationError,location)=>{
+          if(locationError){console.error('Demo test location lookup failed:',locationError.message);return done();}
+          db.get(`SELECT id FROM point_monitoring_demo_cycles WHERE staff_id=? AND status IN ('PENDING','MISSED') LIMIT 1`,
+            [settings.staff_id],(activeError,activeCycle)=>{
+            if(activeError){console.error('Active demo cycle lookup failed:',activeError.message);return done();}
+            if(activeCycle)return scanCycles();
+            db.run(`INSERT OR IGNORE INTO point_monitoring_demo_cycles
+            (staff_id,staff_name,location_code,location_name,scheduled_at,status,created_at,updated_at)
+            VALUES(?,?,?,?,?,'PENDING',?,?)`,
+          [settings.staff_id,guard.name,settings.location_code,location?.name||settings.location_code,dueAt,now.toISOString(),now.toISOString()],
+          insertError=>{
+            if(insertError){console.error('Demo test cycle creation failed:',insertError.message);return done();}
+            scanCycles();
+          });
+          });
+        });
+      });
+    });
+  });
+}
+
+function createPointMissedAlert(staff,status,settings,now,done){
+  const dueAt=new Date(status.due_at);
+  const missedAt=new Date(dueAt.getTime()+Number(settings.grace_minutes)*60000);
+  if(now<missedAt || now>=new Date(status.shift_end_at))return done(null);
+  const escalationAt=new Date(dueAt.getTime()+Number(settings.escalation_minutes)*60000);
+  const isHigh=now>=escalationAt;
+  const nowIso=now.toISOString();
+  const alert={
+    staff_id:staff.staff_id,
+    staff_name:staff.name,
+    attendance_id:status.attendance_id,
+    due_at:status.due_at,
+    missed_at:missedAt.toISOString(),
+    shift_end_at:status.shift_end_at,
+    location_code:status.location_code,
+    location_name:status.location_name,
+    last_update_at:status.last_at,
+    priority:isHigh?'HIGH':'NORMAL',
+    escalated_at:isHigh?nowIso:null,
+    last_reminded_at:nowIso,
+    reminder_count:1,
+    created_at:nowIso,
+    updated_at:nowIso
+  };
+  db.run(`INSERT OR IGNORE INTO point_update_alerts
+    (staff_id,attendance_id,due_at,missed_at,shift_end_at,location_code,location_name,last_update_at,
+     status,priority,escalated_at,last_reminded_at,reminder_count,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?)`,
+    [alert.staff_id,alert.attendance_id,alert.due_at,alert.missed_at,alert.shift_end_at,alert.location_code,
+      alert.location_name,alert.last_update_at,alert.priority,alert.escalated_at,alert.last_reminded_at,
+      alert.reminder_count,alert.created_at,alert.updated_at],function(err){
+      if(err){console.error('Point missed alert insert failed:',err.message);return done(err);}
+      if(!this.changes)return done(null);
+      alert.id=this.lastID;
+      audit({staff_id:'system',role:'system'},'POINT_UPDATE_MISSED',alert.staff_id,`${alert.location_code||''}; due ${alert.due_at}`);
+      notifyPointAlert(alert,'missed','missed');
+      if(isHigh){
+        audit({staff_id:'system',role:'system'},'POINT_UPDATE_ESCALATED',alert.staff_id,`Alert ${alert.id}; HIGH priority`);
+        notifyPointAlert(alert,'escalated','escalated');
+      }
+      done(null);
+    });
+}
+
+function processOpenPointAlerts(settings,now,done){
+  db.all(`SELECT a.*,s.name AS staff_name FROM point_update_alerts a
+    LEFT JOIN staff s ON s.staff_id=a.staff_id
+    WHERE a.status IN ('ACTIVE','ACKNOWLEDGED') ORDER BY a.missed_at`,[],(error,alerts)=>{
+    if(error){console.error('Open point alert scan failed:',error.message);return done();}
+    let index=0;
+    const next=()=>{
+      if(index>=alerts.length)return done();
+      const alert=alerts[index++];
+      if(now>=new Date(alert.shift_end_at)){
+        db.run(`UPDATE point_update_alerts SET status='EXPIRED',updated_at=?
+          WHERE id=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
+          [now.toISOString(),alert.id],expireError=>{
+            if(expireError)console.error('Expired point alert update failed:',expireError.message);
+            next();
+          });
+        return;
+      }
+      pointStatusForStaff(alert.staff_id,(statusError,status)=>{
+        if(statusError){console.error('Point alert status check failed:',statusError.message);return next();}
+        if(!status?.required || !status.shift_active || Number(status.attendance_id)!==Number(alert.attendance_id))return next();
+        const escalationAt=new Date(new Date(alert.due_at).getTime()+Number(settings.escalation_minutes)*60000);
+        const escalate=now>=escalationAt&&!alert.escalated_at;
+        const updateEscalation=callback=>{
+          if(!escalate)return callback(false);
+          const escalatedAt=now.toISOString();
+          db.run(`UPDATE point_update_alerts SET priority='HIGH',escalated_at=?,updated_at=?
+            WHERE id=? AND escalated_at IS NULL AND status IN ('ACTIVE','ACKNOWLEDGED')`,
+            [escalatedAt,escalatedAt,alert.id],function(updateError){
+              if(updateError)console.error('Point alert escalation update failed:',updateError.message);
+              if(!updateError&&this.changes){
+                alert.priority='HIGH';alert.escalated_at=escalatedAt;
+                audit({staff_id:'system',role:'system'},'POINT_UPDATE_ESCALATED',alert.staff_id,`Alert ${alert.id}; HIGH priority`);
+                notifyPointAlert(alert,'escalated','escalated');
+              }
+              callback(!updateError&&this.changes>0);
+            });
+        };
+        updateEscalation(()=>{
+          if(alert.status!=='ACTIVE')return next();
+          const last=alert.last_reminded_at?new Date(alert.last_reminded_at).getTime():0;
+          if(last&&now.getTime()-last<Number(settings.reminder_minutes)*60000)return next();
+          const remindedAt=now.toISOString();
+          db.run(`UPDATE point_update_alerts SET last_reminded_at=?,reminder_count=reminder_count+1,updated_at=?
+            WHERE id=? AND status='ACTIVE' AND (last_reminded_at IS NULL OR last_reminded_at<=?)`,
+            [remindedAt,remindedAt,alert.id,new Date(now.getTime()-Number(settings.reminder_minutes)*60000).toISOString()],
+            function(reminderError){
+              if(reminderError)console.error('Point alert reminder update failed:',reminderError.message);
+              if(!reminderError&&this.changes){
+                const count=Number(alert.reminder_count||0)+1;
+                notifyPointAlert(alert,`reminder:${count}`,'reminder');
+              }
+              next();
+            });
+        });
+      },settings);
+    };
+    next();
+  });
+}
+
+let pointMonitoringScanRunning=false;
+function scanPointPushDue(){
+  if(pointMonitoringScanRunning)return;
+  pointMonitoringScanRunning=true;
+  const token=`${process.pid}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`;
+  const leaseMs=90000;
+  const leaseUntil=()=>new Date(Date.now()+leaseMs).toISOString();
+  db.run(`UPDATE point_monitoring_scheduler_lock SET owner=?,lease_until=?
+    WHERE id=1 AND (owner IS NULL OR lease_until<=?)`,
+  [token,leaseUntil(),new Date().toISOString()],function(lockError){
+    if(lockError||!this.changes){
+      pointMonitoringScanRunning=false;
+      if(lockError)console.error('Point monitoring scheduler lock failed:',lockError.message);
+      return;
+    }
+    let finished=false;
+    const renewTimer=setInterval(()=>{
+      db.run(`UPDATE point_monitoring_scheduler_lock SET lease_until=? WHERE id=1 AND owner=?`,
+        [leaseUntil(),token],renewError=>{
+          if(renewError)console.error('Point monitoring scheduler lease renewal failed:',renewError.message);
+        });
+    },30000);
+    const finish=()=>{
+      if(finished)return;
+      finished=true;
+      clearInterval(renewTimer);
+      db.run(`UPDATE point_monitoring_scheduler_lock SET owner=NULL,lease_until=NULL WHERE id=1 AND owner=?`,
+        [token],releaseError=>{
+          if(releaseError)console.error('Point monitoring scheduler lock release failed:',releaseError.message);
+          pointMonitoringScanRunning=false;
+        });
+    };
+  getPointMonitoringSettings((settingsError,settings)=>{
+    if(settingsError||!settings){
+      if(settingsError)console.error('Point monitoring settings unavailable:',settingsError.message);
+      finish();
+      return;
+    }
+    const now=new Date();
+    db.all(`SELECT s.staff_id,s.name,s.location_code FROM staff s
+      WHERE s.role='guard' AND s.status='active' AND trim(COALESCE(s.location_code,''))<>''`,[],(error,guards)=>{
+      if(error){console.error('Active guard scan failed:',error.message);finish();return;}
+      let index=0;
+      const nextGuard=()=>{
+        if(index>=guards.length)return processOpenPointAlerts(settings,now,()=>{
+          scanPointDemoCycles(now,finish);
+        });
+        const guard=guards[index++];
+        pointStatusForStaff(guard.staff_id,(statusError,status)=>{
+          if(statusError){console.error('Point monitoring status failed:',statusError.message);return nextGuard();}
+          if(!status?.required||!status.shift_active||!status.due||!status.missed_at||now<new Date(status.missed_at))return nextGuard();
+          createPointMissedAlert(guard,status,settings,now,nextGuard);
+        },settings);
+      };
+      nextGuard();
+    });
+  });
+  });
+}
+
+// END SECTION: FUNCTION scanPointPushDue
+
+
+// Authentication for protected APIs. Frontend sends x-staff-id + x-role after login.
+// =====================================================
+// SECTION: FUNCTION audit
+// =====================================================
+function audit(actor, action, targetId, details=''){
+  db.run(`INSERT INTO audit_logs(actor_id,actor_role,action,target_id,details,created_at) VALUES(?,?,?,?,?,?)`,
+    [actor?.staff_id||'',actor?.role||'',action,String(targetId||''),String(details||''),new Date().toISOString()],
+    ()=>{});
+}
+// END SECTION: FUNCTION audit
+
+// =====================================================
+// SECTION: FUNCTION distanceMeters
+// =====================================================
+function distanceMeters(lat1,lng1,lat2,lng2){
+  const R=6371000, rad=Math.PI/180, dLat=(lat2-lat1)*rad, dLng=(lng2-lng1)*rad;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*rad)*Math.cos(lat2*rad)*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+// END SECTION: FUNCTION distanceMeters
+
+// =====================================================
+// SECTION: FUNCTION checkGeofence
+// =====================================================
+function checkGeofence(locationCode, locationText, cb){
+  const code=String(locationCode||'').trim();
+  if(!code)return cb(null,{configured:false,allowed:true});
+  get('SELECT latitude,longitude,radius_meters,active FROM locations WHERE code=? LIMIT 1',[code],(e,cfg)=>{
+    if(e)return cb(e);
+    if(!cfg || !cfg.active)return cb(null,{configured:false,allowed:true,missing:true});
+    const m=String(locationText||'').match(/(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
+    if(!m)return cb(null,{configured:true,allowed:false,error:'Valid GPS coordinates are required for attendance.'});
+    const lat=Number(m[1]),lng=Number(m[2]);
+    const distance=Math.round(distanceMeters(lat,lng,Number(cfg.latitude),Number(cfg.longitude)));
+    const radius=Math.max(1,Number(cfg.radius_meters)||200);
+    cb(null,{configured:true,allowed:distance<=radius,distance,radius});
+  });
+}
+// END SECTION: FUNCTION checkGeofence
+
+
+// =====================================================
+
+// SECTION: FUNCTION auth
+
+// =====================================================
+
+function auth(req,res,next){
+  const claims=verifyAuthToken(req);
+  if(!claims)return res.status(401).json({error:'Valid login token required'});
+  get('SELECT * FROM staff WHERE staff_id=? AND role=?',[claims.staff_id,claims.role],(err,user)=>{
+    if(err) return res.status(500).json({error:err.message});
+    if(!user) return res.status(401).json({error:'Invalid session'});
+    if(user.status==='suspended' && user.suspended_until && new Date(user.suspended_until)>new Date()) return res.status(403).json({error:`Account suspended until ${new Date(user.suspended_until).toLocaleString()}`});
+    req.user=user; next();
+  });
+}
+
+// END SECTION: FUNCTION auth
+
+// =====================================================
+// SECTION: FUNCTION roles
+// =====================================================
+function roles(...allowed){ return (req,res,next)=>allowed.includes(req.user.role) ? next() : res.status(403).json({error:`Only ${allowed.join(' or ')} can perform this action`}); }
+// END SECTION: FUNCTION roles
+
+
+app.get('/api/health',(req,res)=>res.json({status:'healthy',service:'SNDF backend',time:new Date().toISOString()}));
+
+// STAFF - only Admin creates/deletes/suspends. Everyone can read directory needed by their dashboard.
+app.get('/api/staff',auth,(req,res)=>{
+  const cols=`id,role,name,staff_id,post,salary,location_code,parent_id,status,suspended_until,suspension_reason,dob,department,contact_number,dp,
+      age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
+      training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever`;
+  // Field Officer / Officer must only see staff belonging to locations assigned to them.
+  if(['field_officer','officer'].includes(req.user.role)){
+    return all(`SELECT ${cols} FROM staff WHERE location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) ORDER BY id DESC`,[req.user.staff_id],res);
+  }
+  all(`SELECT ${cols} FROM staff ORDER BY id DESC`,[],res);
+});
+// PROFILE UPDATE SHEET - Admin only. Exports current profile records as CSV.
+app.get('/api/profile-update-sheet',auth,roles('admin','master_admin'),(req,res)=>{
+  const allowed=['admin','field_officer','officer','supervisor','guard'];
+  const role=String(req.query.role||'all');
+  const location=String(req.query.location||'all');
+  const params=[];
+  let sql=`SELECT role,name,staff_id,post,salary,dob,department,location_code,parent_id,contact_number,status,suspended_until,suspension_reason,dp,
+      age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,
+      photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE role IN (?,?,?,?)`;
+  params.push(...allowed);
+  if(role!=='all' && allowed.includes(role)){sql+=' AND role=?';params.push(role);}
+  if(location!=='all' && location){sql+=' AND location_code=?';params.push(location);}
+  sql+=' ORDER BY CASE role WHEN \'master_admin\' THEN 0 WHEN \'admin\' THEN 1 WHEN \'field_officer\' THEN 2 WHEN \'supervisor\' THEN 3 WHEN \'guard\' THEN 4 ELSE 5 END, staff_id';
+  db.all(sql,params,(err,rows)=>{
+    if(err)return res.status(500).json({error:err.message});
+    const headers=['Role','Name','Staff ID','Post','Salary','DOB','Department','Location Code','Parent ID','Contact Number','Status','Suspended Until','Suspension Reason','Photo','Age','Height','Weight','Blood Group','Qualification','Physical Level','Medical Level','Skills','Police Verification','Driving License','Training Details','Work Experience','Front Photo','Back Photo','Left Photo','Right Photo','Reliever'];
+    const csvVal=v=>{let x=String(v??''); if(/[",\n\r]/.test(x)) x='"'+x.replace(/"/g,'""')+'"'; return x;};
+    const csv=[headers.join(','),...rows.map(r=>[r.role,r.name,r.staff_id,r.post,r.salary,r.dob,r.department,r.location_code,r.parent_id,r.contact_number,r.status,r.suspended_until,r.suspension_reason,r.dp,
+      r.age,r.height,r.weight,r.blood_group,r.qualification,r.physical_level,r.medical_level,r.skills,r.police_verification,r.driving_license,r.training_details,r.work_experience,
+      r.photo_front,r.photo_back,r.photo_left,r.photo_right,r.is_reliever].map(csvVal).join(','))].join('\n');
+    res.setHeader('Content-Type','text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition',`attachment; filename="profile-update-sheet-${new Date().toISOString().slice(0,10)}.csv"`);
+    res.send('\ufeff'+csv);
+  });
+});
+
+app.post('/api/staff',auth,roles('admin','master_admin','field_officer','officer','supervisor'),(req,res)=>{
+  const x=req.body||{};
+  const role=['admin','field_officer','officer','supervisor','guard'].includes(x.role)?x.role:null;
+  if(!role || !x.name || !x.staff_id || !x.password) return res.status(400).json({error:'Role, name, Staff ID and password are required'});
+  if(role==='admin' && req.user.role!=='master_admin') return res.status(403).json({error:'Only Master Admin can create a new Admin'});
+  const createTargets={master_admin:['admin','field_officer','officer','supervisor','guard'],admin:['field_officer','officer','supervisor','guard'],field_officer:['supervisor'],officer:[],supervisor:['guard'],guard:[]};
+  if(!createTargets[req.user.role]?.includes(role)) return res.status(403).json({error:`${req.user.role} cannot create ${role}`});
+  if(role==='master_admin') return res.status(403).json({error:'Master Admin account is controlled by the system'});
+  // Admin is the required parent for both Field Officer and Officer. Officer is a separate operational role; it does not create Supervisor.
+  const location=String(x.location_code||'').trim(), parent=['admin','field_officer','officer'].includes(role) ? (role==='admin' ? 'adi123' : String(x.parent_id||'').trim()) : String(x.parent_id||'').trim();
+  const finish=()=>{
+    bcrypt.hash(String(x.password),12,(he,hashed)=>{
+      if(he)return res.status(500).json({error:'Password setup failed'});
+      run(`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        [role,x.name,x.staff_id,hashed,x.post||role,x.salary||0,location,parent,x.dob||'',x.department||'',x.contact_number||'',x.dp||'',
+         x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||''],res,row=>{
+          audit(req.user,'STAFF_CREATED',x.staff_id,`${role} ${x.name} created`);
+          res.status(201).json({id:row.lastID,message:'Staff created'});
+        });
+    });
+  };
+  const validateLocation=(next)=>{
+    if(role==='admin' || (role==='field_officer' && !location)) return next();
+    if(!location)return res.status(400).json({error:'Please create/select a Location Code first'});
+    get('SELECT code FROM locations WHERE code=? AND active=1',[location],(le,lr)=>{
+      if(le)return res.status(500).json({error:le.message});
+      if(!lr)return res.status(400).json({error:'Invalid or inactive Location Code. Create the location first.'});
+      next();
+    });
+  };
+  validateLocation(()=>{
+    if(role==='field_officer' || role==='officer')return get('SELECT role FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='admin')return res.status(400).json({error:`${role==='field_officer'?'Field Officer':'Officer'} Parent ID must be an Admin ID`});finish();});
+    if(role==='supervisor')return get('SELECT role FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='field_officer')return res.status(400).json({error:'Supervisor Parent ID must be a Field Officer ID'});finish();});
+    if(role==='guard')return get('SELECT role,location_code FROM staff WHERE staff_id=?',[parent],(e,p)=>{if(e)return res.status(500).json({error:e.message});if(!p||p.role!=='supervisor')return res.status(400).json({error:'Guard Parent ID must be a Supervisor ID'});if(p.location_code!==location)return res.status(400).json({error:'Guard location must match the Supervisor location'});finish();});
+    finish();
+  });
+});
+app.delete('/api/staff/:id',auth,roles('admin','master_admin'),(req,res)=>run('DELETE FROM staff WHERE id=?',[req.params.id],res,()=>res.json({message:'Deleted'})));
+
+// ADMIN PROFILE RECORD EDIT - Admin only. Password is updated only when a new one is supplied.
+app.put('/api/staff/:id/profile',auth,roles('admin','master_admin'),(req,res)=>{
+  const x=req.body||{};
+  get('SELECT * FROM staff WHERE id=?',[req.params.id],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(404).json({error:'Staff not found'});
+    if(s.role==='master_admin')return res.status(403).json({error:'Master Admin profile is protected'});
+    const newRole=['admin','field_officer','officer','supervisor','guard'].includes(x.role)?x.role:s.role;
+    const location=String(x.location_code||'').trim();
+    const parent=String(x.parent_id||'').trim();
+    const validateEditLocation=(next)=>{
+      if(newRole==='admin' || (newRole==='field_officer' && !location)) return next();
+      if(!location)return res.status(400).json({error:'Please select an active Location Code'});
+      get('SELECT code FROM locations WHERE code=? AND active=1',[location],(le,lr)=>{
+        if(le)return res.status(500).json({error:le.message});
+        if(!lr)return res.status(400).json({error:'Invalid or inactive Location Code'});
+        next();
+      });
+    };
+    const continueEdit=()=>{
+    if(newRole==='officer' && parent){
+      return get('SELECT role FROM staff WHERE staff_id=?',[parent],(pe,p)=>{ if(pe)return res.status(500).json({error:pe.message}); if(!p || p.role!=='admin')return res.status(400).json({error:'Officer Parent ID must be an Admin ID'}); save(); });
+    }
+    if(newRole==='supervisor' && parent){
+      return get('SELECT role FROM staff WHERE staff_id=?',[parent],(pe,p)=>{ if(pe)return res.status(500).json({error:pe.message}); if(!p || p.role!=='field_officer')return res.status(400).json({error:'Supervisor Parent ID must be a Field Officer ID'}); save(); });
+    }
+    if(newRole==='guard' && parent){
+      return get('SELECT role,location_code FROM staff WHERE staff_id=?',[parent],(pe,p)=>{
+        if(pe)return res.status(500).json({error:pe.message});
+        if(!p || p.role!=='supervisor')return res.status(400).json({error:'Guard Parent ID must be a Supervisor ID'});
+        if(p.location_code!==location)return res.status(400).json({error:'Guard location must match the Supervisor location'});
+        save();
+      });
+    }
+    save();
+    };
+    validateEditLocation(continueEdit);
+    // =====================================================
+    // SECTION: FUNCTION save
+    // =====================================================
+    function save(){
+      const vals=[x.name||s.name,newRole,x.post||s.post,x.salary??s.salary,x.dob||'',x.department||'',location,parent,x.contact_number||'',x.dp||s.dp||'',
+        x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',
+        x.photo_front||s.photo_front||'',x.photo_back||s.photo_back||'',x.photo_left||s.photo_left||'',x.photo_right||s.photo_right||'',req.params.id];
+      let sql='UPDATE staff SET name=?,role=?,post=?,salary=?,dob=?,department=?,location_code=?,parent_id=?,contact_number=?,dp=?,age=?,height=?,weight=?,blood_group=?,qualification=?,physical_level=?,medical_level=?,skills=?,police_verification=?,driving_license=?,training_details=?,work_experience=?,photo_front=?,photo_back=?,photo_left=?,photo_right=?';
+      const params=vals;
+      const pwd=String(x.password||'').trim();
+      const finishUpdate=(hashedPwd)=>{
+        let finalSql=sql, finalParams=params.slice();
+        if(hashedPwd){finalSql+=',password=?';finalParams.splice(finalParams.length-1,0,hashedPwd);}
+        finalSql+=' WHERE id=?';
+        run(finalSql,finalParams,res,()=>{
+          audit(req.user,'PROFILE_UPDATED',s.staff_id,`Profile updated for ${s.staff_id}; password ${hashedPwd?'changed':'unchanged'}`);
+          res.json({message:'Profile updated successfully'});
+        });
+      };
+      if(pwd){
+        if(pwd.length<6)return res.status(400).json({error:'Password must be at least 6 characters'});
+        bcrypt.hash(pwd,12,(he,h)=>{if(he)return res.status(500).json({error:'Password setup failed'});finishUpdate(h);});
+      } else finishUpdate('');
+
+    }
+    // END SECTION: FUNCTION save
+
+  });
+});
+
+// PASSWORD MANAGEMENT - Admin only. Existing passwords are never returned to the frontend.
+app.put('/api/staff/:id/password',auth,roles('admin','master_admin'),(req,res)=>{
+  const newPassword=String(req.body?.new_password||'').trim();
+  if(newPassword.length<6) return res.status(400).json({error:'Password must be at least 6 characters'});
+  get('SELECT id,role,name,staff_id FROM staff WHERE id=?',[req.params.id],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(404).json({error:'Staff not found'});
+    bcrypt.hash(newPassword,12,(he,hashed)=>{
+      if(he)return res.status(500).json({error:'Password setup failed'});
+      run('UPDATE staff SET password=? WHERE id=?',[hashed,s.id],res,()=>{
+        audit(req.user,'PASSWORD_CHANGED',s.staff_id,`Password changed for ${s.staff_id}`);
+        res.json({message:`Password changed for ${s.name} (${s.staff_id})`});
+      });
+    });
+  });
+});
+
+// SELF PASSWORD CHANGE - Admin and Master Admin can securely change their own password from Profile.
+app.put('/api/profile/me/password',auth,roles('admin','master_admin'),async(req,res)=>{
+  const currentPassword=String(req.body?.current_password||'');
+  const newPassword=String(req.body?.new_password||'').trim();
+  if(!currentPassword || !newPassword) return res.status(400).json({error:'Current password and new password are required'});
+  if(newPassword.length<6) return res.status(400).json({error:'New password must be at least 6 characters'});
+  if(currentPassword===newPassword) return res.status(400).json({error:'New password must be different from current password'});
+  get('SELECT id,staff_id,password FROM staff WHERE id=?',[req.user.id],async(err,s)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(404).json({error:'Profile not found'});
+    let ok=false;
+    try{ ok=await bcrypt.compare(currentPassword,String(s.password)); }catch(e){ ok=false; }
+    if(!ok && String(s.password)===currentPassword) ok=true;
+    if(!ok)return res.status(401).json({error:'Current password is incorrect'});
+    try{
+      const hashed=await bcrypt.hash(newPassword,12);
+      run('UPDATE staff SET password=? WHERE id=?',[hashed,s.id],res,()=>{
+        audit(req.user,'SELF_PASSWORD_CHANGED',s.staff_id,`Password changed by ${s.staff_id}`);
+        res.json({message:'Password changed successfully'});
+      });
+    }catch(e){return res.status(500).json({error:'Password setup failed'});}
+  });
+});
+
+// Admin profile editing; all roles can update their own DP/contact only.
+app.get('/api/profile/me',auth,(req,res)=>{
+  const {password,...safeUser}=req.user;
+  res.json({user:safeUser});
+});
+app.put('/api/profile/me',auth,(req,res)=>{
+  const x=req.body||{};
+  const role=req.user.role;
+  if(role==='admin'){
+    return run('UPDATE staff SET name=?,post=?,salary=?,dob=?,department=?,location_code=?,contact_number=?,dp=? WHERE id=?',
+      [x.name||req.user.name,x.post||req.user.post,x.salary||0,x.dob||'',x.department||'',x.location_code||'',x.contact_number||'',x.dp||'',req.user.id],res,()=>res.json({message:'Admin profile updated'}));
+  }
+  const vals=[
+    x.name||req.user.name,x.dob||'',x.contact_number||'',x.dp||'',
+    x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',
+    x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'No',
+    x.driving_license||'No',x.training_details||'',x.work_experience||'',
+    x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||''
+  ];
+  run(`UPDATE staff SET name=?,dob=?,contact_number=?,dp=?,age=?,height=?,weight=?,blood_group=?,qualification=?,
+       physical_level=?,medical_level=?,skills=?,police_verification=?,driving_license=?,training_details=?,work_experience=?,
+       photo_front=?,photo_back=?,photo_left=?,photo_right=? WHERE id=?`,
+      [...vals,req.user.id],res,()=>{
+        audit(req.user,'PROFILE_SELF_UPDATED',req.user.staff_id,'Complete profile submitted');
+        res.json({message:'Complete profile submitted to Admin'});
+      });
+});
+
+
+
+// WhatsApp notification helper. For automatic sending, configure Meta WhatsApp Cloud API
+// with WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN. The business number shown to
+// users is WHATSAPP_SENDER_NUMBER (default: 8959872715).
+// =====================================================
+// SECTION: FUNCTION sendWhatsAppMessage
+// =====================================================
+async function sendWhatsAppMessage(to,text){
+  const sender=process.env.WHATSAPP_SENDER_NUMBER || '8959872715';
+  const phoneNumberId=process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const token=process.env.WHATSAPP_ACCESS_TOKEN;
+  const cleanTo=String(to||'').replace(/\D/g,'');
+  const normalized=cleanTo.length===10 ? '91'+cleanTo : cleanTo;
+  const waText=encodeURIComponent(text);
+  const whatsapp_url=normalized ? `https://wa.me/${normalized}?text=${waText}` : '';
+  if(!phoneNumberId || !token || !normalized) return {sent:false,whatsapp_url,sender};
+  try{
+    const r=await fetch(`https://graph.facebook.com/v23.0/${phoneNumberId}/messages`,{
+      method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp',to:normalized,type:'text',text:{preview_url:false,body:text}})
+    });
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) return {sent:false,whatsapp_url,sender,error:data?.error?.message||`WhatsApp API ${r.status}`};
+    return {sent:true,whatsapp_url,sender};
+  }catch(e){ return {sent:false,whatsapp_url,sender,error:e.message}; }
+}
+// END SECTION: FUNCTION sendWhatsAppMessage
+
+
+function expireRelieverAssignments(done){
+  const today=getLocalDate(new Date());
+  db.all(`SELECT id,staff_id,location_code,reliever_original_location_code FROM staff
+    WHERE is_reliever=1 AND reliever_until IS NOT NULL AND reliever_until<?`,[today],(error,rows)=>{
+    if(error)return done(error);
+    let index=0,expiredCount=0;
+    const expireNext=()=>{
+      if(index>=rows.length)return done(null,expiredCount);
+      const row=rows[index++];
+      db.run(`UPDATE staff SET is_reliever=0,
+        location_code=COALESCE(reliever_original_location_code,''),
+        reliever_until=NULL,reliever_original_location_code=NULL
+        WHERE id=? AND is_reliever=1 AND reliever_until<?`,[row.id,today],function(updateError){
+        if(updateError)return done(updateError);
+        if(this.changes){
+          expiredCount++;
+          audit({staff_id:'SYSTEM',role:'system'},'RELIEVER_AUTO_EXPIRED',row.staff_id,
+            `Restored location ${row.reliever_original_location_code||'—'} from ${row.location_code||'—'}`);
+        }
+        expireNext();
+      });
+    };
+    expireNext();
+  });
+}
+
+app.post('/api/relievers/assign',auth,roles('admin','master_admin'),(req,res)=>{
+  const staffId=String(req.body?.staff_id||'').trim(), location=String(req.body?.location_code||'').trim();
+  const endDate=String(req.body?.end_date||'').trim();
+  const dutyHours=Number(req.body?.duty_hours)===8?8:12;
+  const allowedShifts=shiftForDutyHours(dutyHours);
+  const shift=allowedShifts.includes(String(req.body?.shift||''))?String(req.body.shift):allowedShifts[0];
+  if(!staffId||!location)return res.status(400).json({error:'Select Reliever and Location'});
+  if(!isIsoDateOnOrAfter(endDate,getLocalDate(new Date())))return res.status(400).json({error:'Assignment end date must be today or a valid future date'});
+  expireRelieverAssignments(expirationError=>{
+   if(expirationError)return res.status(500).json({error:expirationError.message});
+   get('SELECT * FROM staff WHERE staff_id=? AND role IN ("officer","supervisor","guard")',[staffId],(e,s)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Reliever Officer/Supervisor/Guard not found'});
+    if(s.status!=='active')return res.status(400).json({error:'Only active staff can be assigned as Reliever'});
+    const needsReturnLocation=Number(s.is_reliever)===1&&s.reliever_original_location_code==null;
+    const requestedReturnLocation=String(req.body?.return_location_code||'').trim();
+    if(needsReturnLocation&&!requestedReturnLocation)return res.status(400).json({error:'Select the location to restore after this existing reliever assignment'});
+    const originalLocation=Number(s.is_reliever)===1
+      ? (s.reliever_original_location_code??requestedReturnLocation)
+      : String(s.location_code||'');
+    get('SELECT code FROM locations WHERE code=? AND active=1',[location],(le,lr)=>{
+      if(le)return res.status(500).json({error:le.message}); if(!lr)return res.status(400).json({error:'Invalid or inactive Location Code'});
+      const saveAssignment=async()=>{
+        run(`UPDATE staff SET is_reliever=1,location_code=?,reliever_duty_hours=?,reliever_shift=?,
+          reliever_until=?,reliever_original_location_code=? WHERE id=?`,
+        [location,dutyHours,shift,endDate,originalLocation,s.id],res,async()=>{
+          const text=`SNDF MANAGEMENT – Reliever Duty\n\nHello ${s.name},\nYou have been assigned as a RELIEVER.\n\nLocation: ${location}\nDuty Hours: ${dutyHours} Hours\nShift: ${shift} (${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end})\nAssignment End Date: ${endDate}\nStaff ID: ${s.staff_id}\nAssigned by: ${req.user.name||req.user.staff_id}\n\nPlease report to the assigned location and complete live attendance check-in.\n\nSNDF Support Services\nWhatsApp: ${process.env.WHATSAPP_SENDER_NUMBER||'8959872715'}`;
+          const wa=await sendWhatsAppMessage(s.contact_number,text);
+          audit(req.user,'RELIEVER_ASSIGNED',s.staff_id,`${location}; ${dutyHours} hour; ${shift}; until=${endDate}; whatsapp=${wa.sent?'sent':'not-sent'}`);
+          res.json({message:'Reliever assignment saved',whatsapp_sent:wa.sent,whatsapp_url:wa.whatsapp_url||'',whatsapp_sender:wa.sender,whatsapp_error:wa.error||'',duty_hours:dutyHours,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,end_date:endDate});
+        });
+      };
+      if(!needsReturnLocation)return saveAssignment();
+      get('SELECT code FROM locations WHERE code=? AND active=1',[requestedReturnLocation],(returnError,returnRow)=>{
+        if(returnError)return res.status(500).json({error:returnError.message});
+        if(!returnRow)return res.status(400).json({error:'Select a valid active return location'});
+        saveAssignment();
+      });
+    });
+  });
+  });
+});
+
+// RELIEVER MANAGEMENT - Admin assigns temporary duties, changes locations and records reliever check-ins.
+app.get('/api/relievers',auth,roles('admin','master_admin'),(req,res)=>{
+  expireRelieverAssignments(error=>{
+    if(error)return res.status(500).json({error:error.message});
+    all(`SELECT id,role,name,staff_id,location_code,parent_id,status,is_reliever,
+      reliever_duty_hours,reliever_shift,reliever_until,reliever_original_location_code FROM staff
+      WHERE role IN ('officer','supervisor','guard') ORDER BY role,name`,[],res);
+  });
+});
+app.put('/api/staff/:id/location',auth,roles('admin','master_admin'),(req,res)=>{
+  const location=String(req.body?.location_code||'').trim();
+  if(!location)return res.status(400).json({error:'Select a Location Code'});
+  get('SELECT code FROM locations WHERE code=? AND active=1',[location],(le,lr)=>{
+    if(le)return res.status(500).json({error:le.message});
+    if(!lr)return res.status(400).json({error:'Invalid or inactive Location Code'});
+  get('SELECT id,staff_id,role FROM staff WHERE id=?',[req.params.id],(e,s)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Staff not found'});
+    if(!['officer','supervisor','guard'].includes(s.role))return res.status(400).json({error:'Reliever location can be changed only for Guard/Supervisor'});
+    const saveLocation=(relieverParent)=>{
+      run('UPDATE staff SET location_code=?,reliever_parent_id=? WHERE id=?',[location,relieverParent||'',s.id],res,()=>{audit(req.user,'RELIEVER_LOCATION_CHANGED',s.staff_id,`${location}; reliever parent=${relieverParent||''}`);res.json({message:'Location changed',location_code:location,reliever_parent_id:relieverParent||''});});
+    };
+    get("SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1",[location],(pe,sp)=>{
+      if(pe)return res.status(500).json({error:pe.message});
+      saveLocation(['guard','supervisor','officer'].includes(s.role) ? (sp?.staff_id||'') : '');
+    });
+  });
+  });
+});
+app.post('/api/reliever-checkin',auth,roles('admin','master_admin'),(req,res)=>{
+  const x=req.body||{}, targetId=String(x.staff_id||'').trim(), location=String(x.location_code||'').trim();
+  const shift=SHIFT_SCHEDULES[x.shift]?x.shift:'Day Shift';
+  if(!targetId||!location)return res.status(400).json({error:'Select reliever and location'});
+  get('SELECT * FROM staff WHERE staff_id=? AND role IN ("officer","supervisor","guard")',[targetId],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(404).json({error:'Reliever Officer/Supervisor/Guard not found'});
+    if(!s.is_reliever)return res.status(403).json({error:'Selected member is not marked as Reliever'});
+    const now=new Date(), date=now.toISOString().slice(0,10), time=now.toTimeString().slice(0,8), iso=now.toISOString();
+    get('SELECT id FROM attendance WHERE staff_id=? AND date=? ORDER BY id DESC LIMIT 1',[targetId,date],(ae,existing)=>{
+      if(ae)return res.status(500).json({error:ae.message});
+      if(existing)return res.status(409).json({error:'Reliever already has attendance today'});
+      db.run('UPDATE staff SET location_code=? WHERE id=?',[location,s.id],(ue)=>{
+        if(ue)return res.status(500).json({error:ue.message});
+        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?)',
+          [s.staff_id,s.name,date,x.photo||'',location,shift,time,iso,'Present - Reliever Check-In'],res,row=>{
+            audit(req.user,'RELIEVER_CHECKIN',s.staff_id,`${shift}; location=${location}`);
+            res.status(201).json({id:row.lastID,message:'Reliever check-in saved'});
+          });
+      });
+    });
+  });
+});
+
+// TEAM ATTENDANCE - Supervisor sees only guards assigned to them; Field Officer sees assigned supervisors/guards.
+app.get('/api/team-attendance',auth,roles('field_officer','officer','supervisor'),(req,res)=>{
+  const parent=req.user.staff_id;
+  const condition=req.user.role==='supervisor'
+    ? `(s.parent_id=? OR s.reliever_parent_id=?) AND s.role='guard'`
+    : req.user.role==='officer'
+      ? `((s.role='supervisor' AND (s.parent_id=? OR s.reliever_parent_id=?)) OR (s.role='guard' AND (s.parent_id IN (SELECT staff_id FROM staff WHERE parent_id=?) OR s.reliever_parent_id IN (SELECT staff_id FROM staff WHERE parent_id=?))))`
+      : `(s.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)) AND s.role IN ('officer','supervisor','guard')`;
+  const params=req.user.role==='field_officer'?[parent]:req.user.role==='officer'?[parent,parent,parent,parent]:[parent,parent];
+  all(`SELECT a.*,s.role,s.location_code AS staff_location_code,s.parent_id,s.reliever_parent_id FROM attendance a
+       JOIN staff s ON s.staff_id=a.staff_id WHERE ${condition} ORDER BY a.date DESC,a.id DESC`,params,res);
+});
+
+
+// =====================================================
+// TASK MANAGEMENT - only Master Admin and Admin can create/assign tasks
+// Master Admin -> Admin/Field Officer/Officer/Supervisor/Guard
+// Admin -> Field Officer/Officer/Supervisor/Guard
+// All roles can view their assigned tasks and submit progress/reports.
+// Multiple IDs can be assigned in one request; the backend creates one task
+// record per assignee so every staff member has an independent status/report.
+// =====================================================
+const TASK_TARGETS = {
+  master_admin:['admin','field_officer','officer','supervisor','guard'],
+  admin:['field_officer','officer','supervisor','guard'],
+  field_officer:[],
+  officer:[],
+  supervisor:[],
+  guard:[]
+};
+function canAssignTask(from,to){ return (TASK_TARGETS[from]||[]).includes(to); }
+
+app.get('/api/tasks',auth,(req,res)=>{
+  const base=`SELECT t.*,s.name AS assignee_name,c.name AS creator_name
+             FROM tasks t
+             LEFT JOIN staff s ON s.staff_id=t.assigned_to
+             LEFT JOIN staff c ON c.staff_id=t.created_by`;
+  if(req.user.role==='master_admin') return all(base+' ORDER BY t.id DESC',[],res);
+  all(base+' WHERE t.assigned_to=? OR t.created_by=? ORDER BY t.id DESC',[req.user.staff_id,req.user.staff_id],res);
+});
+
+app.post('/api/tasks',auth,roles('admin','master_admin'),(req,res)=>{
+  const x=req.body||{};
+  const values=[];
+  const addValue=v=>{
+    if(v===undefined||v===null)return;
+    if(Array.isArray(v)) v.forEach(addValue);
+    else String(v).split(',').map(z=>z.trim()).filter(Boolean).forEach(z=>values.push(z));
+  };
+  addValue(x.assigned_to);
+  addValue(x.task_ids);
+  const assigned=[...new Map(values.map(v=>[v.toLowerCase(),v])).values()];
+  if(!x.title||!assigned.length)return res.status(400).json({error:'Task title and at least one assignee ID/member are required'});
+  const priority=['Low','Normal','High','Urgent'].includes(x.priority)?x.priority:'Normal';
+  const created=[];
+
+  function resolveStaff(target,cb){
+    get('SELECT staff_id,name,role,status FROM staff WHERE LOWER(TRIM(staff_id))=LOWER(TRIM(?)) LIMIT 1',[target],(e,s)=>{
+      if(e)return cb(e);
+      if(s)return cb(null,s);
+      if(/^\d+$/.test(target)){
+        return get('SELECT staff_id,name,role,status FROM staff WHERE id=? LIMIT 1',[Number(target)],(e2,s2)=>cb(e2,s2||null));
+      }
+      cb(null,null);
+    });
+  }
+
+  function createNext(i){
+    if(i>=assigned.length){
+      return res.status(201).json({message:`${created.length} task(s) assigned successfully`,count:created.length,created});
+    }
+    const target=assigned[i];
+    resolveStaff(target,(e,s)=>{
+      if(e)return res.status(500).json({error:e.message});
+      if(!s)return res.status(404).json({error:`Assignee not found: ${target}`});
+      if(s.status==='suspended')return res.status(403).json({error:`Cannot assign a task to suspended member: ${s.staff_id}`});
+      if(!canAssignTask(req.user.role,s.role))return res.status(403).json({error:`${labelRole(req.user.role)} cannot assign tasks to ${labelRole(s.role)} (${s.staff_id})`});
+      run(`INSERT INTO tasks(title,description,priority,created_by,created_by_role,assigned_to,assigned_role,due_at,status,created_at)
+           VALUES(?,?,?,?,?,?,?,?,'Pending',?)`,
+        [String(x.title).trim(),String(x.description||'').trim(),priority,req.user.staff_id,req.user.role,s.staff_id,s.role,x.due_at||'',new Date().toISOString()],
+        res,row=>{
+          created.push({id:row.lastID,assigned_to:s.staff_id,assigned_role:s.role,name:s.name});
+          audit(req.user,'TASK_CREATED',s.staff_id,`${x.title}; priority=${priority}`);
+          createNext(i+1);
+        });
+    });
+  }
+  createNext(0);
+});
+// =====================================================
+// SECTION: FUNCTION labelRole
+// =====================================================
+function labelRole(r){return ({master_admin:'Master Admin',admin:'Admin',field_officer:'Field Officer',officer:'Officer',supervisor:'Supervisor',guard:'Guard'}[r]||r)}
+// END SECTION: FUNCTION labelRole
+
+// =====================================================
+// SECTION: FUNCTION taskAccess
+// =====================================================
+function taskAccess(task,user){
+  return task && (task.assigned_to===user.staff_id || task.created_by===user.staff_id);
+}
+// END SECTION: FUNCTION taskAccess
+
+app.put('/api/tasks/:id/start',auth,(req,res)=>{
+  get('SELECT * FROM tasks WHERE id=?',[req.params.id],(e,t)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!t)return res.status(404).json({error:'Task not found'});
+    if(t.assigned_to!==req.user.staff_id)return res.status(403).json({error:'Only the assigned member can start this task'});
+    if(t.status==='Completed')return res.status(409).json({error:'Completed task cannot be started again'});
+    const now=new Date().toISOString();
+    run("UPDATE tasks SET status='Started',started_at=?,last_update=? WHERE id=?",[now,'Task started',t.id],res,()=>{
+      run("INSERT INTO task_updates(task_id,staff_id,staff_name,update_text,status,created_at) VALUES(?,?,?,?,?,?)",[t.id,req.user.staff_id,req.user.name,'Task started','Started',now],res,()=>{
+        audit(req.user,'TASK_STARTED',t.id,t.title);res.json({message:'Task started',started_at:now});
+      });
+    });
+  });
+});
+app.post('/api/tasks/:id/update',auth,(req,res)=>{
+  const text=String(req.body?.update_text||'').trim();
+  if(!text)return res.status(400).json({error:'Task update is required'});
+  get('SELECT * FROM tasks WHERE id=?',[req.params.id],(e,t)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!t)return res.status(404).json({error:'Task not found'});
+    if(!taskAccess(t,req.user))return res.status(403).json({error:'You cannot update this task'});
+    if(t.status==='Completed')return res.status(409).json({error:'Completed task cannot be updated'});
+    const now=new Date().toISOString(), newStatus=req.body?.status==='Started'?'Started':(t.status==='Pending'?'Started':t.status);
+    run("UPDATE tasks SET status=?,last_update=? WHERE id=?",[newStatus,text,t.id],res,()=>{
+      run("INSERT INTO task_updates(task_id,staff_id,staff_name,update_text,status,created_at) VALUES(?,?,?,?,?,?)",[t.id,req.user.staff_id,req.user.name,text,newStatus,now],res,()=>{
+        audit(req.user,'TASK_UPDATED',t.id,text);res.json({message:'Task update saved',status:newStatus});
+      });
+    });
+  });
+});
+app.post('/api/tasks/:id/complete',auth,(req,res)=>{
+  const x=req.body||{};
+  const summary=String(x.report_summary||'').trim();
+  const timeSummary=String(x.report_time_summary||'').trim();
+  const result=String(x.report_result||'').trim();
+  if(!summary||!timeSummary||!result)return res.status(400).json({error:'Report Summary, Time Summary and Result are required'});
+  get('SELECT * FROM tasks WHERE id=?',[req.params.id],(e,t)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!t)return res.status(404).json({error:'Task not found'});
+    if(t.assigned_to!==req.user.staff_id)return res.status(403).json({error:'Only the assigned member can complete this task'});
+    if(t.status==='Completed')return res.status(409).json({error:'Task is already completed'});
+    const now=new Date().toISOString();
+    run(`UPDATE tasks SET status='Completed',completed_at=?,last_update=?,report_summary=?,report_time_summary=?,report_result=?,report_issues=?,report_next_action=? WHERE id=?`,
+      [now,'Task completed and report submitted',summary,timeSummary,result,String(x.report_issues||'').trim(),String(x.report_next_action||'').trim(),t.id],res,()=>{
+        run("INSERT INTO task_updates(task_id,staff_id,staff_name,update_text,status,created_at) VALUES(?,?,?,?,?,?)",[t.id,req.user.staff_id,req.user.name,'Task completed and report submitted','Completed',now],res,()=>{
+          audit(req.user,'TASK_COMPLETED',t.id,summary);res.json({message:'Task completed and report submitted',completed_at:now});
+        });
+      });
+  });
+});
+app.get('/api/tasks/:id/updates',auth,(req,res)=>{
+  get('SELECT * FROM tasks WHERE id=?',[req.params.id],(e,t)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!taskAccess(t,req.user))return res.status(403).json({error:'Access denied'});
+    all('SELECT * FROM task_updates WHERE task_id=? ORDER BY id DESC',[req.params.id],res);
+  });
+});
+app.get('/api/task-targets',auth,(req,res)=>{
+  const targets=TASK_TARGETS[req.user.role]||[];
+  if(!targets.length)return res.json([]);
+  all(`SELECT id,name,staff_id,role,location_code,status FROM staff WHERE role IN (${targets.map(()=>'?').join(',')}) AND status='active' ORDER BY role,name`,targets,res);
+});
+
+
+// Temporary ID suspension - Admin only.
+app.put('/api/staff/:id/suspend',auth,roles('admin','master_admin'),(req,res)=>{
+  const hours=Number(req.body?.hours); const reason=String(req.body?.reason||'Admin suspension').trim();
+  if(!Number.isFinite(hours)||hours<=0||hours>720) return res.status(400).json({error:'Suspension must be 1-720 hours'});
+  get('SELECT id,role,name,staff_id FROM staff WHERE id=?',[req.params.id],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message}); if(!s)return res.status(404).json({error:'Staff not found'});
+    if(['admin'].includes(s.role))return res.status(403).json({error:'Admin cannot be suspended here'});
+    const until=new Date(Date.now()+hours*3600000).toISOString();
+    run("UPDATE staff SET status='suspended',suspended_until=?,suspension_reason=? WHERE id=?",[until,reason,s.id],res,()=>{
+      run('INSERT INTO suspension_notifications(staff_id,staff_name,staff_role,reason,suspended_until,created_at) VALUES(?,?,?,?,?,?)',[s.staff_id,s.name,s.role,reason,until,new Date().toISOString()],res,row=>{audit(req.user,'ID_SUSPENDED',s.staff_id,`${reason}; until ${until}`);res.json({message:'ID suspended',notification_id:row.lastID,suspended_until:until});});
+    });
+  });
+});
+app.put('/api/staff/:id/activate',auth,roles('admin','master_admin'),(req,res)=>run("UPDATE staff SET status='active',suspended_until=NULL,suspension_reason=NULL WHERE id=?",[req.params.id],res,()=>res.json({message:'Staff activated'})));
+app.get('/api/suspension-notifications',auth,roles('admin','master_admin'),(req,res)=>all('SELECT * FROM suspension_notifications ORDER BY id DESC LIMIT 100',[],res));
+
+// =====================================================
+// HOURLY POINT UPDATE
+// Guard + Supervisor submit a live photo + GPS during each active attendance shift.
+// Demo submissions use isolated tables and never write production attendance/payroll.
+// =====================================================
+// =====================================================
+// SECTION: FUNCTION pointShiftFromAttendance
+// =====================================================
+function pointShiftFromAttendance(row){ return row?.shift==='Night Shift' ? 'Night Shift' : (row?.shift||''); }
+// END SECTION: FUNCTION pointShiftFromAttendance
+
+// =====================================================
+// SECTION: FUNCTION pointStatusForStaff
+// =====================================================
+function pointStatusForStaff(staffId, cb, suppliedSettings=null){
+  const withSettings=settings=>{
+  get(`SELECT a.*,s.role,s.name,s.location_code FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
+       WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1`,[staffId],(e,att)=>{
+    if(e)return cb(e);
+    if(!att) return cb(null,{required:false,reason:'Point update is required during an active attendance shift.'});
+    const now=new Date();
+    const checkInValue=att.check_in_at||`${att.date}T${att.check_in||'00:00:00'}`;
+    const checkIn=new Date(checkInValue);
+    if(!Number.isFinite(checkIn.getTime()))return cb(new Error(`Invalid attendance check-in timestamp for ${staffId}`));
+    const shiftEnd=new Date(checkIn.getTime()+(Number(att.duty_hours)||12)*3600000);
+    const shiftActive=now>=checkIn&&now<shiftEnd;
+    get(`SELECT captured_at FROM point_updates WHERE staff_id=? AND attendance_id=? ORDER BY id DESC LIMIT 1`,[staffId,att.id],(pe,last)=>{
+      if(pe)return cb(pe);
+      const base=last?.captured_at||checkIn.toISOString();
+      const dueAt=new Date(new Date(base).getTime()+Number(settings.interval_minutes)*60000);
+      const missedAt=new Date(dueAt.getTime()+Number(settings.grace_minutes)*60000);
+      const minutesSince=Math.max(0,Math.floor((now-new Date(base))/60000));
+      get(`SELECT l.name AS location_name FROM locations l WHERE l.code=? LIMIT 1`,[att.location_code||''],(locationError,location)=>{
+        if(locationError)return cb(locationError);
+        cb(null,{
+          required:true,attendance_id:att.id,shift:att.shift,location_code:att.location_code||'',
+          location_name:location?.location_name||'',last_at:last?.captured_at||null,
+          check_in_at:att.check_in_at||att.check_in||null,due_at:dueAt.toISOString(),
+          missed_at:missedAt.toISOString(),shift_start_at:checkIn.toISOString(),
+          shift_end_at:shiftEnd.toISOString(),shift_active:shiftActive,
+          minutes_since_last:minutesSince,due:now>=dueAt&&shiftActive,
+          missed:now>=missedAt&&shiftActive,
+          overdue_minutes:Math.max(0,Math.floor((now-dueAt)/60000)),
+          interval_minutes:Number(settings.interval_minutes),grace_minutes:Number(settings.grace_minutes),
+          time_zone:settings.time_zone
+        });
+      });
+    });
+  });
+  };
+  if(suppliedSettings)return withSettings(suppliedSettings);
+  getPointMonitoringSettings((settingsError,settings)=>{
+    if(settingsError)return cb(settingsError);
+    if(!settings)return cb(new Error('Point monitoring settings are unavailable'));
+    withSettings(settings);
+  });
+}
+// END SECTION: FUNCTION pointStatusForStaff
+
+app.get('/api/point-updates/status',auth,roles('guard','supervisor'),(req,res)=>pointStatusForStaff(req.user.staff_id,(e,data)=>e?res.status(500).json({error:e.message}):res.json(data)));
+app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
+  const x=req.body||{}; const photo=String(x.photo||'').trim(), location=String(x.location||'').trim();
+  if(!photo || !location)return res.status(400).json({error:'Live photo and GPS location are required'});
+  const coordinates=/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(location);
+  if(!coordinates)return res.status(400).json({error:'Valid live GPS coordinates are required'});
+  const latitude=Number(coordinates[1]),longitude=Number(coordinates[2]);
+  if(!Number.isFinite(latitude)||latitude < -90||latitude > 90||!Number.isFinite(longitude)||longitude < -180||longitude > 180){
+    return res.status(400).json({error:'GPS coordinates are outside valid latitude/longitude ranges'});
+  }
+  pointStatusForStaff(req.user.staff_id,(e,status)=>{
+    if(e)return res.status(500).json({error:e.message});
+    if(!status.required||!status.shift_active)return res.status(403).json({error:'Hourly Point Update can only be submitted during your active attendance shift.'});
+    if(!status.due)return res.status(409).json({error:`Next Point Update is due at ${new Date(status.due_at).toLocaleTimeString()}.`});
+    checkGeofence(status.location_code,location,(ge,geo)=>{
+      if(ge)return res.status(500).json({error:ge.message});
+      if(geo.configured && !geo.allowed)return res.status(403).json({error:geo.error||`Outside ${status.location_code} geofence (${geo.distance}m / ${geo.radius}m).`});
+      const capturedAt=new Date().toISOString();
+      const pointStatus=status.overdue_minutes>0?`Late by ${status.overdue_minutes} min`:'On Time';
+      db.run(`INSERT INTO point_updates(staff_id,name,role,location_code,location,photo,shift,captured_at,status,attendance_id,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        [req.user.staff_id,req.user.name,req.user.role,status.location_code,location,photo,status.shift,capturedAt,pointStatus,status.attendance_id,status.due_at],function(insertError){
+          if(insertError){
+            if(insertError.code==='SQLITE_CONSTRAINT')return res.status(409).json({error:'A Point Update has already been accepted for this hourly period.'});
+            return res.status(500).json({error:insertError.message});
+          }
+          db.run(`UPDATE point_update_alerts SET status='COMPLETED',completed_at=?,updated_at=?
+            WHERE staff_id=? AND attendance_id=? AND due_at=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
+            [capturedAt,capturedAt,req.user.staff_id,status.attendance_id,status.due_at],alertError=>{
+              if(alertError)console.error('Point alert completion update failed:',alertError.message);
+              audit(req.user,'POINT_UPDATE_SUBMITTED',req.user.staff_id,`${status.shift}; ${status.location_code}; ${pointStatus}`);
+              audit(req.user,'POINT_ALERT_COMPLETED',req.user.staff_id,`Due ${status.due_at}; submission ${capturedAt}`);
+              res.status(201).json({id:this.lastID,message:'Hourly Point Update submitted',captured_at:capturedAt,status:pointStatus});
+            });
+        });
+    });
+  });
+});
+app.get('/api/point-updates',auth,roles('admin','master_admin'),(req,res)=>{
+  const role=String(req.query.role||'all'), location=String(req.query.location||'all'), date=String(req.query.date||'');
+  const where=[],params=[];
+  if(['guard','supervisor'].includes(role)){where.push('p.role=?');params.push(role)}
+  if(location!=='all'&&location){where.push('p.location_code=?');params.push(location)}
+  if(date){where.push('substr(p.captured_at,1,10)=?');params.push(date)}
+  let sql=`SELECT p.* FROM point_updates p`;
+  if(where.length)sql+=' WHERE '+where.join(' AND ');
+  sql+=' ORDER BY p.captured_at DESC,p.id DESC LIMIT 1000';
+  all(sql,params,res);
+});
+
+app.get('/api/point-monitoring/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  getPointMonitoringSettings((error,settings)=>error?res.status(500).json({error:error.message}):res.json(settings));
+});
+
+app.put('/api/point-monitoring/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  const input=req.body||{};
+  const hasShiftWindow=input.shift_start!==undefined||input.shift_end!==undefined;
+  const shiftStart=hasShiftWindow?String(input.shift_start||'').trim():null;
+  const shiftEnd=hasShiftWindow?String(input.shift_end||'').trim():null;
+  const timeZone=input.time_zone===undefined?null:String(input.time_zone||'Asia/Kolkata').trim();
+  const interval=Number(input.interval_minutes);
+  const grace=Number(input.grace_minutes);
+  const reminder=Number(input.reminder_minutes);
+  const escalation=Number(input.escalation_minutes);
+  try{
+    if(hasShiftWindow&&parseTimeMinutes(shiftStart)===parseTimeMinutes(shiftEnd))throw new Error('Shift start and end times must be different');
+    if(timeZone)new Intl.DateTimeFormat('en-GB',{timeZone}).format(new Date());
+  }catch(error){return res.status(400).json({error:error.message||'Invalid shift time or time zone'});}
+  if(!Number.isInteger(interval)||interval<5||interval>720||
+    !Number.isInteger(grace)||grace<0||grace>120||
+    !Number.isInteger(reminder)||reminder<1||reminder>240||
+    !Number.isInteger(escalation)||escalation<1||escalation>720){
+    return res.status(400).json({error:'Interval 5-720 min, grace 0-120 min, reminder 1-240 min and escalation 1-720 min are required'});
+  }
+  const updatedAt=new Date().toISOString();
+  db.run(`UPDATE point_monitoring_settings SET shift_start=COALESCE(?,shift_start),shift_end=COALESCE(?,shift_end),
+    time_zone=COALESCE(?,time_zone),interval_minutes=?,
+    grace_minutes=?,reminder_minutes=?,escalation_minutes=?,updated_by=?,updated_at=? WHERE id=1`,
+    [shiftStart,shiftEnd,timeZone,interval,grace,reminder,escalation,req.user.staff_id,updatedAt],function(error){
+      if(error)return res.status(500).json({error:error.message});
+      if(!this.changes)return res.status(500).json({error:'Monitoring settings were not initialized'});
+      audit(req.user,'POINT_MONITORING_SETTINGS_UPDATED','system',
+        `${shiftStart}-${shiftEnd} ${timeZone}; interval ${interval}; grace ${grace}; reminder ${reminder}; escalation ${escalation}`);
+      getPointMonitoringSettings((readError,settings)=>readError?res.status(500).json({error:readError.message}):res.json(settings));
+    });
+});
+
+app.get('/api/point-monitoring/dashboard',auth,roles('admin','master_admin'),(req,res)=>{
+  getPointMonitoringSettings((settingsError,settings)=>{
+    if(settingsError)return res.status(500).json({error:settingsError.message});
+    const filters=req.query||{};
+    const sql=`SELECT g.staff_id,g.name,g.role,g.location_code,g.parent_id,g.reliever_parent_id,
+      (SELECT s.staff_id FROM staff s WHERE s.role='supervisor' AND s.status='active'
+        AND s.staff_id IN (g.parent_id,g.reliever_parent_id)
+        ORDER BY CASE WHEN s.staff_id=g.parent_id THEN 0 WHEN s.staff_id=g.reliever_parent_id THEN 1 ELSE 2 END LIMIT 1) AS supervisor_id,
+      (SELECT f.staff_id FROM staff f WHERE f.role IN ('field_officer','officer') AND f.status='active'
+        AND (f.staff_id IN (SELECT la.staff_id FROM location_assignments la WHERE la.location_code=g.location_code)
+          OR f.staff_id IN (SELECT parent_id FROM staff WHERE role='supervisor'
+              AND staff_id IN (g.parent_id,g.reliever_parent_id)))
+        ORDER BY CASE WHEN f.staff_id=g.parent_id THEN 0 ELSE 1 END LIMIT 1) AS field_officer_id
+      FROM staff g WHERE g.role='guard' AND g.status='active' AND trim(COALESCE(g.location_code,''))<>'' ORDER BY g.location_code,g.name`;
+    db.all(sql,[],(guardError,guards)=>{
+      if(guardError)return res.status(500).json({error:guardError.message});
+      const statuses=[];
+      let index=0;
+      const next=()=>{
+        if(index<guards.length){
+          const guard=guards[index++];
+          return pointStatusForStaff(guard.staff_id,(statusError,status)=>{
+            if(statusError)return res.status(500).json({error:statusError.message});
+            if(status?.required&&status.shift_active)statuses.push({...guard,...status});
+            next();
+          },settings);
+        }
+        let visible=statuses;
+        if(filters.location&&filters.location!=='all')visible=visible.filter(row=>row.location_code===filters.location);
+        if(filters.staff_id)visible=visible.filter(row=>row.staff_id.toLowerCase().includes(String(filters.staff_id).toLowerCase()));
+        if(filters.field_officer&&filters.field_officer!=='all')visible=visible.filter(row=>row.field_officer_id===filters.field_officer);
+        if(filters.supervisor&&filters.supervisor!=='all')visible=visible.filter(row=>row.supervisor_id===filters.supervisor);
+        if(filters.shift&&filters.shift!=='all'&&filters.shift!=='Night Shift')visible=[];
+        const today=getLocalDate(new Date(),settings.time_zone);
+        const date=String(filters.date||today);
+        db.all(`SELECT a.*,s.name AS staff_name FROM point_update_alerts a
+          LEFT JOIN staff s ON s.staff_id=a.staff_id
+          WHERE a.status IN ('ACTIVE','ACKNOWLEDGED','COMPLETED','EXPIRED')
+          ORDER BY a.missed_at DESC LIMIT 1000`,[],(alertError,alerts)=>{
+          if(alertError)return res.status(500).json({error:alertError.message});
+          const filteredAlerts=alerts.filter(alert=>
+            getLocalDate(alert.missed_at,settings.time_zone)===date&&
+            (!filters.location||filters.location==='all'||alert.location_code===filters.location)&&
+            (!filters.staff_id||alert.staff_id.toLowerCase().includes(String(filters.staff_id).toLowerCase()))
+          );
+          const liveAlerts=filteredAlerts.filter(alert=>['ACTIVE','ACKNOWLEDGED'].includes(alert.status));
+          const updatedToday=new Set();
+          db.all('SELECT staff_id,captured_at FROM point_updates WHERE shift=? ORDER BY captured_at DESC', ['Night Shift'],(updateError,updates)=>{
+            if(updateError)return res.status(500).json({error:updateError.message});
+            updates.forEach(update=>{if(getLocalDate(update.captured_at,settings.time_zone)===date)updatedToday.add(update.staff_id);});
+            const rows=visible.map(row=>{
+              const activeAlert=liveAlerts.find(alert=>alert.staff_id===row.staff_id&&Number(alert.attendance_id)===Number(row.attendance_id));
+              const state=activeAlert?activeAlert.status==='ACKNOWLEDGED'?'ACKNOWLEDGED':'MISSED':
+                row.due?'PENDING':'COMPLETED';
+              return {...row,monitoring_status:state,updated_today:updatedToday.has(row.staff_id)};
+            });
+            const locations=new Set(visible.map(row=>row.location_code).filter(Boolean));
+            const summary={
+              active_guards:visible.length,
+              assigned_locations:locations.size,
+              updates_completed:rows.filter(row=>row.monitoring_status==='COMPLETED').length,
+              updates_pending:rows.filter(row=>row.monitoring_status==='PENDING').length,
+              missed_updates:rows.filter(row=>row.monitoring_status==='MISSED'||row.monitoring_status==='ACKNOWLEDGED').length
+            };
+            const lastUpdate=updates.find(update=>visible.some(row=>row.staff_id===update.staff_id));
+            const lastAlert=liveAlerts[0];
+            const latestUpdate=lastUpdate?.captured_at||null;
+            const nextDue=rows.filter(row=>row.due_at).sort((a,b)=>a.due_at.localeCompare(b.due_at))[0]?.due_at||null;
+            res.json({settings,summary,rows,alerts:filteredAlerts,last_update_at:latestUpdate,
+              next_update_due_at:nextDue,missed_location:lastAlert?.location_name||lastAlert?.location_code||null});
+          });
+        });
+      };
+      next();
+    });
+  });
+});
+
+app.post('/api/point-monitoring/alerts/:id/acknowledge',auth,(req,res)=>{
+  if(!['admin','master_admin','field_officer','officer'].includes(req.user.role)){
+    return res.status(403).json({error:'Only Admin, Master Admin or assigned Field Officer can acknowledge alerts'});
+  }
+  get(`SELECT a.*,s.name AS staff_name FROM point_update_alerts a
+    LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.id=?`,[req.params.id],(error,alert)=>{
+    if(error)return res.status(500).json({error:error.message});
+    if(!alert)return res.status(404).json({error:'Missed Point Update alert not found'});
+    if(['field_officer','officer'].includes(req.user.role)){
+      get(`SELECT 1 AS allowed WHERE EXISTS (
+        SELECT 1 FROM location_assignments WHERE staff_id=? AND location_code=?
+      ) OR EXISTS (
+        SELECT 1 FROM staff g WHERE g.staff_id=? AND (
+          g.parent_id=? OR g.reliever_parent_id=?
+        )
+      )`,[req.user.staff_id,alert.location_code,alert.staff_id,req.user.staff_id,req.user.staff_id],(permissionError,permission)=>{
+        if(permissionError)return res.status(500).json({error:permissionError.message});
+        if(!permission)return res.status(403).json({error:'This alert is not assigned to your locations'});
+        acknowledgePointAlert(req,res,alert);
+      });
+      return;
+    }
+    acknowledgePointAlert(req,res,alert);
+  });
+});
+
+function acknowledgePointAlert(req,res,alert){
+  if(alert.status!=='ACTIVE')return res.status(409).json({error:`Alert is ${String(alert.status).toLowerCase()} and cannot be acknowledged`});
+  const acknowledgedAt=new Date().toISOString();
+  db.run(`UPDATE point_update_alerts SET status='ACKNOWLEDGED',acknowledged_by=?,acknowledged_at=?,updated_at=?
+    WHERE id=? AND status='ACTIVE'`,[req.user.staff_id,acknowledgedAt,acknowledgedAt,alert.id],function(error){
+    if(error)return res.status(500).json({error:error.message});
+    if(!this.changes)return res.status(409).json({error:'Alert was already updated by another user'});
+    audit(req.user,'POINT_UPDATE_ALERT_ACKNOWLEDGED',alert.staff_id,`Alert ${alert.id}; update remains pending`);
+    res.json({ok:true,status:'ACKNOWLEDGED',acknowledged_at:acknowledgedAt,update_completed:false});
+  });
+}
+
+function getAlarmHistory(filters,done){
+  const actualSql=`SELECT 'PRODUCTION' AS mode,a.id,a.staff_id,COALESCE(s.name,a.staff_id) AS staff_name,
+    a.location_code,COALESCE(a.location_name,l.name,a.location_code,'') AS location_name,
+    a.due_at AS scheduled_update_time,p.captured_at AS actual_update_time,a.created_at AS alarm_trigger_time,
+    (SELECT group_concat(DISTINCT d.recipient_id) FROM point_alert_deliveries d WHERE d.alert_id=a.id) AS alert_recipient,
+    a.status AS alarm_status,a.completed_at AS resolution_time,
+    (SELECT group_concat(DISTINCT la.staff_id) FROM location_assignments la
+      JOIN staff f ON f.staff_id=la.staff_id AND f.status='active'
+      WHERE la.location_code=a.location_code AND f.role IN ('field_officer','officer')) AS field_officer_ids
+    FROM point_update_alerts a
+    LEFT JOIN staff s ON s.staff_id=a.staff_id
+    LEFT JOIN locations l ON l.code=a.location_code
+    LEFT JOIN point_updates p ON p.staff_id=a.staff_id AND p.attendance_id=a.attendance_id AND p.due_at=a.due_at
+    ORDER BY a.created_at DESC LIMIT 3000`;
+  db.all(actualSql,[],(actualError,actualRows)=>{
+    if(actualError)return done(actualError);
+    const demoSql=`SELECT 'DEMO' AS mode,c.id,c.staff_id,c.staff_name,c.location_code,c.location_name,
+      c.scheduled_at AS scheduled_update_time,u.captured_at AS actual_update_time,c.triggered_at AS alarm_trigger_time,
+      (SELECT group_concat(DISTINCT d.recipient_id) FROM point_monitoring_demo_deliveries d WHERE d.cycle_id=c.id) AS alert_recipient,
+      c.status AS alarm_status,COALESCE(c.resolved_at,c.completed_at) AS resolution_time,
+      (SELECT group_concat(DISTINCT la.staff_id) FROM location_assignments la
+        JOIN staff f ON f.staff_id=la.staff_id AND f.status='active'
+        WHERE la.location_code=c.location_code AND f.role IN ('field_officer','officer')) AS field_officer_ids
+      FROM point_monitoring_demo_cycles c
+      LEFT JOIN point_monitoring_demo_updates u ON u.cycle_id=c.id
+      ORDER BY c.scheduled_at DESC LIMIT 3000`;
+    db.all(demoSql,[],(demoError,demoRows)=>{
+      if(demoError)return done(demoError);
+      let rows=[...(actualRows||[]),...(demoRows||[])];
+      if(filters.from)rows=rows.filter(row=>String(row.scheduled_update_time||'').slice(0,10)>=filters.from);
+      if(filters.to)rows=rows.filter(row=>String(row.scheduled_update_time||'').slice(0,10)<=filters.to);
+      if(filters.location)rows=rows.filter(row=>row.location_code===filters.location);
+      if(filters.guard)rows=rows.filter(row=>row.staff_id===filters.guard);
+      if(filters.field_officer)rows=rows.filter(row=>String(row.field_officer_ids||'').split(',').includes(filters.field_officer));
+      if(filters.status){
+        const status=filters.status.toLowerCase();
+        rows=rows.filter(row=>{
+          const value=String(row.alarm_status||'').toUpperCase();
+          if(status==='pending')return ['ACTIVE','ACKNOWLEDGED','PENDING'].includes(value);
+          if(status==='resolved')return ['COMPLETED','RESOLVED'].includes(value);
+          if(status==='missed')return ['MISSED','ACTIVE','ACKNOWLEDGED','EXPIRED'].includes(value);
+          return true;
+        });
+      }
+      rows.sort((a,b)=>String(b.alarm_trigger_time||b.scheduled_update_time).localeCompare(String(a.alarm_trigger_time||a.scheduled_update_time)));
+      done(null,rows);
+    });
+  });
+}
+
+app.get('/api/point-monitoring/alerts',auth,roles('admin','master_admin','field_officer','officer','supervisor','guard'),(req,res)=>{
+  const role=req.user.role,staffId=req.user.staff_id;
+  const scope=role==='guard'
+    ? 'a.staff_id=?'
+    : role==='supervisor'
+      ? 'a.staff_id IN (SELECT staff_id FROM staff WHERE role=\'guard\' AND (parent_id=? OR reliever_parent_id=?))'
+      : ['field_officer','officer'].includes(role)
+        ? '(a.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) OR a.staff_id IN (SELECT g.staff_id FROM staff g WHERE g.parent_id=? OR g.reliever_parent_id=?))'
+        : '1=1';
+  const params=role==='guard'?[staffId]:role==='supervisor'?[staffId,staffId]:['field_officer','officer'].includes(role)?[staffId,staffId,staffId]:[];
+  db.all(`SELECT a.id,a.staff_id,COALESCE(s.name,a.staff_id) AS staff_name,a.location_code,a.location_name,
+      a.due_at,a.missed_at,a.created_at,a.status,a.priority,a.last_update_at
+    FROM point_update_alerts a LEFT JOIN staff s ON s.staff_id=a.staff_id
+    WHERE ${scope} AND a.status IN ('ACTIVE','ACKNOWLEDGED')
+    ORDER BY a.missed_at DESC LIMIT 200`,params,(error,production)=>{
+    if(error)return res.status(500).json({error:error.message});
+    const demoScope=role==='guard'?'c.staff_id=?':
+      role==='supervisor'?'c.staff_id IN (SELECT staff_id FROM staff WHERE role=\'guard\' AND (parent_id=? OR reliever_parent_id=?))':
+      ['field_officer','officer'].includes(role)?'(c.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) OR c.staff_id IN (SELECT g.staff_id FROM staff g WHERE g.parent_id=? OR g.reliever_parent_id=?))':'1=1';
+    const demoParams=role==='guard'?[staffId]:role==='supervisor'?[staffId,staffId]:['field_officer','officer'].includes(role)?[staffId,staffId,staffId]:[];
+    db.all(`SELECT c.id,c.staff_id,c.staff_name,c.location_code,c.location_name,c.scheduled_at AS due_at,
+      c.triggered_at AS missed_at,c.status,c.reminder_count,u.captured_at AS completed_at
+      FROM point_monitoring_demo_cycles c LEFT JOIN point_monitoring_demo_updates u ON u.cycle_id=c.id
+      WHERE ${demoScope} AND c.status IN ('MISSED','PENDING') ORDER BY c.scheduled_at DESC LIMIT 200`,
+    demoParams,(demoError,demoRows)=>{
+      if(demoError)return res.status(500).json({error:demoError.message});
+      res.json([
+        ...(production||[]).map(row=>({...row,mode:'PRODUCTION'})),
+        ...(demoRows||[]).map(row=>({...row,mode:'DEMO',priority:'NORMAL'}))
+      ]);
+    });
+  });
+});
+
+app.get('/api/point-monitoring/team',auth,roles('field_officer','officer','supervisor'),(req,res)=>{
+  const isSupervisor=req.user.role==='supervisor';
+  const scope=isSupervisor
+    ? `g.role='guard' AND (g.parent_id=? OR g.reliever_parent_id=?)`
+    : `g.role='guard' AND g.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)`;
+  const params=isSupervisor?[req.user.staff_id,req.user.staff_id]:[req.user.staff_id];
+  getPointMonitoringSettings((settingsError,settings)=>{
+    if(settingsError)return res.status(500).json({error:settingsError.message});
+    db.all(`SELECT g.staff_id,g.name,g.location_code,g.parent_id,g.reliever_parent_id
+      FROM staff g WHERE g.status='active' AND ${scope} ORDER BY g.location_code,g.name`,params,(guardError,guards)=>{
+      if(guardError)return res.status(500).json({error:guardError.message});
+      const rows=[];
+      let index=0;
+      const next=()=>{
+        if(index>=guards.length)return res.json(rows);
+        const guard=guards[index++];
+        pointStatusForStaff(guard.staff_id,(statusError,status)=>{
+          if(statusError)return res.status(500).json({error:statusError.message});
+          const current=status?.required&&status.shift_active;
+          rows.push({
+            ...guard,
+            last_update_at:status?.last_at||null,
+            due_at:current?status.due_at:null,
+            monitoring_status:!current?'OFF_DUTY':status.missed?'MISSED':status.due?'PENDING':'COMPLETED'
+          });
+          next();
+        },settings);
+      };
+      next();
+    });
+  });
+});
+
+app.get('/api/point-monitoring/history',auth,roles('admin','master_admin'),(req,res)=>{
+  const filters={
+    from:String(req.query.from||''),
+    to:String(req.query.to||''),
+    location:String(req.query.location||''),
+    guard:String(req.query.guard||''),
+    field_officer:String(req.query.field_officer||''),
+    status:String(req.query.status||'')
+  };
+  if((filters.from&&!/^\d{4}-\d{2}-\d{2}$/.test(filters.from))||
+    (filters.to&&!/^\d{4}-\d{2}-\d{2}$/.test(filters.to))||
+    !['','pending','resolved','missed'].includes(filters.status.toLowerCase())){
+    return res.status(400).json({error:'Invalid alarm history filter'});
+  }
+  getAlarmHistory(filters,(error,rows)=>error?res.status(500).json({error:error.message}):res.json(rows));
+});
+
+app.get('/api/point-monitoring/history/export',auth,roles('admin','master_admin'),(req,res)=>{
+  const filters={
+    from:String(req.query.from||''),to:String(req.query.to||''),
+    location:String(req.query.location||''),guard:String(req.query.guard||''),
+    field_officer:String(req.query.field_officer||''),status:String(req.query.status||'')
+  };
+  const format=String(req.query.format||'xls').toLowerCase();
+  if(!['xls','pdf'].includes(format))return res.status(400).json({error:'Choose Excel or PDF format'});
+  if((filters.from&&!/^\d{4}-\d{2}-\d{2}$/.test(filters.from))||
+    (filters.to&&!/^\d{4}-\d{2}-\d{2}$/.test(filters.to))||
+    !['','pending','resolved','missed'].includes(filters.status.toLowerCase())){
+    return res.status(400).json({error:'Invalid alarm history filter'});
+  }
+  getAlarmHistory(filters,(error,rows)=>{
+    if(error)return res.status(500).json({error:error.message});
+    const headers=['Mode','Staff Name','Staff ID','Location','Scheduled Update Time','Actual Update Time',
+      'Alarm Trigger Time','Alert Recipient','Alarm Status','Resolution Time'];
+    const values=rows.map(row=>[
+      row.mode,row.staff_name,row.staff_id,row.location_name||row.location_code,
+      row.scheduled_update_time,row.actual_update_time,row.alarm_trigger_time,
+      row.alert_recipient,row.alarm_status,row.resolution_time
+    ]);
+    const filename=`sndf-alarm-history-${new Date().toISOString().slice(0,10)}.${format}`;
+    if(format==='xls'){
+      const xmlCell=value=>`<Cell><Data ss:Type="String">${excelXml(value)}</Data></Cell>`;
+      const workbook=`<?xml version="1.0"?>
+        <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+          xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+          <Worksheet ss:Name="Alarm History"><Table>
+            <Row>${headers.map(xmlCell).join('')}</Row>
+            ${values.map(row=>`<Row>${row.map(xmlCell).join('')}</Row>`).join('')}
+          </Table></Worksheet>
+        </Workbook>`;
+      res.setHeader('Content-Type','application/vnd.ms-excel; charset=utf-8');
+      res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+      return res.send(workbook);
+    }
+    res.setHeader('Content-Type','application/pdf');
+    res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+    const doc=new PDFDocument({size:'A3',layout:'landscape',margin:24,info:{Title:'SNDF Alarm History',Author:'SNDF Management'}});
+    doc.on('error',pdfError=>{
+      console.error('Alarm history PDF generation failed:',pdfError.message);
+      if(!res.headersSent)res.status(500).end();else res.destroy(pdfError);
+    });
+    doc.pipe(res);
+    doc.font('Helvetica-Bold').fontSize(18).text('SNDF MANAGEMENT | ALARM HISTORY');
+    doc.moveDown(0.5).font('Helvetica').fontSize(8);
+    const widths=[55,100,65,90,100,100,100,95,60,100];
+    const rowHeight=28;
+    const drawRow=(row,bold=false)=>{
+      if(doc.y+rowHeight>doc.page.height-24){doc.addPage({size:'A3',layout:'landscape',margin:24});}
+      const y=doc.y,x0=24;
+      let x=x0;
+      row.forEach((value,index)=>{
+        doc.rect(x,y,widths[index],rowHeight).fill(bold?'#155bb2':'#ffffff').stroke('#dbe3eb');
+        doc.fillColor(bold?'#ffffff':'#17283d').font(bold?'Helvetica-Bold':'Helvetica').fontSize(7)
+          .text(String(value??'—'),x+3,y+4,{width:widths[index]-6,height:rowHeight-5,lineBreak:false,ellipsis:true});
+        x+=widths[index];
+      });
+      doc.y=y+rowHeight;
+    };
+    drawRow(headers,true);
+    if(!values.length)doc.text('No alarm history matches these filters.');
+    values.forEach(row=>drawRow(row));
+    doc.end();
+  });
+});
+
+app.get('/api/point-monitoring/demo/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  get(`SELECT d.*,s.name AS staff_name,l.name AS location_name
+    FROM point_monitoring_demo_settings d
+    LEFT JOIN staff s ON s.staff_id=d.staff_id LEFT JOIN locations l ON l.code=d.location_code
+    WHERE d.id=1`,[],(error,settings)=>error?res.status(500).json({error:error.message}):res.json(settings));
+});
+
+app.put('/api/point-monitoring/demo/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  const input=req.body||{};
+  const enabled=Number(input.enabled)?1:0;
+  const testInterval=Number(input.test_interval_minutes);
+  const reminderInterval=Number(input.reminder_interval_minutes);
+  const alarmDuration=Number(input.alarm_duration_minutes);
+  const cameraEnabled=Number(input.camera_enabled)?1:0;
+  const locationCode=String(input.location_code||'').trim();
+  const staffId=String(input.staff_id||'').trim();
+  if(!Number.isInteger(testInterval)||testInterval<1||testInterval>720||
+    !Number.isInteger(reminderInterval)||reminderInterval<1||reminderInterval>240||
+    !Number.isInteger(alarmDuration)||alarmDuration<1||alarmDuration>120){
+    return res.status(400).json({error:'Test interval 1-720 min, reminder 1-240 min, and alarm duration 1-120 min are required'});
+  }
+  if(enabled&&(!locationCode||!staffId))return res.status(400).json({error:'Choose a test location and active Guard before enabling Demo Mode'});
+  const saveSettings=()=>{
+    const now=new Date().toISOString();
+    const firstCycleAt=enabled?now:null;
+    db.run(`UPDATE point_monitoring_demo_settings SET enabled=?,test_interval_minutes=?,reminder_interval_minutes=?,
+      alarm_duration_minutes=?,camera_enabled=?,location_code=?,staff_id=?,next_cycle_at=?,updated_by=?,updated_at=? WHERE id=1`,
+    [enabled,testInterval,reminderInterval,alarmDuration,cameraEnabled,locationCode||null,staffId||null,
+      firstCycleAt,req.user.staff_id,now],function(updateError){
+      if(updateError)return res.status(500).json({error:updateError.message});
+      if(!enabled){
+        db.run(`UPDATE point_monitoring_demo_cycles SET
+          status=CASE WHEN status='MISSED' THEN 'RESOLVED' ELSE 'DISABLED' END,
+          resolved_at=CASE WHEN status='MISSED' THEN ? ELSE resolved_at END,updated_at=?
+          WHERE status IN ('PENDING','MISSED')`,[now,now],resolveError=>{
+          if(resolveError)return res.status(500).json({error:resolveError.message});
+          audit(req.user,'POINT_DEMO_MODE_DISABLED','system','Demo alarms resolved; real attendance and point records unchanged');
+          get(`SELECT d.*,s.name AS staff_name,l.name AS location_name FROM point_monitoring_demo_settings d
+            LEFT JOIN staff s ON s.staff_id=d.staff_id LEFT JOIN locations l ON l.code=d.location_code WHERE d.id=1`,
+          [],(readError,settings)=>readError?res.status(500).json({error:readError.message}):res.json(settings));
+        });
+        return;
+      }
+      audit(req.user,'POINT_DEMO_SETTINGS_UPDATED','system',`${locationCode}; ${staffId}; cycle ${testInterval}m; reminder ${reminderInterval}m`);
+      get(`SELECT d.*,s.name AS staff_name,l.name AS location_name FROM point_monitoring_demo_settings d
+        LEFT JOIN staff s ON s.staff_id=d.staff_id LEFT JOIN locations l ON l.code=d.location_code WHERE d.id=1`,
+      [],(readError,settings)=>readError?res.status(500).json({error:readError.message}):res.json(settings));
+    });
+  };
+  if(!enabled)return saveSettings();
+  get(`SELECT staff_id,role,status,location_code FROM staff WHERE staff_id=?`,[staffId],(staffError,guard)=>{
+    if(staffError)return res.status(500).json({error:staffError.message});
+    if(!guard||guard.role!=='guard'||guard.status!=='active')return res.status(400).json({error:'Test Staff must be an active Guard'});
+    if(guard.location_code!==locationCode)return res.status(400).json({error:'Test Location must match the Guard assigned location'});
+    get('SELECT code FROM locations WHERE code=? AND active=1',[locationCode],(locationError,location)=>{
+      if(locationError)return res.status(500).json({error:locationError.message});
+      if(!location)return res.status(400).json({error:'Test Location must be active'});
+      saveSettings();
+    });
+  });
+});
+
+app.get('/api/point-monitoring/demo/status',auth,roles('guard','supervisor','field_officer','officer','admin','master_admin'),(req,res)=>{
+  get(`SELECT d.enabled,d.test_interval_minutes,d.reminder_interval_minutes,d.alarm_duration_minutes,
+      d.camera_enabled,d.location_code,d.staff_id,s.name AS staff_name,l.name AS location_name
+    FROM point_monitoring_demo_settings d LEFT JOIN staff s ON s.staff_id=d.staff_id
+    LEFT JOIN locations l ON l.code=d.location_code WHERE d.id=1`,[],(error,settings)=>{
+    if(error)return res.status(500).json({error:error.message});
+    if(!settings)return res.status(500).json({error:'Demo monitoring settings are unavailable'});
+    let access='none';
+    if(['admin','master_admin'].includes(req.user.role))access='admin';
+    else if(req.user.role==='guard'&&req.user.staff_id===settings.staff_id)access='guard';
+    else if(req.user.role==='supervisor')access='supervisor';
+    else if(['field_officer','officer'].includes(req.user.role))access='officer';
+    if(access==='supervisor'||access==='officer'){
+      get(`SELECT 1 AS allowed WHERE EXISTS (
+        SELECT 1 FROM staff g WHERE g.staff_id=? AND (
+          g.parent_id=? OR g.reliever_parent_id=? OR g.location_code IN
+            (SELECT location_code FROM location_assignments WHERE staff_id=?)
+        ))`,[settings.staff_id,req.user.staff_id,req.user.staff_id,req.user.staff_id],(permissionError,permission)=>{
+        if(permissionError)return res.status(500).json({error:permissionError.message});
+        if(!permission)access='none';
+        return sendStatus();
+      });
+      return;
+    }
+    sendStatus();
+    function sendStatus(){
+      const query=access==='admin'?'SELECT * FROM point_monitoring_demo_cycles ORDER BY scheduled_at DESC LIMIT 100':
+        access==='none'?'SELECT * FROM point_monitoring_demo_cycles WHERE 1=0':
+        `SELECT * FROM point_monitoring_demo_cycles WHERE staff_id=? ORDER BY scheduled_at DESC LIMIT 10`;
+      const params=['admin','none'].includes(access)?[]:[settings.staff_id];
+      db.all(query,params,(cycleError,cycles)=>{
+        if(cycleError)return res.status(500).json({error:cycleError.message});
+        const active=cycles.find(cycle=>['PENDING','MISSED'].includes(cycle.status))||null;
+        const visibleSettings=access==='none'
+          ?{...settings,staff_id:null,staff_name:null,location_code:null,location_name:null}
+          :settings;
+        res.json({settings:visibleSettings,access,cycle:active,history:access==='guard'?[]:cycles});
+      });
+    }
+  });
+});
+
+app.post('/api/point-monitoring/demo/update',auth,roles('guard'),(req,res)=>{
+  const input=req.body||{};
+  const gps=String(input.gps_coordinates||'').trim();
+  const pointStatus=String(input.point_status||'SAFE').trim().toUpperCase();
+  const remarks=String(input.remarks||'').trim();
+  const photo=String(input.photo||'').trim();
+  const coordinates=/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(gps);
+  if(!coordinates)return res.status(400).json({error:'Valid live GPS coordinates are required'});
+  const latitude=Number(coordinates[1]),longitude=Number(coordinates[2]);
+  if(!Number.isFinite(latitude)||latitude < -90||latitude > 90||!Number.isFinite(longitude)||longitude < -180||longitude > 180){
+    return res.status(400).json({error:'GPS coordinates are outside valid latitude/longitude ranges'});
+  }
+  if(!['SAFE','ISSUE'].includes(pointStatus))return res.status(400).json({error:'Point Status must be Safe or Issue'});
+  if(remarks.length>500)return res.status(400).json({error:'Remarks must be 500 characters or fewer'});
+  get(`SELECT * FROM point_monitoring_demo_settings WHERE id=1`,[],(settingsError,settings)=>{
+    if(settingsError)return res.status(500).json({error:settingsError.message});
+    if(!settings?.enabled||settings.staff_id!==req.user.staff_id)return res.status(403).json({error:'Demo update is not enabled for this Guard'});
+    if(settings.camera_enabled&&(!photo.startsWith('data:image/')||photo.length>8*1024*1024)){
+      return res.status(400).json({error:'A camera photo is required and must be 8 MB or smaller'});
+    }
+    get(`SELECT staff_id,name,location_code,status FROM staff WHERE staff_id=?`,[req.user.staff_id],(staffError,guard)=>{
+      if(staffError)return res.status(500).json({error:staffError.message});
+      if(!guard||guard.status!=='active'||guard.location_code!==settings.location_code){
+        return res.status(403).json({error:'This Guard is not assigned to the configured demo location'});
+      }
+      get(`SELECT * FROM point_monitoring_demo_cycles WHERE staff_id=? AND status IN ('PENDING','MISSED')
+        ORDER BY scheduled_at LIMIT 1`,[req.user.staff_id],(cycleError,cycle)=>{
+        if(cycleError)return res.status(500).json({error:cycleError.message});
+        if(!cycle)return res.status(409).json({error:'No active Demo update cycle is available yet'});
+        checkGeofence(settings.location_code,gps,(geoError,geo)=>{
+          if(geoError)return res.status(500).json({error:geoError.message});
+          if(geo.configured&&!geo.allowed)return res.status(403).json({error:geo.error||'Outside the configured demo location geofence'});
+          const now=new Date().toISOString();
+          const nextStatus=cycle.status==='MISSED'?'RESOLVED':'COMPLETED';
+          db.run(`UPDATE point_monitoring_demo_cycles SET status=?,completed_at=?,resolved_at=?,updated_at=?
+            WHERE id=? AND status=?`,
+          [nextStatus,now,cycle.status==='MISSED'?now:null,now,cycle.id,cycle.status],function(updateError){
+            if(updateError)return res.status(500).json({error:updateError.message});
+            if(!this.changes)return res.status(409).json({error:'Demo cycle was already updated'});
+            db.run(`INSERT INTO point_monitoring_demo_updates
+              (cycle_id,staff_id,location_code,gps_coordinates,photo,point_status,remarks,captured_at,server_timestamp)
+              VALUES(?,?,?,?,?,?,?,?,?)`,
+            [cycle.id,guard.staff_id,settings.location_code,gps,photo||null,pointStatus,remarks,now,now],insertError=>{
+              if(insertError){
+                db.run(`UPDATE point_monitoring_demo_cycles SET status=?,completed_at=NULL,resolved_at=NULL,updated_at=?
+                  WHERE id=? AND status=?`,[cycle.status,new Date().toISOString(),cycle.id,nextStatus],rollbackError=>{
+                  if(rollbackError)console.error('Demo cycle recovery failed:',rollbackError.message);
+                });
+                return res.status(insertError.code==='SQLITE_CONSTRAINT'?409:500)
+                  .json({error:insertError.code==='SQLITE_CONSTRAINT'?'This Demo cycle already has an update':insertError.message});
+              }
+              audit(req.user,'POINT_DEMO_UPDATE_SUBMITTED',guard.staff_id,`Cycle ${cycle.id}; ${settings.location_code}; ${pointStatus}`);
+              res.status(201).json({message:'Demo Point Update submitted',status:nextStatus,server_timestamp:now});
+            });
+          });
+        });
+      });
+    });
+  });
+});
+
+// Profile viewer for Admin/Master Admin. Read-only; no edit action is exposed.
+app.get('/api/staff/:id/profile-view',auth,roles('admin','master_admin'),(req,res)=>{
+  get(`SELECT id,role,name,staff_id,post,salary,location_code,parent_id,status,suspended_until,suspension_reason,dob,department,contact_number,dp,
+      age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
+      training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE id=?`,[req.params.id],(e,row)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!row)return res.status(404).json({error:'Profile not found'});
+    res.json(row);
+  });
+});
+
+
+// PROFILE PDF DOWNLOAD - Admin/Master Admin only.
+// Generates a real PDF and embeds all four full-body photos stored as data URLs.
+// =====================================================
+// SECTION: FUNCTION profileImageBuffer
+// =====================================================
+function profileImageBuffer(value){
+  const v=String(value||'');
+  const m=v.match(/^data:image\/(?:jpeg|jpg|png|webp);base64,(.+)$/i);
+  if(!m)return null;
+  try{return Buffer.from(m[1],'base64');}catch{return null;}
+}
+// END SECTION: FUNCTION profileImageBuffer
+
+// =====================================================
+// SECTION: FUNCTION pdfSafe
+// =====================================================
+function pdfSafe(v){
+  return String(v??'—').replace(/[^\x20-\x7E₹]/g,'?');
+}
+// END SECTION: FUNCTION pdfSafe
+
+// =====================================================
+// SECTION: FUNCTION addPdfField
+// =====================================================
+function addPdfField(doc,label,value,x,y,w=240){
+  doc.font('Helvetica-Bold').fontSize(9).fillColor('#555').text(pdfSafe(label),x,y,{width:w});
+  doc.font('Helvetica').fontSize(10).fillColor('#111').text(pdfSafe(value||'—'),x,y+12,{width:w});
+}
+// END SECTION: FUNCTION addPdfField
+
+app.get('/api/staff/:id/profile-pdf',auth,roles('admin','master_admin'),(req,res)=>{
+  get(`SELECT id,role,name,staff_id,post,salary,location_code,parent_id,status,suspended_until,suspension_reason,dob,department,contact_number,dp,
+      age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
+      training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE id=?`,[req.params.id],(e,p)=>{
+    if(e)return res.status(500).json({error:e.message});
+    if(!p)return res.status(404).json({error:'Profile not found'});
+
+    const roleLabel={master_admin:'Master Admin',admin:'Admin',field_officer:'Field Officer',supervisor:'Supervisor',guard:'Guard'}[p.role]||p.role;
+    const doc=new PDFDocument({size:'A4',margin:42,info:{Title:`SNDF Profile - ${p.name}`,Author:'SNDF Management'}});
+    const chunks=[];
+    doc.on('data',c=>chunks.push(c));
+    doc.on('error',err=>res.status(500).json({error:'PDF generation failed: '+err.message}));
+    doc.on('end',()=>{
+      const pdf=Buffer.concat(chunks);
+      res.setHeader('Content-Type','application/pdf');
+      res.setHeader('Content-Disposition',`attachment; filename="SNDF-profile-${String(p.staff_id).replace(/[^a-zA-Z0-9_-]/g,'_')}.pdf"`);
+      res.setHeader('Content-Length',pdf.length);
+      res.end(pdf);
+    });
+
+    doc.fillColor('#123').font('Helvetica-Bold').fontSize(20).text('SNDF MANAGEMENT');
+    doc.font('Helvetica').fontSize(9).fillColor('#666').text('STAFF PROFILE • OFFICIAL PROFILE REPORT');
+    doc.moveDown(1);
+    doc.strokeColor('#bbb').moveTo(42,90).lineTo(553,90).stroke();
+
+    const avatar=profileImageBuffer(p.dp||p.photo_front);
+    if(avatar){try{doc.image(avatar,455,105,{fit:[95,115],align:'center',valign:'center'});}catch(_){} }
+    doc.fillColor('#111').font('Helvetica-Bold').fontSize(18).text(pdfSafe(p.name||'Staff Member'),42,108,{width:390});
+    doc.font('Helvetica').fontSize(11).fillColor('#333').text(`${pdfSafe(roleLabel)}  |  ID: ${pdfSafe(p.staff_id)}`,42,133,{width:390});
+    doc.fontSize(10).text(`Post: ${pdfSafe(p.post)}   Location: ${pdfSafe(p.location_code)}   Parent: ${pdfSafe(p.parent_id)}`,42,153,{width:390});
+    doc.text(`Status: ${pdfSafe(p.status)}   Reliever: ${p.is_reliever?'Yes':'No'}`,42,171,{width:390});
+
+    let y=215;
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#123').text('Personal & Professional Details',42,y); y+=24;
+    const fields=[
+      ['Age',p.age],['Height',p.height?`${p.height} cm`:'' ],['Weight',p.weight?`${p.weight} kg`:'' ],['Blood Group',p.blood_group],
+      ['Qualification',p.qualification],['Physical Level',p.physical_level],['Medical Level',p.medical_level],['Skills',p.skills],
+      ['Police Verification',p.police_verification],['Driving License',p.driving_license],['Training Details',p.training_details],['Work Experience',p.work_experience],
+      ['Contact Number',p.contact_number],['Department',p.department],['DOB',p.dob],['Salary',p.salary!=null?`₹${p.salary}`:''],['Suspension Reason',p.suspension_reason]
+    ];
+    for(let i=0;i<fields.length;i++){
+      const col=i%2, row=Math.floor(i/2), x=42+col*255, yy=y+row*43;
+      addPdfField(doc,fields[i][0],fields[i][1],x,yy,235);
+    }
+    y += Math.ceil(fields.length/2)*43 + 8;
+    doc.strokeColor('#ddd').moveTo(42,y).lineTo(553,y).stroke();
+    y+=15;
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#123').text('Profile Photos',42,y); y+=22;
+    doc.font('Helvetica').fontSize(9).fillColor('#666').text('Front / Back / Left / Right full-body photographs are embedded in this PDF.',42,y);
+
+    doc.addPage();
+    doc.font('Helvetica-Bold').fontSize(18).fillColor('#123').text('SNDF MANAGEMENT — 4 FULL-BODY PHOTOS',42,42);
+    const photos=[['Front Full',p.photo_front],['Back Full',p.photo_back],['Left Full',p.photo_left],['Right Full',p.photo_right]];
+    const boxes=[[42,85],[305,85],[42,390],[305,390]];
+    photos.forEach(([label,img],i)=>{
+      const [x,yy]=boxes[i];
+      doc.roundedRect(x,yy,248,275,8).stroke('#ccc');
+      doc.font('Helvetica-Bold').fontSize(11).fillColor('#222').text(label,x+10,yy+10,{width:228,align:'center'});
+      const b=profileImageBuffer(img);
+      if(b){try{doc.image(b,x+18,yy+34,{fit:[212,220],align:'center',valign:'center'});}catch(_){doc.font('Helvetica').fontSize(9).fillColor('#888').text('Photo format could not be embedded',x+20,yy+150,{width:208,align:'center'});}}
+      else doc.font('Helvetica').fontSize(10).fillColor('#888').text('No photo submitted',x+20,yy+150,{width:208,align:'center'});
+    });
+    doc.font('Helvetica').fontSize(8).fillColor('#777').text(`Generated by SNDF Management • Staff ID: ${pdfSafe(p.staff_id)} • ${new Date().toLocaleString('en-IN')}`,42,770,{width:510,align:'center'});
+    doc.end();
+  });
+});
+
+// ATTENDANCE - Two 12-hour shifts: Day 08:00-20:00 / Night 20:00-08:00.
+// Full shift = 12 hours. Checkout before 8 hours is automatically Half Day.
+// Field Officer, Supervisor and Guard can mark/view ONLY their own attendance.
+const SHIFT_SCHEDULES = {
+  // 12-hour locations: 2 shifts
+  'Day Shift': { start: '08:00', end: '20:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Night Shift': { start: '20:00', end: '08:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  // 8-hour locations: 3 shifts
+  'Morning Shift': { start: '06:00', end: '14:00', targetHours: 8, dutyHours: 8 },
+  'Evening Shift': { start: '14:00', end: '22:00', targetHours: 8, dutyHours: 8 },
+  'Night Shift 8H': { start: '22:00', end: '06:00', targetHours: 8, dutyHours: 8 }
+};
+// =====================================================
+// SECTION: FUNCTION shiftForDutyHours
+// =====================================================
+function shiftForDutyHours(hours){ return Number(hours)===8 ? ['Morning Shift','Evening Shift','Night Shift 8H'] : ['Day Shift','Night Shift']; }
+// END SECTION: FUNCTION shiftForDutyHours
+
+// =====================================================
+// SECTION: FUNCTION isShiftAllowedForDuty
+// =====================================================
+function isShiftAllowedForDuty(shift,hours){ return shiftForDutyHours(hours).includes(shift); }
+// END SECTION: FUNCTION isShiftAllowedForDuty
+
+app.get('/api/attendance',auth,(req,res)=>{
+  // Admins can review all attendance. Every non-admin account sees only its own
+  // personal attendance here; team records are served separately by /api/team-attendance.
+  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  const sql=isAdmin
+    ? `SELECT a.*,s.role,s.location_code AS staff_location_code FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id ORDER BY a.id DESC`
+    : `SELECT a.*,s.role,s.location_code AS staff_location_code FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.staff_id=? ORDER BY a.id DESC`;
+  all(sql,isAdmin?[]:[req.user.staff_id],res);
+});
+app.post('/api/attendance',auth,(req,res)=>{
+  // Self check-in is available only to Field Officers, Officers, Supervisors and Guards.
+  // Admin and Master Admin must use management/reliever workflows, not self attendance.
+  const selfAttendanceRoles=['field_officer','officer','supervisor','guard'];
+  if(!selfAttendanceRoles.includes(req.user.role)) return res.status(403).json({error:'Self attendance is not available for Admin or Master Admin accounts'});
+  const x=req.body||{};
+  if(!x.photo || typeof x.photo!=='string') return res.status(400).json({error:'Live attendance photo is required'});
+  const gpsMatch=String(x.location||'').match(/(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
+  if(!gpsMatch) return res.status(400).json({error:'Live GPS coordinates are required for self attendance'});
+  const targetId=req.user.staff_id;
+  get('SELECT * FROM staff WHERE staff_id=?',[targetId],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message}); if(!s)return res.status(404).json({error:'Staff ID not found'});
+    if(!['admin','master_admin'].includes(req.user.role) && s.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can mark attendance only for yourself'});
+    get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[s.location_code],(le,loc)=>{
+    if(le)return res.status(500).json({error:le.message});
+    const dutyHours=Number(loc?.duty_hours)===8?8:12;
+    const shift=String(x.shift||'');
+    if(!isShiftAllowedForDuty(shift,dutyHours)) return res.status(400).json({error:`Invalid shift for ${dutyHours}-hour location. Allowed: ${shiftForDutyHours(dutyHours).join(', ')}`});
+    checkGeofence(s.location_code,x.location||'',(ge,geo)=>{
+    if(ge)return res.status(500).json({error:ge.message});
+    if(geo.configured && !geo.allowed) return res.status(403).json({error:geo.error||`You are outside ${s.location_code} geofence (${geo.distance}m / ${geo.radius}m).`});
+    const now=new Date(), date=now.toISOString().slice(0,10), time=now.toTimeString().slice(0,8), iso=now.toISOString();
+    // 30-minute check-in window: normal staff cannot start a shift more than 30 minutes after shift start.
+    // Admin reliever check-ins use the dedicated reliever endpoint and are exempt from this window.
+    if(!['admin','master_admin'].includes(req.user.role)){
+      const schedule=SHIFT_SCHEDULES[shift];
+      const [sh,sm]=schedule.start.split(':').map(Number);
+      const start=new Date(now); start.setHours(sh,sm,0,0);
+      if((shift==='Night Shift' && now.getHours()<8) || (shift==='Night Shift 8H' && now.getHours()<6)) start.setDate(start.getDate()-1);
+      const minutesLate=(now-start)/60000;
+      if(minutesLate>30) return res.status(403).json({error:`Check-in closed: ${shift} check-in is allowed only within 30 minutes of ${schedule.start}.`});
+      if(minutesLate < -30) return res.status(403).json({error:`Check-in opens at ${schedule.start} for ${shift}.`});
+    }
+    // Never allow a second open shift. This also protects an overnight Night Shift.
+    get('SELECT id,check_out FROM attendance WHERE staff_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1',[targetId],(ae,open)=>{
+      if(ae)return res.status(500).json({error:ae.message});
+      if(open)return res.status(409).json({error:'An attendance shift is already open. Please Check Out first.'});
+      // One attendance record is allowed per shift, so 8-hour locations can have 3
+      // separate records on the same calendar date and 12-hour locations can have 2.
+      get('SELECT id FROM attendance WHERE staff_id=? AND date=? AND shift=? ORDER BY id DESC LIMIT 1',[targetId,date,shift],(de,existing)=>{
+        if(de)return res.status(500).json({error:de.message});
+        if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
+        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,dutyHours,time,iso,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${dutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:dutyHours,message:`${shift} check-in saved (${dutyHours} hour duty)`});});
+      });
+    });
+    });
+    });
+  });
+});
+app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
+  const selfAttendanceRoles=['field_officer','officer','supervisor','guard'];
+  if(!selfAttendanceRoles.includes(req.user.role)) return res.status(403).json({error:'Self check-out is not available for Admin or Master Admin accounts'});
+  const lookup=(cb)=>{ if(req.params.id==='current') return get('SELECT a.*,s.role FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1',[req.user.staff_id],cb); get('SELECT a.*,s.role FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.id=?',[req.params.id],cb); };
+  lookup((err,row)=>{
+    if(err)return res.status(500).json({error:err.message}); if(!row)return res.status(404).json({error:'Attendance record not found'});
+    if(row.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can check out only your own attendance'});
+    if(row.check_out)return res.status(409).json({error:'Already checked out'});
+    const now=new Date();
+    let hours=0;
+    if(row.check_in_at){ hours=(now-new Date(row.check_in_at))/3600000; }
+    else { const [hh,mm,ss]=String(row.check_in||'00:00:00').split(':').map(Number); const start=new Date(now); start.setHours(hh||0,mm||0,ss||0,0); hours=(now-start)/3600000; if(hours<0)hours+=24; }
+    if(hours<0 || hours>24)return res.status(409).json({error:'Invalid check-in time'});
+    hours=Number(hours.toFixed(2));
+    const dutyHours=Number(row.duty_hours)===8?8:12;
+    const halfDay=dutyHours===12 && hours<8;
+    const status=halfDay?'Half Day - Early Leave (< 8 Hours)':'Present - Shift Completed';
+    run('UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=? WHERE id=? AND check_out IS NULL',
+      [now.toTimeString().slice(0,8),hours,status,row.id],res,()=>{audit(req.user,'ATTENDANCE_CHECKOUT',row.staff_id,`${hours} hours; duty=${dutyHours}; ${status}`);res.json({message:'Check-out saved',hours_worked:hours,duty_hours:dutyHours,attendance_status:status,half_day:halfDay});});
+  });
+});
+app.delete('/api/attendance/:id',auth,roles('admin','master_admin'),(req,res)=>run('DELETE FROM attendance WHERE id=?',[req.params.id],res,()=>res.json({message:'Attendance deleted'})));
+app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
+  const wanted=req.query.role;
+  const allowed=['admin','field_officer','officer','supervisor','guard'];
+  const roleFilter=allowed.includes(wanted)?wanted:null;
+  const dateFilter=req.query.date||'';
+  const monthFilter=req.query.month||'';
+  let sql=`SELECT a.date,a.staff_id,a.name,s.role,s.location_code,a.shift,a.check_in,a.check_out,a.hours_worked,a.attendance_status,a.location FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id`;
+  const params=[]; const where=[];
+  if(roleFilter){where.push('s.role=?');params.push(roleFilter)}
+  if(dateFilter){where.push('a.date=?');params.push(dateFilter)}
+  if(monthFilter && /^\d{4}-\d{2}$/.test(monthFilter)){where.push('substr(a.date,1,7)=?');params.push(monthFilter)}
+  const locationFilter=String(req.query.location||'').trim();
+  if(locationFilter){where.push('(LOWER(COALESCE(s.location_code,\'\'))=LOWER(?) OR LOWER(COALESCE(a.location,\'\')) LIKE LOWER(?))');params.push(locationFilter,'%'+locationFilter+'%')}
+  const dutyFilter=String(req.query.duty_hours||'').trim();
+  if(dutyFilter==='8' || dutyFilter==='12'){where.push('a.duty_hours=?');params.push(Number(dutyFilter))}
+  const shiftFilter=String(req.query.shift||'').trim();
+  if(shiftFilter && shiftFilter!=='all'){where.push('a.shift=?');params.push(shiftFilter)}
+  if(where.length)sql+=' WHERE '+where.join(' AND ');
+  sql+=' ORDER BY a.date DESC,a.id DESC';
+  all(sql,params,{json:x=>{ const rows=x; const header='Date,Staff ID,Name,Role,Location Code,Duty Hours,Shift,Check In,Check Out,Hours,Status,Attendance Location'; const csv=[header,...rows.map(r=>[r.date,r.staff_id,r.name,r.role,r.location_code,r.duty_hours,r.shift,r.check_in,r.check_out,r.hours_worked,r.attendance_status,r.location].map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','))].join('\n'); res.setHeader('Content-Type','text/csv'); res.setHeader('Content-Disposition',`attachment; filename="${roleFilter||'all'}-${dateFilter||'all'}-attendance.csv"`); res.send(csv); }});
+});
+
+// FINES - Admin and Field Officer can issue fines to Guard or Supervisor. Others can view.
+app.get('/api/fines',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM fines ORDER BY id DESC' : 'SELECT * FROM fines WHERE guard_id=? ORDER BY id DESC'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id],res); });
+app.post('/api/fines',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
+  const x=req.body||{}; if(!x.target_id||!x.reason||Number(x.amount)<=0)return res.status(400).json({error:'Target ID, reason and positive fine amount are required'});
+  get('SELECT role FROM staff WHERE staff_id=?',[x.target_id],(err,s)=>{if(err)return res.status(500).json({error:err.message}); if(!s)return res.status(404).json({error:'Target staff not found'}); if(!['supervisor','guard'].includes(s.role))return res.status(403).json({error:'Fine can only be issued to Guard or Supervisor'}); run('INSERT INTO fines(guard_id,reason,amount,issued_by,created_at,photo) VALUES(?,?,?,?,?,?)',[x.target_id,x.reason,Number(x.amount),req.user.staff_id,new Date().toISOString(),String(x.photo||'')],res,row=>{
+    db.run(`INSERT INTO notifications(staff_id,title,message,type) VALUES(?,?,?,'fine')`,[x.target_id,'Fine Notification',`Fine of ₹${Number(x.amount)} issued for: ${x.reason}`]);
+    audit(req.user,'FINE_ISSUED',x.target_id,`₹${Number(x.amount)} - ${x.reason}`);
+    res.status(201).json({id:row.lastID,message:'Fine added and notification sent'});
+  });});
+});
+
+app.get('/api/notifications',auth,(req,res)=>all('SELECT * FROM notifications WHERE staff_id=? ORDER BY id DESC LIMIT 100',[req.user.staff_id],res));
+app.put('/api/notifications/:id/read',auth,(req,res)=>run('UPDATE notifications SET is_read=1 WHERE id=? AND staff_id=?',[req.params.id,req.user.staff_id],res,()=>res.json({ok:true})));
+
+// ADVANCE - Admin only.
+app.get('/api/advances',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM advances ORDER BY id DESC':'SELECT * FROM advances WHERE staff_id=? ORDER BY id DESC'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id],res); });
+app.post('/api/advances',auth,roles('admin','master_admin'),(req,res)=>{const x=req.body||{}; if(!x.staff_id||Number(x.amount)<=0)return res.status(400).json({error:'Staff ID and positive advance are required'}); run('INSERT INTO advances(staff_id,amount,note,given_by,created_at) VALUES(?,?,?,?,?)',[x.staff_id,Number(x.amount),x.note||'',req.user.staff_id,new Date().toISOString()],res,row=>{audit(req.user,'ADVANCE_ADDED',x.staff_id,`₹${x.amount}`);res.status(201).json({id:row.lastID,message:'Advance recorded'});});});
+
+app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>{
+  const staffId=String(req.body?.staff_id||'').trim(), date=String(req.body?.date||'').trim();
+  if(!staffId||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date))return res.status(400).json({error:'Staff ID and valid date are required'});
+  get('SELECT * FROM staff WHERE staff_id=?',[staffId],(e,s)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Staff ID not found'});
+    get('SELECT id FROM attendance WHERE staff_id=? AND date=?',[staffId,date],(de,ex)=>{
+      if(de)return res.status(500).json({error:de.message}); if(ex)return res.status(409).json({error:'Attendance already exists'});
+      get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[s.location_code],(le,loc)=>{
+        const dh=Number(loc?.duty_hours)===8?8:12;
+        run(`INSERT INTO attendance(staff_id,name,date,photo,location,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+          [s.staff_id,s.name,date,'','Manual Admin Entry',s.reliever_shift||'Day Shift',dh,'Manual',new Date(date+'T09:00:00').toISOString(),'Present'],
+          res,row=>{audit(req.user,'MANUAL_ATTENDANCE',staffId,date);res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});});
+      });
+    });
+  });
+});
+
+// ACCOUNT + PAYROLL. Admin can view/pay all staff except Admin's own salary.
+// =====================================================
+// SECTION: FUNCTION accountForStaff
+// =====================================================
+function accountForStaff(staffId, payrollPeriod, cb){
+  get('SELECT id,role,name,staff_id,post,salary,contact_number,status FROM staff WHERE staff_id=?',[staffId],(err,st)=>{
+    if(err || !st) return cb(err || new Error('Staff not found'));
+    const periodParams=payrollPeriod?[staffId,payrollPeriod]:[staffId];
+    const periodClause=column=>payrollPeriod?` AND substr(${column},1,7)=?`:'';
+    db.get(`SELECT COALESCE(SUM(amount),0) fine FROM fines WHERE guard_id=?${periodClause('created_at')}`,periodParams,(fe,f)=>{
+      if(fe)return cb(fe);
+      db.get(`SELECT COALESCE(SUM(amount),0) advance FROM advances WHERE staff_id=?${periodClause('created_at')}`,periodParams,(ae,a)=>{
+        if(ae)return cb(ae);
+        db.get(`SELECT COALESCE(SUM(CASE WHEN attendance_status LIKE 'Half Day%' THEN 0.5 ELSE 1 END),0) duty_days,
+                       COALESCE(SUM(hours_worked),0) total_hours
+                FROM attendance WHERE staff_id=? AND check_out IS NOT NULL${periodClause('date')}`,periodParams,(de,d)=>{
+          if(de)return cb(de);
+          db.get(`SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE staff_id=?${payrollPeriod?" AND substr(COALESCE(NULLIF(payroll_period,''),paid_at),1,7)=?":''}`,periodParams,(pe,p)=>{
+            if(pe)return cb(pe);
+            const fine=Number(f?.fine||0), advance=Number(a?.advance||0), salary=Number(st.salary||0), paid=Number(p?.paid||0);
+            const payable=Math.max(0,salary-fine-advance);
+            cb(null,{staff:st,duty_days:Number(d?.duty_days||0),total_hours:Number(d?.total_hours||0),fine,advance,paid,total_remaining:Math.max(0,payable-paid),payable_before_payment:payable,paid_status:paid>=payable && payable>0});
+          });
+        });
+      });
+    });
+  });
+}
+// END SECTION: FUNCTION accountForStaff
+
+
+app.get('/api/account/me',auth,(req,res)=>{
+  accountForStaff(req.user.staff_id,null,(err,data)=>err?res.status(500).json({error:err.message}):res.json(data));
+});
+
+function parsePayrollPeriod(monthValue,yearValue){
+  let month=String(monthValue||'').trim(),year=String(yearValue||'').trim();
+  if(!month&&!year){
+    const now=new Date();
+    month=String(now.getMonth()+1);
+    year=String(now.getFullYear());
+  }
+  if(!/^\d{1,2}$/.test(month)||!/^\d{4}$/.test(year))return null;
+  const monthNumber=Number(month);
+  if(monthNumber<1||monthNumber>12)return null;
+  return `${year}-${String(monthNumber).padStart(2,'0')}`;
+}
+
+function payrollPeriodEnd(period){
+  const [year,month]=period.split('-').map(Number);
+  return new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+}
+
+function getPayrollRows(period,cb){
+  const locationAtPeriod=`COALESCE(
+    (SELECT NULLIF(trim(pt.to_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
+        AND date(COALESCE(pt.reviewed_at,pt.requested_at))<=date(?)
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) DESC,pt.id DESC LIMIT 1),
+    (SELECT NULLIF(trim(pt.from_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) ASC,pt.id ASC LIMIT 1),
+    s.location_code
+  )`;
+  const sql=`SELECT p.*,COALESCE(l.name,'') location_name,
+      MAX(0,COALESCE(p.salary,0)-p.fine-p.advance) net_payable,
+      MAX(0,MAX(0,COALESCE(p.salary,0)-p.fine-p.advance)-p.paid) remaining,
+      CASE
+        WHEN p.salary>0 AND MAX(0,MAX(0,COALESCE(p.salary,0)-p.fine-p.advance)-p.paid)=0 THEN 'PAID'
+        WHEN p.paid>0 THEN 'PARTIAL'
+        ELSE 'PENDING'
+      END payment_status
+    FROM (
+      SELECT s.id,s.role,s.name,s.staff_id,s.contact_number,s.post,s.salary,
+        ${locationAtPeriod} AS location_code,
+        COALESCE((SELECT SUM(f.amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0) fine,
+        COALESCE((SELECT SUM(a.amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0) advance,
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status LIKE 'Half Day%' THEN 0.5 ELSE 1 END)
+          FROM attendance at WHERE at.staff_id=s.staff_id AND at.check_out IS NOT NULL AND substr(at.date,1,7)=?),0) duty_days,
+        COALESCE((SELECT COUNT(*) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) attendance_marked_days,
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status='Absent' THEN 1 ELSE 0 END) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) absent_days,
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status LIKE 'Half Day%' THEN 1 ELSE 0 END) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) half_day_count,
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status='Leave' THEN 1 ELSE 0 END) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) leave_days,
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status='Weekly Off' THEN 1 ELSE 0 END) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) weekly_off_days,
+        COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.staff_id=s.staff_id
+          AND COALESCE(NULLIF(pay.payroll_period,''),substr(pay.paid_at,1,7))=?),0) paid
+      FROM staff s
+      WHERE lower(COALESCE(s.status,'active'))='active'
+        AND s.role IN ('field_officer','officer','supervisor','guard')
+    ) p LEFT JOIN locations l ON upper(trim(l.code))=upper(trim(p.location_code))
+    ORDER BY CASE p.role WHEN 'field_officer' THEN 1 WHEN 'supervisor' THEN 2 ELSE 3 END,p.name`;
+  db.all(sql,[payrollPeriodEnd(period),period,period,period,period,period,period,period,period,period],cb);
+}
+
+app.get('/api/account/payslip',auth,(req,res)=>{
+  const period=parsePayrollPeriod(req.query.month,req.query.year);
+  if(!period)return res.status(400).json({error:'A valid month and year are required'});
+  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  const staffId=isAdmin?String(req.query.staff_id||'').trim():'';
+  const locationQuery=isAdmin?String(req.query.location_code||'').trim().toLowerCase():'';
+  if(isAdmin&&!staffId&&!locationQuery)return res.status(400).json({error:'Search by Staff ID or location to view payslips'});
+  getPayrollRows(period,(err,rows)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!isAdmin){
+      const own=rows.filter(row=>row.staff_id===req.user.staff_id);
+      if(!own.length)return res.status(404).json({error:'No payslip is available for this staff member and month'});
+      return res.json(own);
+    }
+    let filtered=rows;
+    if(staffId)filtered=filtered.filter(row=>row.staff_id.toLowerCase()===staffId.toLowerCase());
+    if(locationQuery)filtered=filtered.filter(row=>
+      String(row.location_code||'').toLowerCase().includes(locationQuery)||
+      String(row.location_name||'').toLowerCase().includes(locationQuery));
+    if(staffId&&!filtered.length)return res.status(404).json({error:'No active payslip found for this Staff ID and month'});
+    res.json(filtered);
+  });
+});
+
+app.get('/api/account/payroll',auth,roles('admin','master_admin'),(req,res)=>{
+  const period=parsePayrollPeriod(req.query.month,req.query.year);
+  if(!period)return res.status(400).json({error:'A valid month and year are required'});
+  getPayrollRows(period,(err,rows)=>err?res.status(500).json({error:err.message}):res.json(rows));
+});
+
+app.post('/api/payments',auth,roles('admin','master_admin'),(req,res)=>{
+  const x=req.body||{}; const staffId=String(x.staff_id||'').trim(),amount=Number(x.amount);
+  const rawPeriod=String(x.period||'').trim(),[periodYear,periodMonth]=rawPeriod.split('-');
+  const payrollPeriod=parsePayrollPeriod(periodMonth,periodYear);
+  if(!staffId || !Number.isFinite(amount) || amount<=0)return res.status(400).json({error:'Staff ID and positive payment amount are required'});
+  if(!payrollPeriod)return res.status(400).json({error:'A valid payroll month is required'});
+  accountForStaff(staffId,payrollPeriod,(err,a)=>{
+    if(err)return res.status(err.message==='Staff not found'?404:500).json({error:err.message});
+    if(a.staff.status&&String(a.staff.status).toLowerCase()!=='active')return res.status(403).json({error:'Inactive staff cannot be paid from current payroll'});
+    if(a.staff.role==='admin')return res.status(403).json({error:'Admin payment is not applicable'});
+    if(amount>a.total_remaining)return res.status(400).json({error:`Payment cannot exceed remaining salary ₹${a.total_remaining}`});
+    if(Math.abs(amount-a.total_remaining)>0.005)return res.status(400).json({error:'Only the full remaining balance can be paid from this screen'});
+    const paidAt=new Date().toISOString(),note=x.note||'Salary payment';
+    db.run(`INSERT INTO payments(staff_id,amount,paid_by,paid_at,note,payroll_period)
+      SELECT ?,?,?,?,?,? WHERE ?<=MAX(0,
+        COALESCE((SELECT salary FROM staff WHERE staff_id=?),0)
+        -COALESCE((SELECT SUM(amount) FROM fines WHERE guard_id=? AND substr(created_at,1,7)=?),0)
+        -COALESCE((SELECT SUM(amount) FROM advances WHERE staff_id=? AND substr(created_at,1,7)=?),0)
+        -COALESCE((SELECT SUM(amount) FROM payments WHERE staff_id=? AND substr(COALESCE(NULLIF(payroll_period,''),paid_at),1,7)=?),0)
+      )`,[staffId,amount,req.user.staff_id,paidAt,note,payrollPeriod,amount,staffId,staffId,payrollPeriod,staffId,payrollPeriod,staffId,payrollPeriod],function(writeErr){
+      if(writeErr)return res.status(500).json({error:writeErr.message});
+      if(!this.changes)return res.status(400).json({error:'The remaining salary changed. Reload payroll and try again.'});
+      audit(req.user,'PAYMENT_COMPLETED',staffId,`₹${amount} for ${payrollPeriod}`);
+      res.status(201).json({message:'Payment completed',amount,period:payrollPeriod,remaining:a.total_remaining-amount});
+    });
+  });
+});
+
+app.post('/api/payments/location',auth,roles('admin','master_admin'),(req,res)=>{
+  const x=req.body||{},locationCode=String(x.location_code||'').trim(),rawPeriod=String(x.period||'').trim(),[periodYear,periodMonth]=rawPeriod.split('-');
+  const payrollPeriod=parsePayrollPeriod(periodMonth,periodYear);
+  if(!locationCode || locationCode.length>100)return res.status(400).json({error:'A valid location is required'});
+  if(!payrollPeriod)return res.status(400).json({error:'A valid payroll month is required'});
+  const paidAt=new Date().toISOString(),note=`Location payroll payment - ${locationCode}`;
+  const locationAtPeriod=`COALESCE(
+    (SELECT NULLIF(trim(pt.to_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
+        AND date(COALESCE(pt.reviewed_at,pt.requested_at))<=date(?)
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) DESC,pt.id DESC LIMIT 1),
+    (SELECT NULLIF(trim(pt.from_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) ASC,pt.id ASC LIMIT 1),
+    s.location_code
+  )`;
+  db.run(`INSERT INTO payments(staff_id,amount,paid_by,paid_at,note,payroll_period)
+    SELECT p.staff_id,p.remaining,?,?,?,?
+    FROM (
+      SELECT s.staff_id,${locationAtPeriod} AS location_code,MAX(0,COALESCE(s.salary,0)
+        -COALESCE((SELECT SUM(amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0)
+        -COALESCE((SELECT SUM(amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0)
+        -COALESCE((SELECT SUM(amount) FROM payments old WHERE old.staff_id=s.staff_id AND substr(COALESCE(NULLIF(old.payroll_period,''),old.paid_at),1,7)=?),0)
+      ) AS remaining
+      FROM staff s WHERE lower(COALESCE(s.status,'active'))='active'
+        AND s.role IN ('field_officer','officer','supervisor','guard')
+    ) p WHERE p.location_code=? AND p.remaining>0`,
+  [req.user.staff_id,paidAt,note,payrollPeriod,payrollPeriodEnd(payrollPeriod),payrollPeriod,payrollPeriod,payrollPeriod,locationCode],function(writeErr){
+    if(writeErr)return res.status(500).json({error:writeErr.message});
+    if(!this.changes)return res.status(400).json({error:'No outstanding payroll balance at this location for the selected month'});
+    audit(req.user,'LOCATION_PAYMENTS_COMPLETED',locationCode,`${this.changes} employees paid for ${payrollPeriod}`);
+    res.status(201).json({message:'Location payroll payments completed',location_code:locationCode,period:payrollPeriod,count:this.changes});
+  });
+});
+
+app.get('/api/payments',auth,(req,res)=>{
+  const adminUser=['admin','master_admin'].includes(req.user.role),requestedStaffId=String(req.query.staff_id||'').trim();
+  const month=String(req.query.month||'').trim(),year=String(req.query.year||'').trim(),params=[];
+  const payPeriod="COALESCE(NULLIF(pay.payroll_period,''),substr(pay.paid_at,1,7))";
+  const historicalLocation=`COALESCE(
+    (SELECT NULLIF(trim(pt.to_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=pay.staff_id AND pt.status IN ('Approved','Direct')
+        AND date(COALESCE(pt.reviewed_at,pt.requested_at))<=date(${payPeriod}||'-01','start of month','+1 month','-1 day')
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) DESC,pt.id DESC LIMIT 1),
+    (SELECT NULLIF(trim(pt.from_location),'') FROM point_transfer_requests pt
+      WHERE pt.staff_id=pay.staff_id AND pt.status IN ('Approved','Direct')
+      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) ASC,pt.id ASC LIMIT 1)
+  )`;
+  let sql=`SELECT p.*,s.name,s.role,COALESCE(p.payroll_location_code,s.location_code) location_code,COALESCE(l.name,'') location_name
+    FROM (
+      SELECT pay.*,${historicalLocation} payroll_location_code FROM payments pay WHERE 1=1`;
+  if(adminUser&&requestedStaffId){sql+=' AND pay.staff_id=?';params.push(requestedStaffId);}
+  else if(!adminUser){sql+=' AND pay.staff_id=?';params.push(req.user.staff_id);}
+  if(month||year){
+    const period=parsePayrollPeriod(month,year);
+    if(!period)return res.status(400).json({error:'A valid month and year are required'});
+    sql+=` AND ${payPeriod}=?`;
+    params.push(period);
+  }
+  sql+=`) p LEFT JOIN staff s ON s.staff_id=p.staff_id
+    LEFT JOIN locations l ON upper(trim(l.code))=upper(trim(COALESCE(p.payroll_location_code,s.location_code)))
+    ORDER BY p.paid_at DESC,p.id DESC`;
+  all(sql,params,res);
+});
+
+function excelColumnName(number){
+  let name='';
+  while(number){const remainder=(number-1)%26;name=String.fromCharCode(65+remainder)+name;number=Math.floor((number-1)/26);}
+  return name;
+}
+
+function excelXml(value){
+  return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+}
+
+function zipCrc32(buffer){
+  let crc=0xffffffff;
+  for(const byte of buffer){
+    crc^=byte;
+    for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  return (crc^0xffffffff)>>>0;
+}
+
+function makeZip(files){
+  const localParts=[],centralParts=[];
+  let localOffset=0;
+  const now=new Date(),dosTime=(now.getHours()<<11)|(now.getMinutes()<<5)|Math.floor(now.getSeconds()/2);
+  const dosDate=((Math.max(1980,now.getFullYear())-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate();
+  for(const file of files){
+    const name=Buffer.from(file.name,'utf8'),contents=Buffer.from(file.contents,'utf8'),compressed=deflateRawSync(contents),crc=zipCrc32(contents);
+    const local=Buffer.alloc(30+name.length);
+    local.writeUInt32LE(0x04034b50,0);local.writeUInt16LE(20,4);local.writeUInt16LE(0x0800,6);local.writeUInt16LE(8,8);
+    local.writeUInt16LE(dosTime,10);local.writeUInt16LE(dosDate,12);local.writeUInt32LE(crc,14);
+    local.writeUInt32LE(compressed.length,18);local.writeUInt32LE(contents.length,22);local.writeUInt16LE(name.length,26);local.writeUInt16LE(0,28);name.copy(local,30);
+    localParts.push(local,compressed);
+    const central=Buffer.alloc(46+name.length);
+    central.writeUInt32LE(0x02014b50,0);central.writeUInt16LE(20,4);central.writeUInt16LE(20,6);central.writeUInt16LE(0x0800,8);central.writeUInt16LE(8,10);
+    central.writeUInt16LE(dosTime,12);central.writeUInt16LE(dosDate,14);central.writeUInt32LE(crc,16);
+    central.writeUInt32LE(compressed.length,20);central.writeUInt32LE(contents.length,24);central.writeUInt16LE(name.length,28);
+    central.writeUInt16LE(0,30);central.writeUInt16LE(0,32);central.writeUInt16LE(0,34);central.writeUInt16LE(0,36);
+    central.writeUInt32LE(0,38);central.writeUInt32LE(localOffset,42);name.copy(central,46);
+    centralParts.push(central);
+    localOffset+=local.length+compressed.length;
+  }
+  const centralDirectory=Buffer.concat(centralParts),end=Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50,0);end.writeUInt16LE(0,4);end.writeUInt16LE(0,6);
+  end.writeUInt16LE(files.length,8);end.writeUInt16LE(files.length,10);
+  end.writeUInt32LE(centralDirectory.length,12);end.writeUInt32LE(localOffset,16);end.writeUInt16LE(0,20);
+  return Buffer.concat([...localParts,centralDirectory,end]);
+}
+
+function buildSalaryWorkbook(period,reportLabel,locationCode,rows,headers,values){
+  const rowXml=(rowIndex,items,styleIndex)=>{
+    const cells=items.map((value,index)=>{
+      const ref=`${excelColumnName(index+1)}${rowIndex}`,numeric=typeof value==='number'&&Number.isFinite(value);
+      return numeric
+        ?`<c r="${ref}" s="4"><v>${value}</v></c>`
+        :`<c r="${ref}" s="${styleIndex||5}" t="inlineStr"><is><t xml:space="preserve">${excelXml(value)}</t></is></c>`;
+    }).join('');
+    return `<row r="${rowIndex}">${cells}</row>`;
+  };
+  const totals=key=>rows.reduce((sum,row)=>sum+Number(row[key]||0),0);
+  const metadata=[reportLabel,`Salary month: ${period}`,`Location: ${locationCode||'All locations'}`,`Active staff: ${rows.length}`];
+  const summary=[`Gross salary: INR ${totals('salary').toLocaleString('en-IN')}`,`Net payable: INR ${totals('net_payable').toLocaleString('en-IN')}`,`Paid: INR ${totals('paid').toLocaleString('en-IN')}`,`Remaining: INR ${totals('remaining').toLocaleString('en-IN')}`];
+  const dataRows=values.map((row,index)=>rowXml(index+5,row,index%2?6:5)).join('');
+  const widths=[24,16,20,16,24,14,16,14,14,16,16,18,16];
+  const cols=widths.map((width,index)=>`<col min="${index+1}" max="${index+1}" width="${width}" customWidth="1"/>`).join('');
+  const lastRow=Math.max(4,4+values.length),lastColumn=excelColumnName(headers.length);
+  const worksheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <dimension ref="A1:${lastColumn}${lastRow}"/>
+      <sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+      <sheetFormatPr defaultRowHeight="15"/><cols>${cols}</cols><sheetData>
+        <row r="1" ht="28" customHeight="1">${rowXml(1,['SNDF MANAGEMENT | SALARY REPORT'],1)}</row>
+        ${rowXml(2,metadata,2)}
+        ${rowXml(3,summary,2)}
+        ${rowXml(4,headers,3)}
+        ${dataRows}
+      </sheetData>
+      <autoFilter ref="A4:${lastColumn}${lastRow}"/>
+      <mergeCells count="1"><mergeCell ref="A1:${lastColumn}1"/></mergeCells>
+      <pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>
+    </worksheet>`;
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;₹&quot;#,##0.00"/></numFmts>
+      <fonts count="4">
+        <font><sz val="11"/><name val="Calibri"/></font>
+        <font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+        <font><b/><sz val="10"/><color rgb="FF173F5F"/><name val="Calibri"/></font>
+        <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+      </fonts>
+      <fills count="5">
+        <fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FF08284F"/><bgColor indexed="64"/></patternFill></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FF155BB2"/><bgColor indexed="64"/></patternFill></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FFF4F8FC"/><bgColor indexed="64"/></patternFill></fill>
+      </fills>
+      <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>
+        <border><left/><right/><top/><bottom style="thin"><color rgb="FFDCE5ED"/></bottom><diagonal/></border>
+      </borders>
+      <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+      <cellXfs count="7">
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+        <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+        <xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+        <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+        <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
+        <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>
+      </cellXfs>
+      <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+    </styleSheet>`;
+  const workbook=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <sheets><sheet name="Salary Status" sheetId="1" r:id="rId1"/></sheets>
+    </workbook>`;
+  const files=[
+    {name:'[Content_Types].xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'},
+    {name:'_rels/.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+    {name:'xl/workbook.xml',contents:workbook},
+    {name:'xl/_rels/workbook.xml.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'},
+    {name:'xl/worksheets/sheet1.xml',contents:worksheet},
+    {name:'xl/styles.xml',contents:styles}
+  ];
+  return makeZip(files);
+}
+
+app.get('/api/account/payroll/report',auth,roles('admin','master_admin'),(req,res)=>{
+  const period=parsePayrollPeriod(req.query.month,req.query.year);
+  if(!period)return res.status(400).json({error:'A valid month and year are required'});
+  const reportType=String(req.query.type||'monthly'),format=String(req.query.format||'xlsx');
+  const reportLabels={monthly:'Monthly Salary Report',all_staff:'All Staff Salary Report',single_staff:'Single Staff Salary Report',location:'Location-wise Salary Report',pending:'Pending Payment Report'};
+  if(!reportLabels[reportType])return res.status(400).json({error:'Invalid salary report type'});
+  if(!['xlsx','pdf'].includes(format))return res.status(400).json({error:'Choose Excel or PDF format'});
+  const staffId=String(req.query.staff_id||'').trim(),locationCode=String(req.query.location_code||'').trim();
+  if(reportType==='single_staff'&&!staffId)return res.status(400).json({error:'Select a staff member for this report'});
+  if(reportType==='location'&&!locationCode)return res.status(400).json({error:'Select a location for this report'});
+  getPayrollRows(period,(err,allRows)=>{
+    if(err)return res.status(500).json({error:err.message});
+    let rows=allRows;
+    if(reportType==='single_staff')rows=rows.filter(row=>row.staff_id===staffId);
+    if(reportType==='location')rows=rows.filter(row=>row.location_code===locationCode);
+    if(reportType==='pending')rows=rows.filter(row=>row.payment_status!=='PAID');
+    const headers=['Staff Name','Staff ID','Designation','Location Code','Location Name','Salary Month','Monthly Salary','Fine','Advance','Net Payable','Amount Paid','Remaining Amount','Payment Status'];
+    const values=rows.map(row=>[
+      row.name,row.staff_id,row.post||row.role,row.location_code||'',row.location_name||'',period,
+      Number(row.salary||0),Number(row.fine||0),Number(row.advance||0),Number(row.net_payable||0),
+      Number(row.paid||0),Number(row.remaining||0),row.payment_status
+    ]);
+    const filename=`sndf-${reportType}-${period}.${format}`;
+    if(format==='xlsx'){
+      let buffer;
+      try{buffer=buildSalaryWorkbook(period,reportLabels[reportType],locationCode,rows,headers,values);}
+      catch(writeErr){
+        console.error('Payroll Excel generation failed:',writeErr.message);
+        return res.status(500).json({error:'Unable to generate salary report'});
+      }
+      res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+      return res.status(200).send(buffer);
+    }
+
+    res.setHeader('Content-Type','application/pdf');
+    res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+    const doc=new PDFDocument({size:'A3',layout:'landscape',margin:24,info:{Title:reportLabels[reportType],Author:'SNDF Management'}});
+    doc.on('error',pdfErr=>{
+      console.error('Payroll PDF generation failed:',pdfErr.message);
+      if(!res.headersSent)res.status(500).end();
+      else res.destroy(pdfErr);
+    });
+    doc.pipe(res);
+    const columns=[
+      ['Staff Name',140],['Staff ID',82],['Designation',110],['Location',130],['Month',75],
+      ['Salary',90],['Fine',75],['Advance',80],['Net Payable',95],['Paid',85],['Remaining',95],['Status',80]
+    ];
+    const tableWidth=columns.reduce((sum,column)=>sum+column[1],0),margin=24,rowHeight=23;
+    let y=24;
+    const drawHeading=()=>{
+      doc.fillColor('#08284f').font('Helvetica-Bold').fontSize(18).text('SNDF MANAGEMENT',margin,y);
+      y+=25;
+      doc.fillColor('#26384a').font('Helvetica-Bold').fontSize(12).text(reportLabels[reportType],margin,y);
+      y+=18;
+      doc.font('Helvetica').fontSize(9).text(`Salary month: ${period}    Location: ${locationCode||'All locations'}    Active staff: ${rows.length}`,margin,y);
+      y+=15;
+      const totals=[['Gross salary','salary'],['Net payable','net_payable'],['Paid','paid'],['Remaining','remaining']];
+      doc.font('Helvetica-Bold').fontSize(9);
+      let x=margin;
+      totals.forEach(([label,key])=>{
+        doc.text(`${label}: INR ${rows.reduce((sum,row)=>sum+Number(row[key]||0),0).toLocaleString('en-IN')}`,x,y,{width:250});
+        x+=260;
+      });
+      y+=18;
+      let cellX=margin;
+      columns.forEach(([label,width])=>{
+        doc.rect(cellX,y,width,rowHeight).fill('#155bb2');
+        doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8).text(label,cellX+4,y+7,{width:width-8,height:rowHeight-8,lineBreak:false,ellipsis:true});
+        cellX+=width;
+      });
+      y+=rowHeight;
+    };
+    drawHeading();
+    if(!rows.length){
+      doc.fillColor('#607487').font('Helvetica').fontSize(11).text('No salary records match this report.',margin,y+8);
+    }
+    rows.forEach((row,index)=>{
+      if(y+rowHeight>doc.page.height-24){
+        doc.addPage({size:'A3',layout:'landscape',margin:24});
+        y=24;
+        drawHeading();
+      }
+      const data=[row.name,row.staff_id,row.post||row.role,row.location_code||'—',period,
+        `INR ${Number(row.salary||0).toLocaleString('en-IN')}`,`INR ${Number(row.fine||0).toLocaleString('en-IN')}`,
+        `INR ${Number(row.advance||0).toLocaleString('en-IN')}`,`INR ${Number(row.net_payable||0).toLocaleString('en-IN')}`,
+        `INR ${Number(row.paid||0).toLocaleString('en-IN')}`,`INR ${Number(row.remaining||0).toLocaleString('en-IN')}`,row.payment_status];
+      let x=margin;
+      columns.forEach(([,width],columnIndex)=>{
+        doc.rect(x,y,width,rowHeight).fill(index%2?'#f2f6fa':'#ffffff').stroke('#dbe3eb');
+        doc.fillColor('#17283d').font('Helvetica').fontSize(8).text(String(data[columnIndex]??''),x+4,y+7,{width:width-8,height:rowHeight-8,lineBreak:false,ellipsis:true});
+        x+=width;
+      });
+      y+=rowHeight;
+    });
+    doc.end();
+  });
+});
+
+
+// Point Transfer: Supervisor / Field Officer request; Admin approves and changes the assigned point.
+app.get('/api/point-transfers',auth,(req,res)=>{
+  const sql=['admin','master_admin'].includes(req.user.role)
+    ? "SELECT * FROM point_transfer_requests ORDER BY CASE status WHEN 'Pending' THEN 0 ELSE 1 END, id DESC LIMIT 200"
+    : 'SELECT * FROM point_transfer_requests WHERE staff_id=? ORDER BY id DESC LIMIT 50';
+  all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id],res);
+});
+app.post('/api/point-transfers',auth,roles('supervisor','officer','field_officer'),(req,res)=>{
+  const to=String(req.body?.to_location||'').trim();
+  const reason=String(req.body?.reason||'').trim();
+  if(!to) return res.status(400).json({error:'Select the new point / Location Code'});
+  if(to===String(req.user.location_code||'')) return res.status(400).json({error:'New point must be different from current point'});
+  get('SELECT id FROM locations WHERE code=? AND active=1',[to],(e,loc)=>{
+    if(e) return res.status(500).json({error:e.message});
+    const allowed = !!loc;
+    if(!allowed) return res.status(400).json({error:'Invalid Location Code'});
+    get("SELECT id FROM point_transfer_requests WHERE staff_id=? AND status='Pending'",[req.user.staff_id],(pe,pending)=>{
+      if(pe)return res.status(500).json({error:pe.message});
+      if(pending)return res.status(409).json({error:'A point transfer request is already pending'});
+      run('INSERT INTO point_transfer_requests(staff_id,staff_name,staff_role,from_location,to_location,reason,status,requested_at) VALUES(?,?,?,?,?,?,?,?)',
+        [req.user.staff_id,req.user.name,req.user.role,req.user.location_code||'',to,reason,'Pending',new Date().toISOString()],res,row=>{
+          audit(req.user,'POINT_TRANSFER_REQUESTED',req.user.staff_id,`${req.user.location_code||''} -> ${to}`);
+          res.status(201).json({id:row.lastID,message:'Point transfer request sent to Admin'});
+        });
+    });
+  });
+});
+app.put('/api/point-transfers/:id/approve',auth,roles('admin','master_admin'),(req,res)=>{
+  get("SELECT * FROM point_transfer_requests WHERE id=?",[req.params.id],(e,r)=>{
+    if(e)return res.status(500).json({error:e.message});
+    if(!r)return res.status(404).json({error:'Transfer request not found'});
+    if(r.status!=='Pending')return res.status(409).json({error:'Request already reviewed'});
+    db.serialize(()=>{
+      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),'') WHERE staff_id=? AND role IN ('field_officer','officer','supervisor','guard')",[r.to_location,r.to_location,r.staff_id],function(ue){
+        if(ue)return res.status(500).json({error:ue.message});
+        if(this.changes!==1)return res.status(404).json({error:'Staff member not found'});
+        db.run("UPDATE point_transfer_requests SET status='Approved',reviewed_at=?,reviewed_by=? WHERE id=?",[new Date().toISOString(),req.user.staff_id,r.id],(re)=>{
+          if(re)return res.status(500).json({error:re.message});
+          audit(req.user,'POINT_TRANSFER_APPROVED',r.staff_id,`${r.from_location||''} -> ${r.to_location}`);
+          res.json({message:'Point transfer approved',staff_id:r.staff_id,new_location:r.to_location});
+        });
+      });
+    });
+  });
+});
+// DIRECT POINT TRANSFER - Admin/Master Admin can change any non-admin staff point by Staff ID without a request.
+app.put('/api/point-transfers/direct',auth,roles('admin','master_admin'),(req,res)=>{
+  const staffId=String(req.body?.staff_id||'').trim();
+  const to=String(req.body?.to_location||'').trim();
+  const reason=String(req.body?.reason||'').trim();
+  if(!staffId||!to)return res.status(400).json({error:'Staff ID and new Location Code are required'});
+  get('SELECT * FROM staff WHERE staff_id=?',[staffId],(e,s)=>{
+    if(e)return res.status(500).json({error:e.message});
+    if(!s)return res.status(404).json({error:'Staff ID not found'});
+    if(['master_admin','admin'].includes(s.role))return res.status(403).json({error:'Admin/Master Admin point cannot be changed from Point Transfer'});
+    get('SELECT code FROM locations WHERE code=? AND active=1',[to],(le,loc)=>{
+      if(le)return res.status(500).json({error:le.message});
+      if(!loc)return res.status(400).json({error:'Invalid or inactive Location Code'});
+      if(String(s.location_code||'')===to)return res.status(400).json({error:'Staff is already assigned to this point'});
+      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),'') WHERE staff_id=?",[to,to,staffId],function(ue){
+        if(ue)return res.status(500).json({error:ue.message});
+        if(this.changes!==1)return res.status(404).json({error:'Staff member not found'});
+        run('INSERT INTO point_transfer_requests(staff_id,staff_name,staff_role,from_location,to_location,reason,status,requested_at,reviewed_at,reviewed_by) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [s.staff_id,s.name,s.role,s.location_code||'',to,reason||'Direct transfer by Admin','Direct',new Date().toISOString(),new Date().toISOString(),req.user.staff_id],res,()=>{
+            audit(req.user,'POINT_TRANSFER_DIRECT',s.staff_id,`${s.location_code||''} -> ${to}${reason?` | ${reason}`:''}`);
+            res.json({message:`Point changed successfully for ${s.staff_id}`,staff_id:s.staff_id,new_location:to});
+          });
+      });
+    });
+  });
+});
+
+app.put('/api/point-transfers/:id/reject',auth,roles('admin','master_admin'),(req,res)=>{
+  get("SELECT * FROM point_transfer_requests WHERE id=?",[req.params.id],(e,r)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!r)return res.status(404).json({error:'Transfer request not found'});
+    if(r.status!=='Pending')return res.status(409).json({error:'Request already reviewed'});
+    run("UPDATE point_transfer_requests SET status='Rejected',reviewed_at=?,reviewed_by=? WHERE id=?",[new Date().toISOString(),req.user.staff_id,r.id],res,()=>{audit(req.user,'POINT_TRANSFER_REJECTED',r.staff_id,r.to_location);res.json({message:'Point transfer rejected'});});
+  });
+});
+
+// Notice / Help.
+app.get('/api/notices',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM notices ORDER BY id DESC LIMIT 200' : "SELECT * FROM notices WHERE to_role=? OR to_role='all' OR from_role=? ORDER BY id DESC LIMIT 200"; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role,req.user.role],res); });
+app.post('/api/notices',auth,(req,res)=>{const x=req.body||{}; if(!x.to_role||!x.message)return res.status(400).json({error:'Recipient and message required'}); run('INSERT INTO notices(from_role,to_role,message,created_at) VALUES(?,?,?,?)',[req.user.role,x.to_role,x.message,new Date().toISOString()],res,()=>res.status(201).json({message:'Notice sent'}));});
+app.get('/api/help',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM help_requests ORDER BY id DESC LIMIT 200':'SELECT * FROM help_requests WHERE from_role=? ORDER BY id DESC LIMIT 200'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role],res); });
+app.post('/api/help',auth,(req,res)=>{const x=req.body||{}; if(!x.message)return res.status(400).json({error:'Help message required'}); run('INSERT INTO help_requests(from_role,message,created_at) VALUES(?,?,?)',[req.user.role,x.message,new Date().toISOString()],res,()=>res.status(201).json({message:'Help request sent'}));});
+
+// REPORTS + AUDIT LOGS - Admin only.
+app.get('/api/reports/summary',auth,roles('admin','master_admin'),(req,res)=>{
+  const month=/^\\d{4}-\\d{2}$/.test(String(req.query.month||''))?String(req.query.month):new Date().toISOString().slice(0,7);
+  const out={month};
+  db.get(`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN attendance_status LIKE 'Half Day%' THEN .5 ELSE 1 END),0) AS duty_days,
+    COALESCE(SUM(hours_worked),0) AS hours FROM attendance WHERE substr(date,1,7)=? AND check_out IS NOT NULL`,[month],(e,a)=>{
+    if(e)return res.status(500).json({error:e.message}); out.attendance=a;
+    db.get(`SELECT COALESCE(SUM(amount),0) AS fines FROM fines WHERE substr(created_at,1,7)=?`,[month],(e,f)=>{
+      if(e)return res.status(500).json({error:e.message}); out.fines=f?.fines||0;
+      db.get(`SELECT COALESCE(SUM(amount),0) AS payments FROM payments
+              WHERE COALESCE(NULLIF(payroll_period,''),substr(paid_at,1,7))=?`,[month],(e,p)=>{
+        if(e)return res.status(500).json({error:e.message}); out.payments=p?.payments||0;
+        res.json(out);
+      });
+    });
+  });
+});
+app.get('/api/audit-logs',auth,roles('admin','master_admin'),(req,res)=>{
+  const limit=Math.min(500,Math.max(1,Number(req.query.limit||200)));
+  all(`SELECT * FROM audit_logs ORDER BY id DESC LIMIT ${limit}`,[],res);
+});
+app.get('/api/audit-logs/export',auth,roles('admin','master_admin'),(req,res)=>{
+  db.all('SELECT * FROM audit_logs ORDER BY id DESC',(err,rows)=>{
+    if(err)return res.status(500).json({error:err.message});
+    const headers=['ID','Actor ID','Actor Role','Action','Target ID','Details','Created At'];
+    const val=v=>{let x=String(v??'');return /[",\\n\\r]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x};
+    const csv=[headers.join(','),...rows.map(r=>[r.id,r.actor_id,r.actor_role,r.action,r.target_id,r.details,r.created_at].map(val).join(','))].join('\\n');
+    res.setHeader('Content-Type','text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition','attachment; filename="sndf-audit-log.csv"');
+    res.send('\\ufeff'+csv);
+  });
+});
+app.get('/api/reports/payroll/export',auth,roles('admin','master_admin'),(req,res)=>{
+  const month=/^\\d{4}-\\d{2}$/.test(String(req.query.month||''))?String(req.query.month):new Date().toISOString().slice(0,7);
+  all(`SELECT s.staff_id,s.name,s.role,s.location_code,s.salary,
+    COALESCE((SELECT SUM(amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0) fine,
+    COALESCE((SELECT SUM(amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0) advance,
+    COALESCE((SELECT SUM(amount) FROM payments p WHERE p.staff_id=s.staff_id
+      AND COALESCE(NULLIF(p.payroll_period,''),substr(p.paid_at,1,7))=?),0) paid
+    FROM staff s WHERE s.role IN ('field_officer','officer','supervisor','guard') ORDER BY s.role,s.staff_id`,[month,month,month],res);
+});
+
+// Login supports all six configured staff roles.
+app.post('/api/login',(req,res)=>{
+  const {staff_id,password,role}=req.body||{};
+  if(!staff_id||!password||!['master_admin','admin','field_officer','officer','supervisor','guard'].includes(role))return res.status(400).json({error:'Select a valid login role, Staff ID and password'});
+
+  // ============================= LOGIN =============================
+  // Passwords are stored as bcrypt hashes. Verify the entered password
+  // after finding the account by Staff ID and role.
+  get('SELECT id,role,name,staff_id,password,post,salary,location_code,parent_id,status,suspended_until,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE staff_id=? AND role=?',[staff_id,role],async (err,user)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!user)return res.status(401).json({error:'Wrong Staff ID, password or role'});
+
+    let passwordOk=false;
+    try { passwordOk=await bcrypt.compare(String(password),String(user.password)); } catch(e) { passwordOk=false; }
+
+    // Legacy plain-text passwords are migrated to bcrypt after a successful login.
+    if(!passwordOk && String(user.password)===String(password)){
+      passwordOk=true;
+      try { const hashed=await bcrypt.hash(String(password),12); db.run('UPDATE staff SET password=? WHERE id=?',[hashed,user.id],()=>{}); } catch(e) {}
+    }
+    if(!passwordOk)return res.status(401).json({error:'Wrong Staff ID, password or role'});
+    delete user.password;
+    if(user.status==='suspended'&&user.suspended_until&&new Date(user.suspended_until)>new Date())return res.status(403).json({error:`Account suspended until ${new Date(user.suspended_until).toLocaleString()}`});
+    const redirect={master_admin:'admin.html',admin:'admin.html',field_officer:'field-officer.html',officer:'officer.html',supervisor:'supervisor.html',guard:'guard.html'}[role];
+    audit({staff_id:user.staff_id,role:user.role},'LOGIN_SUCCESS',user.staff_id,'Successful login');
+    res.json({message:'Login successful',redirect,user,token:signAuthToken(user)});
+  });
+});
+
+app.get('/api/stats',auth,(req,res)=>{
+  const today=new Date().toISOString().slice(0,10);
+  const month=today.slice(0,7);
+  const sql=`SELECT
+    (SELECT COUNT(*) FROM staff WHERE status='active') staff,
+    (SELECT COUNT(*) FROM staff WHERE status='active' AND role='guard') total_guards,
+    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND (attendance_status='Present' OR attendance_status IS NULL)) present,
+    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND check_in IS NOT NULL AND check_out IS NULL AND (attendance_status='Present' OR attendance_status IS NULL)) on_duty,
+    (SELECT COUNT(*) FROM staff WHERE status='active' AND role='guard' AND staff_id NOT IN (SELECT DISTINCT staff_id FROM attendance WHERE date=? AND (attendance_status='Present' OR attendance_status IS NULL))) absent_guards,
+    (SELECT COUNT(*) FROM staff WHERE is_reliever=1 AND status='active') relievers,
+    (SELECT COUNT(*) FROM locations) active_sites,
+    (SELECT COALESCE(SUM(salary),0) FROM staff WHERE status='active' AND role IN ('guard','supervisor','officer','field_officer')) monthly_payroll,
+    (SELECT COALESCE(SUM(amount),0) FROM fines) fine_total,
+    (SELECT COALESCE(SUM(salary),0) FROM staff WHERE role='guard') salary_total
+  `;
+  db.get(sql,[today,today,today],(err,row)=>err?res.status(500).json({error:err.message}):res.json(row));
+});
+app.get('/',(req,res)=>res.sendFile(path.join(frontendPath,'index.html')));
+
+// =====================================================
+// LOCATION MANAGEMENT
+// Admin can create, edit, delete and list locations.
+// GPS coordinates and allowed radius are stored in SQLite.
+// =====================================================
+db.run(`CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  address TEXT DEFAULT '',
+  latitude REAL NOT NULL,
+  longitude REAL NOT NULL,
+  radius_meters INTEGER NOT NULL DEFAULT 200,
+  duty_shift TEXT NOT NULL DEFAULT '12_hour',
+  duty_hours INTEGER NOT NULL DEFAULT 12,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`);
+// Location duty-shift migration: 12-hour or 8-hour duty per location.
+db.run("ALTER TABLE locations ADD COLUMN duty_shift TEXT NOT NULL DEFAULT '12_hour'",()=>{});
+// Reliever shift migration: stores assigned duty hours and shift separately.
+db.run("ALTER TABLE staff ADD COLUMN reliever_duty_hours INTEGER DEFAULT 12",()=>{});
+db.run("ALTER TABLE staff ADD COLUMN reliever_shift TEXT DEFAULT 'Day Shift'",()=>{});
+db.run("ALTER TABLE locations ADD COLUMN duty_hours INTEGER NOT NULL DEFAULT 12",()=>{});
+// Multiple-location assignment for Field Officer / Officer.
+db.run(`CREATE TABLE IF NOT EXISTS location_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, location_id INTEGER, location_code TEXT NOT NULL,
+  staff_id TEXT NOT NULL, assigned_by TEXT NOT NULL, assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(location_id,staff_id)
+)`);
+
+// Railway migration: older databases may already contain location_assignments
+// without the newer location_id column. Add missing columns safely, then backfill
+// location_id from the stored location_code. This prevents SQLITE_ERROR on the
+// Location Management -> Location Assignment section after a redeploy.
+function ensureLocationAssignmentSchema(done){
+  db.run(`CREATE TABLE IF NOT EXISTS location_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, location_id INTEGER, location_code TEXT NOT NULL,
+    staff_id TEXT NOT NULL, assigned_by TEXT NOT NULL, assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(location_id,staff_id)
+  )`,createError=>{
+  if(createError)return done(createError);
+  const required = [
+    ['location_id','INTEGER'],
+    ['location_code','TEXT'],
+    ['staff_id','TEXT'],
+    ['assigned_by','TEXT'],
+    ['assigned_at','TEXT DEFAULT CURRENT_TIMESTAMP']
+  ];
+  db.all('PRAGMA table_info(location_assignments)', [], (err, cols)=>{
+    if(err) return done(err);
+    const existing = new Set((cols || []).map(c=>c.name));
+    const missing = required.filter(([name])=>!existing.has(name));
+    const addNext = (i)=>{
+      if(i >= missing.length){
+        db.run(`UPDATE location_assignments
+                SET location_id=(SELECT l.id FROM locations l WHERE l.code=location_assignments.location_code)
+                WHERE location_id IS NULL`, (e)=>{
+          if(e) return done(e);
+          db.run(`DELETE FROM location_assignments
+                  WHERE location_id IN (SELECT id FROM locations WHERE lower(trim(name))='main office' OR lower(trim(code))='main office')`, (de)=>{
+            if(de) return done(de);
+            db.run('CREATE INDEX IF NOT EXISTS idx_location_assignments_staff ON location_assignments(staff_id)',indexError=>{
+              done(indexError||null);
+            });
+          });
+        });
+        return;
+      }
+      const [name,type] = missing[i];
+      db.run(`ALTER TABLE location_assignments ADD COLUMN ${name} ${type}`, (e)=>{
+        if(e) return done(e);
+        addNext(i+1);
+      });
+    };
+    addNext(0);
+  });
+  });
+}
+
+function ensurePointMonitoringSchema(done){
+  const statements=[
+    `CREATE TABLE IF NOT EXISTS point_monitoring_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      shift_start TEXT NOT NULL DEFAULT '22:00',
+      shift_end TEXT NOT NULL DEFAULT '06:00',
+      time_zone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+      interval_minutes INTEGER NOT NULL DEFAULT 60,
+      grace_minutes INTEGER NOT NULL DEFAULT 10,
+      reminder_minutes INTEGER NOT NULL DEFAULT 15,
+      escalation_minutes INTEGER NOT NULL DEFAULT 30,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_update_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id TEXT NOT NULL,
+      attendance_id INTEGER NOT NULL,
+      due_at TEXT NOT NULL,
+      missed_at TEXT NOT NULL,
+      shift_end_at TEXT NOT NULL,
+      location_code TEXT,
+      location_name TEXT,
+      last_update_at TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      priority TEXT NOT NULL DEFAULT 'NORMAL',
+      acknowledged_by TEXT,
+      acknowledged_at TEXT,
+      escalated_at TEXT,
+      last_reminded_at TEXT,
+      reminder_count INTEGER NOT NULL DEFAULT 0,
+      completed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(staff_id,attendance_id,due_at)
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_alert_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      alert_id INTEGER NOT NULL,
+      recipient_id TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      delivered_at TEXT NOT NULL,
+      UNIQUE(alert_id,recipient_id,event_key)
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_monitoring_demo_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      test_interval_minutes INTEGER NOT NULL DEFAULT 2,
+      reminder_interval_minutes INTEGER NOT NULL DEFAULT 1,
+      alarm_duration_minutes INTEGER NOT NULL DEFAULT 10,
+      camera_enabled INTEGER NOT NULL DEFAULT 0,
+      location_code TEXT,
+      staff_id TEXT,
+      next_cycle_at TEXT,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_monitoring_demo_cycles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id TEXT NOT NULL,
+      staff_name TEXT NOT NULL,
+      location_code TEXT NOT NULL,
+      location_name TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      triggered_at TEXT,
+      last_reminded_at TEXT,
+      reminder_count INTEGER NOT NULL DEFAULT 0,
+      completed_at TEXT,
+      resolved_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(staff_id,scheduled_at)
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_monitoring_demo_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cycle_id INTEGER NOT NULL UNIQUE,
+      staff_id TEXT NOT NULL,
+      location_code TEXT NOT NULL,
+      gps_coordinates TEXT NOT NULL,
+      photo TEXT,
+      point_status TEXT NOT NULL,
+      remarks TEXT,
+      captured_at TEXT NOT NULL,
+      server_timestamp TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_monitoring_demo_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cycle_id INTEGER NOT NULL,
+      recipient_id TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      delivered_at TEXT NOT NULL,
+      UNIQUE(cycle_id,recipient_id,event_key)
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_monitoring_scheduler_lock (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      owner TEXT,
+      lease_until TEXT
+    )`
+  ];
+  const runNext=(index)=>{
+    if(index>=statements.length){
+      db.all('PRAGMA table_info(point_updates)',[],(columnError,columns)=>{
+        if(columnError)return done(columnError);
+        const hasDueAt=(columns||[]).some(column=>column.name==='due_at');
+        const createIndexes=()=>{
+          db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_point_updates_due_key ON point_updates(staff_id,attendance_id,due_at)',indexError=>{
+            if(indexError)return done(indexError);
+            db.run('CREATE INDEX IF NOT EXISTS idx_point_alert_status ON point_update_alerts(status,missed_at)',alertIndexError=>{
+              if(alertIndexError)return done(alertIndexError);
+              db.run(`INSERT OR IGNORE INTO point_monitoring_settings
+                (id,shift_start,shift_end,time_zone,interval_minutes,grace_minutes,reminder_minutes,escalation_minutes,updated_at)
+                VALUES(1,'22:00','06:00','Asia/Kolkata',60,10,15,30,?)`,
+                [new Date().toISOString()],settingsError=>{
+                  if(settingsError)return done(settingsError);
+                    db.run(`CREATE INDEX IF NOT EXISTS idx_demo_cycle_status ON point_monitoring_demo_cycles(status,scheduled_at)`,demoIndexError=>{
+                      if(demoIndexError)return done(demoIndexError);
+                      db.run(`INSERT OR IGNORE INTO point_monitoring_demo_settings
+                        (id,enabled,test_interval_minutes,reminder_interval_minutes,alarm_duration_minutes,camera_enabled,updated_at)
+                        VALUES(1,0,2,1,10,0,?)`,[new Date().toISOString()],demoSettingsError=>{
+                        if(demoSettingsError)return done(demoSettingsError);
+                        db.run(`INSERT OR IGNORE INTO point_monitoring_scheduler_lock(id,owner,lease_until)
+                          VALUES(1,NULL,NULL)`,done);
+                      });
+                    });
+                });
+            });
+          });
+        };
+        if(hasDueAt)return createIndexes();
+        db.run('ALTER TABLE point_updates ADD COLUMN due_at TEXT',alterError=>{
+          if(alterError)return done(alterError);
+          createIndexes();
+        });
+      });
+      return;
+    }
+    db.run(statements[index],error=>error?done(error):runNext(index+1));
+  };
+  runNext(0);
+}
+
+
+// =====================================================
+
+// SECTION: FUNCTION adminOnly
+
+// =====================================================
+
+function adminOnly(req, res, next) {
+  auth(req,res,()=>roles('admin','master_admin')(req,res,next));
+}
+
+// END SECTION: FUNCTION adminOnly
+
+
+app.get('/api/location-assignments', auth, roles('admin','master_admin'), (req,res)=>{
+  all(`SELECT la.*,l.name AS location_name,l.address,s.name AS staff_name,s.role AS staff_role
+       FROM location_assignments la JOIN locations l ON l.id=la.location_id
+       JOIN staff s ON s.staff_id=la.staff_id
+       WHERE lower(trim(l.name)) <> 'main office' AND lower(trim(l.code)) <> 'main office'
+       ORDER BY l.code,s.name`,[],res);
+});
+app.get('/api/my-locations', auth, (req,res)=>{
+  if(!['field_officer','officer'].includes(req.user.role)) return res.status(403).json({error:'Only Field Officer/Officer'});
+  all(`SELECT l.* FROM location_assignments la JOIN locations l ON l.id=la.location_id
+       WHERE la.staff_id=? AND l.active=1 ORDER BY l.code`,[req.user.staff_id],res);
+});
+app.post('/api/location-assignments', auth, roles('admin','master_admin'), (req,res)=>{
+  const staffId=String(req.body?.staff_id||'').trim();
+  const ids=[...new Set((Array.isArray(req.body?.location_ids)?req.body.location_ids:[]).map(Number).filter(Number.isFinite))];
+  if(!staffId||!ids.length)return res.status(400).json({error:'Select Field Officer/Officer and locations'});
+  get(`SELECT staff_id,name,role FROM staff WHERE staff_id=? AND role IN ('field_officer','officer') AND status='active'`,[staffId],(e,s)=>{
+    if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Field Officer/Officer not found'});
+    db.all(`SELECT id,code FROM locations WHERE id IN (${ids.map(()=>'?').join(',')}) AND active=1 AND lower(trim(name)) <> 'main office' AND lower(trim(code)) <> 'main office'`,ids,(le,locs)=>{
+      if(le)return res.status(500).json({error:le.message});
+      if(locs.length!==ids.length)return res.status(400).json({error:'Invalid/inactive location selected'});
+      db.run('DELETE FROM location_assignments WHERE staff_id=?',[staffId],de=>{
+        if(de)return res.status(500).json({error:de.message});
+        const stmt=db.prepare('INSERT INTO location_assignments(location_id,location_code,staff_id,assigned_by) VALUES(?,?,?,?)');
+        ids.forEach(id=>{const l=locs.find(x=>x.id===id);stmt.run(id,l.code,staffId,req.user.staff_id);});
+        stmt.finalize(fe=>{
+          if(fe)return res.status(500).json({error:fe.message});
+          audit(req.user,'LOCATION_ASSIGNED',staffId,locs.map(x=>x.code).join(', '));
+          res.json({message:'Location assignment saved',locations:locs.map(x=>x.code)});
+        });
+      });
+    });
+  });
+});
+
+app.get('/api/locations', auth, (req, res) => {
+  const sql = ['field_officer','officer'].includes(req.user.role)
+    ? 'SELECT l.* FROM locations l WHERE l.active=1 AND l.code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) ORDER BY l.code ASC'
+    : 'SELECT * FROM locations ORDER BY code ASC';
+  const params = ['field_officer','officer'].includes(req.user.role) ? [req.user.staff_id] : [];
+  db.all(sql, params, (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(rows);
+  });
+});
+
+app.post('/api/locations', adminOnly, (req, res) => {
+  const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour' } = req.body || {};
+  const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
+  const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
+  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
+    return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
+  }
+  db.run(
+    `INSERT INTO locations (code,name,address,latitude,longitude,radius_meters,duty_shift,duty_hours)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty],
+    function(err) {
+      if (err) return res.status(400).json({ error: err.message });
+      res.json({ ok: true, id: this.lastID });
+    }
+  );
+});
+
+app.put('/api/locations/:id', adminOnly, (req, res) => {
+  const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour', active = 1 } = req.body || {};
+  const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
+  const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
+  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
+    return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
+  }
+  db.run(
+    `UPDATE locations SET code=?,name=?,address=?,latitude=?,longitude=?,radius_meters=?,duty_shift=?,duty_hours=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty, active ? 1 : 0, req.params.id],
+    function(err) {
+      if (err) return res.status(400).json({ error: err.message });
+      if (!this.changes) return res.status(404).json({ error: 'Location not found' });
+      res.json({ ok: true });
+    }
+  );
+});
+
+app.delete('/api/locations/:id', adminOnly, (req, res) => {
+  db.run('DELETE FROM locations WHERE id=?', [req.params.id], function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!this.changes) return res.status(404).json({ error: 'Location not found' });
+    res.json({ ok: true });
+  });
+});
+
+function startPointMonitoringScheduler(){
+  setInterval(scanPointPushDue,30000);
+  setTimeout(scanPointPushDue,5000);
+  const expireRelievers=()=>expireRelieverAssignments(error=>{
+    if(error)console.error('Reliever expiry failed:',error.message);
+  });
+  expireRelievers();
+  setInterval(expireRelievers,30000);
+}
+
+// Start HTTP only after the location-assignment migration has completed.
+// This is important for Railway because its persistent SQLite database can
+// come from an older deployment schema.
+ensureMasterAdmin((masterError)=>{
+  if(masterError){
+    console.error('Master Admin initialization failed:', masterError.message);
+    process.exit(1);
+  }
+  ensureLocationAssignmentSchema((migrationError)=>{
+    if(migrationError){
+      console.error('Location assignment schema migration failed:', migrationError.message);
+      process.exit(1);
+    }
+    ensurePointMonitoringSchema((pointMigrationError)=>{
+      if(pointMigrationError){
+        console.error('Point monitoring schema migration failed:',pointMigrationError.message);
+        process.exit(1);
+      }
+      app.listen(PORT,'0.0.0.0',()=>{
+        console.log(`SNDF backend running on port ${PORT}`);
+        startPointMonitoringScheduler();
+      });
+    });
+  });
+});

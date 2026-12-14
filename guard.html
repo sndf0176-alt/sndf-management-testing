@@ -1,0 +1,942 @@
+<!-- =====================================================
+     SNDF MANAGEMENT | PAGE SECTIONS
+     File-level guide: keep each feature inside its marked section.
+     ===================================================== -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>
+      SNDF Dashboard
+    </title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body data-role="guard">
+    <header class="appbar">
+      <a class="brand" href="index.html">
+        <img src="assets-logo.png" alt="SNDF">
+        SNDF
+        <small>
+          SECURITY SERVICES
+        </small>
+      </a>
+      <button class="mobile-toggle">
+        ☰
+      </button>
+    </header>
+    <!-- END SECTION: HEADER -->
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div class="side-label">
+          SNDF GUARD
+        </div>
+        <button data-view="home">
+          ⌂ Home
+        </button>
+        <button data-view="attendance">
+          ▤ My Attendance
+        </button>
+        <button data-view="daily">
+          ◷ Daily Attendance
+        </button>
+        <button data-view="point-update">
+          📸 Point Update
+        </button>
+        <button data-view="account">
+          ◉ My Account
+        </button>
+        <button data-view="fine">
+          ⚠ Fine Records
+        </button>
+        <button data-view="notifications">
+          🔔 Notifications
+        </button>
+        <button data-view="notice">
+          ⚑ Notice
+        </button>
+        <button data-view="help">
+          ? Help
+        </button>
+        <button data-view="tasks">
+          ✓ Task Management
+        </button>
+        <button data-view="profile">
+          ♙ Profile
+        </button>
+        <button id="logout" class="exit">
+          ⇥ Logout
+        </button>
+      </aside>
+      <!-- END SECTION: ASIDE -->
+      <main class="dash-main">
+        <div id="status" class="status">
+        </div>
+        <section id="home" class="view">
+          <div class="dash-hero">
+            <div>
+              <span class="eyebrow">
+                SNDF • STAFF PORTAL
+              </span>
+              <h1>
+                Welcome,
+                <span id="welcomeName">
+                  Guard
+                </span>
+                👋
+              </h1>
+              <p class="welcome-id-line">
+                ID:
+                <b id="welcomeId">
+                  GUARD-ID
+                </b>
+                •
+                <span id="welcomeRole">
+                  Guard
+                </span>
+              </p>
+              <p>
+                Manage your permitted attendance, account, fines, notices, help and profile.
+              </p>
+            </div>
+            <div class="hero-profile">
+              <img id="welcomeDp" src="assets-logo.png" alt="Profile">
+              <div>
+                <strong id="welcomeProfileName">
+                  Guard
+                </strong>
+                <small id="welcomeProfileId">
+                  GUARD-ID
+                </small>
+                <span id="welcomeProfileRole">
+                  Guard
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="panel live-attendance-panel">
+            <h3>
+              📍 Live Attendance
+            </h3>
+            <div class="camera-grid compact-camera">
+              <video id="camera" autoplay playsinline muted>
+              </video>
+              <img id="captured" alt="Captured attendance photo">
+            </div>
+            <div class="attendance-actions">
+              <button type="button" id="capturePhoto" class="action primary-action">
+                📷 Take Photo
+              </button>
+              <button type="button" id="retakePhoto" class="action">
+                ↻ Retake
+              </button>
+            </div>
+            <div class="auto-attendance-info">
+              <div>
+                <small>
+                  Name
+                </small>
+                <b id="autoName">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  Staff ID
+                </small>
+                <b id="autoStaffId">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  Role
+                </small>
+                <b id="autoRole">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  Location Code
+                </small>
+                <b id="autoLocationCode">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  Parent ID
+                </small>
+                <b id="autoParentId">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  GPS
+                </small>
+                <b id="gpsStatus">
+                  Getting location…
+                </b>
+              </div>
+              <div>
+                <small>
+                  Shift
+                </small>
+                <b id="autoShift">
+                  —
+                </b>
+              </div>
+              <div>
+                <small>
+                  Location Duty Hours
+                </small>
+                <b id="autoDutyHours">
+                  —
+                </b>
+              </div>
+            </div>
+            <div class="attendance-actions main-attendance-actions">
+              <button type="button" id="checkIn" class="action success">
+                ✓ Check In
+              </button>
+              <button type="button" id="checkOut" class="action">
+                ✓ Check Out
+              </button>
+            </div>
+            <small class="muted-note">
+              Information, Location Code, Parent ID and Shift automatically fill from your profile/device. User only takes photo and presses Check In / Check Out.
+            </small>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="attendance" class="view hidden">
+          <h2>
+            Attendance
+          </h2>
+          <div class="panel">
+            <p>
+              Download separate attendance sheets:
+            </p>
+            <button class="action" onclick="downloadAttendance('admin')">
+              Admin Sheet
+            </button>
+            <button class="action" onclick="downloadAttendance('field_officer')">
+              Field Officer Sheet
+            </button>
+            <button class="action" onclick="downloadAttendance('supervisor')">
+              Supervisor Sheet
+            </button>
+            <button class="action" onclick="downloadAttendance('guard')">
+              Guard Sheet
+            </button>
+          </div>
+          <div class="panel table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    ID
+                  </th>
+                  <th>
+                    Date
+                  </th>
+                  <th>
+                    Role
+                  </th>
+                  <th>
+                    Staff ID
+                  </th>
+                  <th>
+                    Name
+                  </th>
+                  <th>
+                    Shift
+                  </th>
+                  <th>
+                    In
+                  </th>
+                  <th>
+                    Out
+                  </th>
+                  <th>
+                    Hours
+                  </th>
+                  <th>
+                    Status
+                  </th>
+                  <th>
+                    Action
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="attendanceRows">
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="point-update" class="view hidden">
+          <h2>
+            Hourly Point Update
+          </h2>
+          <div class="panel">
+            <p class="muted-note">
+              <b>
+                Active attendance shift:
+              </b>
+              Submit the hourly live photo and location during your active shift. Use the Demo Test panel to test alarms without changing real attendance or payroll.
+            </p>
+            <div class="point-update-grid">
+              <video id="pointCamera" autoplay playsinline muted>
+              </video>
+              <img id="pointCaptured" alt="Point update photo preview">
+            </div>
+            <canvas id="pointCanvas" hidden>
+            </canvas>
+            <p>
+              Live Location:
+              <b id="pointLiveLocation">
+                Getting GPS…
+              </b>
+            </p>
+            <p id="pointStatus" class="point-ok">
+              Checking Point Update status…
+            </p>
+            <div class="attendance-actions">
+              <button type="button" class="action primary-action" onclick="capturePointPhoto()">
+                📷 Capture Photo
+              </button>
+              <button type="button" class="action success" onclick="submitPointUpdate()">
+                ✓ Submit Point Update
+              </button>
+              <button type="button" class="action" id="enablePointNotifications">
+                🔔 Enable Phone Notifications
+              </button>
+            </div>
+          </div>
+          <div class="panel" id="pointDemoGuardPanel">
+            <h3>Demo Alarm Test (does not affect real attendance/payroll)</h3>
+            <p id="pointDemoGuardStatus" class="muted-note">Checking if an admin enabled a Demo cycle…</p>
+            <label>Point status
+              <select id="pointDemoGuardPointStatus"><option value="SAFE">Safe</option><option value="ISSUE">Issue</option></select>
+            </label>
+            <label>Remarks<input id="pointDemoGuardRemarks" maxlength="500" placeholder="Optional demo remarks"></label>
+            <button type="button" class="action success" id="submitPointDemoUpdate">Submit Demo Update</button>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <div id="pointAlarmModal" class="point-alarm-modal" role="alertdialog" aria-modal="true" aria-labelledby="pointAlarmTitle">
+          <div class="point-alarm-card">
+            <div class="point-alarm-icon">
+              🚨
+            </div>
+            <h2 id="pointAlarmTitle">
+              POINT UPDATE MISSED / DUE
+            </h2>
+            <p id="pointAlarmMessage">
+              Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
+            </p>
+            <div class="point-alarm-actions">
+              <button type="button" class="action danger" onclick="stopPointAlarm();document.getElementById('point-update')?.classList.remove('hidden');document.getElementById('point-update')?.scrollIntoView({behavior:'smooth'})">
+                📷 Update Now
+              </button>
+              <button type="button" class="action" onclick="playPointAlarmBeep()">
+                🔔 Test Alarm
+              </button>
+            </div>
+          </div>
+        </div>
+        <section id="daily" class="view hidden">
+          <h2>
+            Daily Attendance
+          </h2>
+          <div class="panel table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    Photo
+                  </th>
+                  <th>
+                    Role
+                  </th>
+                  <th>
+                    ID
+                  </th>
+                  <th>
+                    Name
+                  </th>
+                  <th>
+                    Shift
+                  </th>
+                  <th>
+                    In
+                  </th>
+                  <th>
+                    Out
+                  </th>
+                  <th>
+                    Hours
+                  </th>
+                  <th>
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="dailyRows">
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="fine" class="view hidden">
+          <h2>
+            Fine Section
+          </h2>
+          <div class="panel fine-form">
+            <form data-type="fine" class="grid-form">
+              <select id="fineTarget" name="target_id" required>
+              </select>
+              <input name="reason" placeholder="Fine reason" required>
+              <input name="amount" type="number" min="1" placeholder="Fine amount" required>
+              <button class="action danger">
+                Apply Fine
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+            <p>
+              Admin and Field Officer can issue fines to Guard or Supervisor. Supervisor and Guard cannot issue fines.
+            </p>
+          </div>
+          <div class="panel table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    Target ID
+                  </th>
+                  <th>
+                    Reason
+                  </th>
+                  <th>
+                    Amount
+                  </th>
+                  <th>
+                    Issued By
+                  </th>
+                  <th>
+                    Date
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="fineRows">
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="account" class="view hidden">
+          <h2>
+            Account Section
+          </h2>
+          <div id="accountBox" class="account-grid">
+          </div>
+          <div class="panel">
+            <button id="accountDone" class="action primary-action">
+              Done
+            </button>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="staff" class="view hidden">
+          <h2>
+            Staff Management
+          </h2>
+          <div class="panel">
+            <form data-type="staff" class="grid-form">
+              <select name="role">
+                <option value="field_officer">
+                  Field Officer
+                </option>
+                <option value="supervisor">
+                  Supervisor
+                </option>
+                <option value="guard">
+                  Guard
+                </option>
+                <option value="admin">
+                  Admin
+                </option>
+              </select>
+              <input name="name" placeholder="Full Name" required>
+              <input name="staff_id" placeholder="Staff ID" required>
+              <input name="password" type="password" placeholder="Password" required>
+              <input name="post" placeholder="Post">
+              <input name="salary" type="number" min="0" placeholder="Salary">
+              <input name="dob" type="date">
+              <input name="department" placeholder="Department">
+              <input name="location_code" placeholder="Location Code">
+              <input name="parent_id" placeholder="Parent Staff ID">
+              <input name="contact_number" placeholder="Contact Number">
+              <button class="action primary-action">
+                Create Member
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+          <div class="panel table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    Role
+                  </th>
+                  <th>
+                    Name
+                  </th>
+                  <th>
+                    ID
+                  </th>
+                  <th>
+                    Post
+                  </th>
+                  <th>
+                    Department
+                  </th>
+                  <th>
+                    Salary
+                  </th>
+                  <th>
+                    Status
+                  </th>
+                  <th>
+                    Action
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="staffRows">
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="advance" class="view hidden">
+          <h2>
+            Advance Payment
+          </h2>
+          <div class="panel">
+            <form data-type="advance" class="grid-form">
+              <input name="staff_id" placeholder="Staff ID" required>
+              <input name="amount" type="number" min="1" placeholder="Advance Amount" required>
+              <input name="note" placeholder="Note">
+              <button class="action">
+                Add Advance
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="suspend" class="view hidden">
+          <h2>
+            ID Suspension
+          </h2>
+          <div class="panel">
+            <form id="suspendForm" class="grid-form">
+              <select id="suspendStaff" required>
+                <option value="">
+                  Select member
+                </option>
+              </select>
+              <input id="suspendHours" type="number" min="1" max="720" value="12" required>
+              <input id="suspendReason" placeholder="Reason" required>
+              <button class="action danger">
+                Suspend ID
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+
+        <section id="notifications" class="view hidden">
+          <h2>🔔 Notifications</h2>
+          <div class="panel"><div id="notificationRows"><p class="muted-note">Loading notifications…</p></div></div>
+        </section>
+        <section id="notice" class="view hidden">
+          <h2>
+            Notice Section
+          </h2>
+          <div class="panel">
+            <form data-type="notice" class="grid-form">
+              <select name="to_role">
+                <option value="admin">
+                  Admin
+                </option>
+                <option value="field_officer">
+                  Field Officer
+                </option>
+                <option value="supervisor">
+                  Supervisor
+                </option>
+                <option value="guard">
+                  Guard
+                </option>
+                <option value="all">
+                  All Staff
+                </option>
+              </select>
+              <textarea name="message" placeholder="Write notice" required>
+              </textarea>
+              <button class="action">
+                Send Notice
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+          <div id="noticeRows">
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="help" class="view hidden">
+          <h2>
+            Help Section
+          </h2>
+          <div class="panel">
+            <form data-type="help" class="grid-form">
+              <textarea name="message" placeholder="Write help request" required>
+              </textarea>
+              <button class="action">
+                Send Help Request
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+          <div id="helpRows">
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="tasks" class="view hidden">
+          <h2>
+            Task Management
+          </h2>
+          <div class="panel task-create-panel">
+            <h3>
+              Create / Assign Task
+            </h3>
+            <p class="muted-note">
+              केवल Master Admin और Admin ही Task दे सकते हैं। Task एक ID, कई IDs, या नीचे से कई members select करके एक साथ दिया जा सकता है।
+            </p>
+            <form id="taskCreateForm" class="grid-form task-create-form">
+              <label>
+                Members Select करें (एक से अधिक भी)
+                <select id="taskAssignee" name="assigned_to" multiple size="6">
+                  <option value="">Loading members…</option>
+                </select>
+              </label>
+              <label>
+                ID से Task दें (एक या कई ID)
+                <input id="taskIds" name="task_ids" placeholder="ADM002, FO001, SUP003, G001">
+              </label>
+              <label>
+                Task Title
+                <input name="title" required placeholder="Task title">
+              </label>
+              <label>
+                Priority
+                <select name="priority">
+                  <option>Low</option>
+                  <option selected>Normal</option>
+                  <option>High</option>
+                  <option>Urgent</option>
+                </select>
+              </label>
+              <label>
+                Due Date & Time
+                <input name="due_at" type="datetime-local">
+              </label>
+              <label>
+                Task Description
+                <textarea name="description" placeholder="Task details / instructions" required></textarea>
+              </label>
+              <button class="action primary-action">
+                ✓ Assign Task
+              </button>
+            </form>
+          </div>
+          <div class="panel table-wrap">
+            <h3>
+              Tasks & Live Status
+            </h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Task</th>
+                  <th>Assigned To</th>
+                  <th>Created By</th>
+                  <th>Priority</th>
+                  <th>Due</th>
+                  <th>Status</th>
+                  <th>Last Update</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="taskRows"></tbody>
+            </table>
+          </div>
+          <div class="panel task-report-panel hidden" id="taskReportPanel">
+            <h3>
+              Complete Task & Submit Report
+            </h3>
+            <form id="taskReportForm" class="grid-form">
+              <input id="reportTaskId" type="hidden">
+              <label>
+                Report Summary
+                <textarea id="reportSummary" required placeholder="What was done?"></textarea>
+              </label>
+              <label>
+                Time Summary
+                <input id="reportTimeSummary" required placeholder="e.g. 10:00 AM–1:30 PM (3.5 hours)">
+              </label>
+              <label>
+                Result / Outcome
+                <textarea id="reportResult" required placeholder="Final result / outcome"></textarea>
+              </label>
+              <label>
+                Issues / Observations
+                <textarea id="reportIssues" placeholder="Any issue, delay or observation"></textarea>
+              </label>
+              <label>
+                Next Action
+                <textarea id="reportNextAction" placeholder="Follow-up / next step"></textarea>
+              </label>
+              <div>
+                <button type="submit" class="action success">
+                  ✓ Submit Report & Complete Task
+                </button>
+                <button type="button" class="action" id="cancelTaskReport">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+        <section id="profile" class="view hidden">
+          <h2>
+            Complete Edit Profile
+          </h2>
+          <div class="panel">
+            <p class="muted-note">
+              Apni complete profile fill karke
+              <b>
+                Submit Profile
+              </b>
+              karein. Submit hone ke baad details Admin Panel → All Profile Records mein show hongi.
+            </p>
+            <form id="profileForm" class="grid-form profile-complete-form">
+              <label>
+                Full Name
+                <input id="p_name" name="name" required>
+              </label>
+              <label>
+                Staff ID
+                <input id="p_staff_id" value="" disabled>
+              </label>
+              <label class="profile-dp-field">
+                Profile Photo / DP
+                <input id="p_dp_file" type="file" accept="image/*" capture="user">
+                <input id="p_dp" name="dp" type="hidden">
+                <img id="p_dp_preview" class="self-profile-dp-preview" src="assets-logo.png" alt="Profile DP">
+                <small class="muted-note">Mobile: Gallery se photo select karein ya camera se DP lein.</small>
+              </label>
+              <label>
+                Date of Birth
+                <input id="p_dob" name="dob" type="date">
+              </label>
+              <label>
+                Age
+                <input id="p_age" name="age" type="number" min="16" max="80" placeholder="Years">
+              </label>
+              <label>
+                Height (cm)
+                <input id="p_height" name="height" type="number" min="100" max="250" step="0.1">
+              </label>
+              <label>
+                Weight (kg)
+                <input id="p_weight" name="weight" type="number" min="30" max="250" step="0.1">
+              </label>
+              <label>
+                Blood Group
+                <select id="p_blood_group" name="blood_group">
+                  <option value="">
+                    Select
+                  </option>
+                  <option>
+                    A+
+                  </option>
+                  <option>
+                    A-
+                  </option>
+                  <option>
+                    B+
+                  </option>
+                  <option>
+                    B-
+                  </option>
+                  <option>
+                    AB+
+                  </option>
+                  <option>
+                    AB-
+                  </option>
+                  <option>
+                    O+
+                  </option>
+                  <option>
+                    O-
+                  </option>
+                </select>
+              </label>
+              <label>
+                Qualification
+                <input id="p_qualification" name="qualification" placeholder="e.g. 12th / Graduate">
+              </label>
+              <label>
+                Physical Level
+                <select id="p_physical_level" name="physical_level">
+                  <option value="">
+                    Select
+                  </option>
+                  <option>
+                    Low
+                  </option>
+                  <option>
+                    Medium
+                  </option>
+                  <option>
+                    High
+                  </option>
+                </select>
+              </label>
+              <label>
+                Medical Level
+                <select id="p_medical_level" name="medical_level">
+                  <option value="">
+                    Select
+                  </option>
+                  <option>
+                    Low
+                  </option>
+                  <option>
+                    Medium
+                  </option>
+                  <option>
+                    High
+                  </option>
+                </select>
+              </label>
+              <label>
+                Skills
+                <textarea id="p_skills" name="skills" placeholder="Security, crowd control, communication...">
+                </textarea>
+              </label>
+              <label>
+                Police Verification
+                <select id="p_police_verification" name="police_verification">
+                  <option value="">
+                    Select
+                  </option>
+                  <option>
+                    Yes
+                  </option>
+                  <option>
+                    No
+                  </option>
+                </select>
+              </label>
+              <label>
+                Driving License
+                <select id="p_driving_license" name="driving_license">
+                  <option value="">
+                    Select
+                  </option>
+                  <option>
+                    Yes
+                  </option>
+                  <option>
+                    No
+                  </option>
+                </select>
+              </label>
+              <label>
+                Training Details
+                <textarea id="p_training_details" name="training_details" placeholder="Training name, duration, certificate/details">
+                </textarea>
+              </label>
+              <label>
+                Work Experience
+                <textarea id="p_work_experience" name="work_experience" placeholder="Company/post/duration and experience details">
+                </textarea>
+              </label>
+              <label>
+                Contact Number
+                <input id="p_contact_number" name="contact_number" placeholder="Contact Number">
+              </label>
+              <div class="profile-photo-grid">
+                <div class="photo-upload-card">
+                  <b>
+                    Photo 1 — Front Full
+                  </b>
+                  <input id="p_photo_front_file" type="file" accept="image/*">
+                  <input id="p_photo_front" name="photo_front" type="hidden">
+                  <img id="p_photo_front_preview" class="profile-photo-preview" src="assets-logo.png" alt="Front photo">
+                </div>
+                <div class="photo-upload-card">
+                  <b>
+                    Photo 2 — Back Full
+                  </b>
+                  <input id="p_photo_back_file" type="file" accept="image/*">
+                  <input id="p_photo_back" name="photo_back" type="hidden">
+                  <img id="p_photo_back_preview" class="profile-photo-preview" src="assets-logo.png" alt="Back photo">
+                </div>
+                <div class="photo-upload-card">
+                  <b>
+                    Photo 3 — Left Full
+                  </b>
+                  <input id="p_photo_left_file" type="file" accept="image/*">
+                  <input id="p_photo_left" name="photo_left" type="hidden">
+                  <img id="p_photo_left_preview" class="profile-photo-preview" src="assets-logo.png" alt="Left photo">
+                </div>
+                <div class="photo-upload-card">
+                  <b>
+                    Photo 4 — Right Full
+                  </b>
+                  <input id="p_photo_right_file" type="file" accept="image/*">
+                  <input id="p_photo_right" name="photo_right" type="hidden">
+                  <img id="p_photo_right_preview" class="profile-photo-preview" src="assets-logo.png" alt="Right photo">
+                </div>
+              </div>
+              <input id="p_dp" name="dp" type="hidden">
+              <input id="p_post" name="post" type="hidden">
+              <input id="p_salary" name="salary" type="hidden">
+              <input id="p_department" name="department" type="hidden">
+              <input id="p_location_code" name="location_code" type="hidden">
+              <button class="action primary-action" type="submit">
+                ✓ Submit Profile
+              </button>
+            </form>
+            <!-- END SECTION: FORM -->
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+      </main>
+      <!-- END SECTION: MAIN -->
+    </div>
+    <script src="app.js">
+    </script>
+  </body>
+</html>

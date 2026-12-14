@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Payment Slips | SNDF Management</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body class="payslip-page">
+    <header class="payslip-toolbar no-print">
+      <a class="brand payslip-brand" href="index.html">
+        <img src="assets-logo.png" alt="SNDF Security Services">
+        <span>SNDF<small>SECURITY SERVICES</small></span>
+      </a>
+      <div class="payslip-toolbar-actions">
+        <a id="payslipBackLink" class="action" href="index.html">Back to dashboard</a>
+        <button id="printPayslipButton" class="action primary-action" type="button" hidden>Print / Save PDF</button>
+      </div>
+    </header>
+
+    <main class="payslip-main">
+      <section id="payslipSelfFilters" class="panel payslip-filter-panel no-print" hidden>
+        <div>
+          <h1>My Payment Slips</h1>
+          <p>Choose a salary month to view your own recorded payment statement.</p>
+        </div>
+        <div class="payslip-filter-grid payslip-self-filter-grid">
+          <label>Salary month
+            <input id="payslipSelfPeriod" type="month" required>
+          </label>
+          <button id="loadMyPayslipButton" class="action primary-action" type="button">View my payslip</button>
+        </div>
+      </section>
+
+      <section id="payslipAdminFilters" class="panel payslip-filter-panel no-print" hidden>
+        <div>
+          <h1>Payment Slips</h1>
+          <p>Search salary records by Staff ID, location and salary month.</p>
+        </div>
+        <div class="payslip-filter-grid">
+          <label>Salary month
+            <input id="payslipPeriod" type="month" required>
+          </label>
+          <label>Staff ID
+            <input id="payslipStaffId" type="search" list="payslipStaffOptions" placeholder="Enter Staff ID">
+            <datalist id="payslipStaffOptions"></datalist>
+          </label>
+          <label>Location
+            <select id="payslipLocation">
+              <option value="">All locations — choose a filter</option>
+            </select>
+          </label>
+        </div>
+        <div class="payslip-filter-actions">
+          <button id="searchPayslipsButton" class="action primary-action" type="button">Search salary records</button>
+          <button id="clearPayslipFilters" class="action" type="button">Clear</button>
+        </div>
+      </section>
+
+      <p id="payslipMessage" class="payslip-message" role="status" aria-live="polite"></p>
+
+      <section id="payslipResultsPanel" class="panel payslip-results no-print" hidden>
+        <h2>Salary records</h2>
+        <div class="table-wrap">
+          <table class="payslip-results-table">
+            <thead>
+              <tr>
+                <th>Employee</th><th>Staff ID</th><th>Designation</th><th>Location</th>
+                <th>Net payable</th><th>Paid</th><th>Balance</th><th>Status</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="payslipResultsRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="payslipPanel" class="payslip-panel" hidden>
+        <article id="payslipCard" class="payslip-card">
+          <header class="payslip-company-header">
+            <img src="assets-logo.png" alt="SNDF Security Services logo">
+            <div class="payslip-company-name">
+              <h1>SNDF SECURITY SERVICES</h1>
+              <p>Salary and Payment Statement</p>
+            </div>
+            <div class="payslip-period-block">
+              <span>PAY PERIOD</span>
+              <strong id="slipPeriodLabel">—</strong>
+            </div>
+          </header>
+
+          <div class="payslip-section-title">EMPLOYEE DETAILS</div>
+          <div class="payslip-employee-grid">
+            <div><span>Employee Name</span><strong id="slipEmployeeName">—</strong></div>
+            <div><span>Employee Code</span><strong id="slipStaffId">—</strong></div>
+            <div><span>Designation</span><strong id="slipDesignation">—</strong></div>
+            <div><span>Location / Site</span><strong id="slipLocation">—</strong></div>
+          </div>
+
+          <div class="payslip-section-title">ATTENDANCE SUMMARY</div>
+          <div class="payslip-attendance-grid">
+            <div><span>Calendar days</span><strong id="slipCalendarDays">0</strong></div>
+            <div><span>Attendance records</span><strong id="slipMarkedDays">0</strong></div>
+            <div><span>Present / payable days</span><strong id="slipDutyDays">0</strong></div>
+            <div><span>Half days</span><strong id="slipHalfDays">0</strong></div>
+            <div><span>Absent days</span><strong id="slipAbsentDays">0</strong></div>
+            <div><span>Leave days</span><strong id="slipLeaveDays">0</strong></div>
+          </div>
+
+          <div class="payslip-section-title">PAYROLL DETAILS</div>
+          <div class="payslip-breakdown">
+            <section>
+              <h2>EARNINGS</h2>
+              <div class="payslip-line"><span>Monthly salary</span><strong id="slipSalary">₹0.00</strong></div>
+              <div class="payslip-line payslip-total"><span>Gross salary recorded</span><strong id="slipGross">₹0.00</strong></div>
+            </section>
+            <section>
+              <h2>DEDUCTIONS</h2>
+              <div class="payslip-line"><span>Fine</span><strong id="slipFine">₹0.00</strong></div>
+              <div class="payslip-line"><span>Advance</span><strong id="slipAdvance">₹0.00</strong></div>
+              <div class="payslip-line payslip-total"><span>Total deductions</span><strong id="slipDeductions">₹0.00</strong></div>
+            </section>
+          </div>
+
+          <div class="payslip-net-summary">
+            <div><span>Net salary payable</span><strong id="slipNetPayable">₹0.00</strong></div>
+            <div><span>Amount paid</span><strong id="slipPaid">₹0.00</strong></div>
+            <div><span>Remaining balance</span><strong id="slipRemaining">₹0.00</strong></div>
+            <div><span>Payment status</span><strong id="slipStatus" class="payslip-status">PENDING</strong></div>
+          </div>
+
+          <div class="payslip-section-title">PAYMENT HISTORY</div>
+          <div class="table-wrap">
+            <table class="payslip-history-table">
+              <thead><tr><th>Payment date</th><th>Amount</th><th>Recorded by</th><th>Note</th></tr></thead>
+              <tbody id="slipPaymentRows"></tbody>
+            </table>
+          </div>
+
+          <p class="payslip-footnote">This computer-generated statement reflects the salary, fine, advance and payments recorded for the selected month.</p>
+          <footer class="payslip-signatures">
+            <span>Employee signature: __________________________</span>
+            <span>Authorized signature: __________________________</span>
+          </footer>
+        </article>
+      </section>
+    </main>
+    <script src="payslips.js" defer></script>
+  </body>
+</html>
