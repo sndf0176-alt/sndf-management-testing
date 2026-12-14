@@ -20,7 +20,7 @@ const PORT = process.env.PORT || 5000;
 const frontendPath = __dirname;
 // Railway persistent storage: when a Volume is attached, Railway exposes its mount
 // path through RAILWAY_VOLUME_MOUNT_PATH. Locally, the database stays beside server.js.
-const dataDir = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DB_DIR || process.env.HOSTINGER_DATA_DIR || path.join(__dirname, 'data');
+const dataDir = process.env.HOSTINGER_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DB_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 const dbPath = path.join(dataDir, 'sndf.db');
 console.log(`SNDF SQLite database: ${dbPath}`);
@@ -143,7 +143,8 @@ const columns = {
     ['physical_level','TEXT'],['medical_level','TEXT'],['skills','TEXT'],['police_verification','TEXT'],
     ['driving_license','TEXT'],['training_details','TEXT'],['work_experience','TEXT'],
     ['photo_front','TEXT'],['photo_back','TEXT'],['photo_left','TEXT'],['photo_right','TEXT'],['is_reliever','INTEGER DEFAULT 0'],['reliever_parent_id','TEXT'],
-    ['reliever_until','TEXT'],['reliever_original_location_code','TEXT']
+    ['reliever_until','TEXT'],['reliever_original_location_code','TEXT'],
+    ['assigned_shift','TEXT'],['assigned_duty_hours','INTEGER'],['assigned_by','TEXT'],['assigned_at','TEXT']
   ],
   attendance: [['photo','TEXT'],['location','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
   fines: [], notices: [], help_requests: [], point_transfer_requests: []
@@ -190,9 +191,16 @@ db.serialize(()=>{
     driving_license TEXT, training_details TEXT, work_experience TEXT,
     photo_front TEXT, photo_back TEXT, photo_left TEXT, photo_right TEXT,
     is_reliever INTEGER DEFAULT 0, reliever_parent_id TEXT,
-    reliever_until TEXT, reliever_original_location_code TEXT
+    reliever_until TEXT, reliever_original_location_code TEXT,
+    assigned_shift TEXT, assigned_duty_hours INTEGER, assigned_by TEXT, assigned_at TEXT
   )`);
   columns.staff.forEach(([c,t])=>db.run(`ALTER TABLE staff ADD COLUMN ${c} ${t}`,()=>{}));
+  db.run(`CREATE TABLE IF NOT EXISTS shift_assignment_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, staff_name TEXT NOT NULL,
+    location_code TEXT NOT NULL, duty_hours INTEGER NOT NULL, shift TEXT NOT NULL,
+    assigned_by TEXT NOT NULL, assigned_by_name TEXT NOT NULL, assigned_by_role TEXT NOT NULL,
+    assigned_at TEXT NOT NULL
+  )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS attendance (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT,
@@ -807,12 +815,115 @@ app.get('/api/health',(req,res)=>res.json({status:'healthy',service:'SNDF backen
 app.get('/api/staff',auth,(req,res)=>{
   const cols=`id,role,name,staff_id,post,salary,location_code,parent_id,status,suspended_until,suspension_reason,dob,department,contact_number,dp,
       age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
+      assigned_shift,assigned_duty_hours,assigned_by,assigned_at,
       training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever`;
   // Field Officer / Officer must only see staff belonging to locations assigned to them.
   if(['field_officer','officer'].includes(req.user.role)){
     return all(`SELECT ${cols} FROM staff WHERE location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) ORDER BY id DESC`,[req.user.staff_id],res);
   }
   all(`SELECT ${cols} FROM staff ORDER BY id DESC`,[],res);
+});
+app.get('/api/shift-assignment/me',auth,(req,res)=>{
+  const activeReliever=Number(req.user.is_reliever)===1&&
+    (!req.user.reliever_until||req.user.reliever_until>=getLocalDate(new Date()));
+  res.json({
+    assigned_shift:(activeReliever?req.user.reliever_shift:req.user.assigned_shift)||null,
+    duty_hours:Number(activeReliever?req.user.reliever_duty_hours:req.user.assigned_duty_hours)||null,
+    assigned_at:req.user.assigned_at||null
+  });
+});
+
+function getStaffInManagerScope(staffRowId,actor,allowedRoles,cb){
+  get(`SELECT s.id,s.role,s.name,s.staff_id,s.location_code,s.status,
+      COALESCE(l.duty_hours,12) AS location_duty_hours
+    FROM staff s LEFT JOIN locations l ON l.code=s.location_code
+    WHERE s.id=?`,[staffRowId],(error,staffRow)=>{
+    if(error)return cb(error);
+    if(!staffRow)return cb(null,null,'Staff member not found');
+    if(!allowedRoles.includes(staffRow.role))return cb(null,null,'This role cannot be managed here');
+    if(actor.role!=='field_officer')return cb(null,staffRow);
+    if(!['supervisor','guard'].includes(staffRow.role))return cb(null,null,'Field Officers can manage only Supervisors and Guards');
+    get('SELECT 1 AS allowed FROM location_assignments WHERE staff_id=? AND location_code=? LIMIT 1',
+      [actor.staff_id,staffRow.location_code],(assignmentError,assignment)=>{
+      if(assignmentError)return cb(assignmentError);
+      if(!assignment)return cb(null,null,'This member is outside your assigned locations');
+      cb(null,staffRow);
+    });
+  });
+}
+
+app.get('/api/shift-assignments',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
+  const fieldOfficer=req.user.role==='field_officer';
+  const targetRoles=fieldOfficer?['supervisor','guard']:['field_officer','officer','supervisor','guard'];
+  const roleParams=targetRoles.map(()=>'?').join(',');
+  const scope=fieldOfficer?' AND s.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)':'';
+  const today=getLocalDate(new Date());
+  const memberParams=fieldOfficer?[today,today,...targetRoles,req.user.staff_id]:[today,today,...targetRoles];
+  db.all(`SELECT s.id,s.role,s.name,s.staff_id,s.location_code,s.status,
+    CASE WHEN s.is_reliever=1 AND (s.reliever_until IS NULL OR s.reliever_until>=?)
+      THEN s.reliever_shift ELSE s.assigned_shift END AS assigned_shift,
+    s.assigned_duty_hours,s.assigned_by,assigner.name AS assigned_by_name,s.assigned_at,
+    CASE WHEN s.is_reliever=1 AND (s.reliever_until IS NULL OR s.reliever_until>=?)
+      THEN COALESCE(s.reliever_duty_hours,12) ELSE COALESCE(l.duty_hours,12) END AS duty_hours
+  FROM staff s LEFT JOIN locations l ON l.code=s.location_code
+  LEFT JOIN staff assigner ON assigner.staff_id=s.assigned_by
+    WHERE s.status='active' AND s.role IN (${roleParams})${scope}
+    ORDER BY s.role,s.name`,memberParams,(memberError,members)=>{
+    if(memberError)return res.status(500).json({error:memberError.message});
+    const historyScope=fieldOfficer?' WHERE location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)':'';
+    db.all(`SELECT id,staff_id,staff_name,location_code,duty_hours,shift,
+        assigned_by,assigned_by_name,assigned_by_role,assigned_at
+      FROM shift_assignment_history${historyScope} ORDER BY id DESC LIMIT 200`,
+    fieldOfficer?[req.user.staff_id]:[],(historyError,history)=>{
+      if(historyError)return res.status(500).json({error:historyError.message});
+      res.json({members,history});
+    });
+  });
+});
+
+app.post('/api/shift-assignments',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
+  const staffRowId=Number(req.body?.staff_id);
+  const shift=String(req.body?.shift||'').trim();
+  if(!Number.isInteger(staffRowId)||staffRowId<=0||!shift)return res.status(400).json({error:'Select a member ID and shift'});
+  const allowedRoles=req.user.role==='field_officer'
+    ? ['supervisor','guard']
+    : ['field_officer','officer','supervisor','guard'];
+  getStaffInManagerScope(staffRowId,req.user,allowedRoles,(staffError,member,scopeError)=>{
+    if(staffError)return res.status(500).json({error:staffError.message});
+    if(!member)return res.status(scopeError==='Staff member not found'?404:403).json({error:scopeError});
+    if(member.status!=='active')return res.status(400).json({error:'Only active members can be assigned a shift'});
+    if(!member.location_code)return res.status(400).json({error:'Assign an active location to this member before assigning a shift'});
+    get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[member.location_code],(locationError,location)=>{
+      if(locationError)return res.status(500).json({error:locationError.message});
+      if(!location)return res.status(400).json({error:'Member location is missing or inactive'});
+      const dutyHours=Number(location.duty_hours)===8?8:12;
+      if(!isShiftAllowedForDuty(shift,dutyHours)){
+        return res.status(400).json({error:`Choose a valid ${dutyHours}-hour shift: ${shiftForDutyHours(dutyHours).join(', ')}`});
+      }
+      const assignedAt=new Date().toISOString();
+      db.serialize(()=>{
+        db.run('BEGIN IMMEDIATE',(beginError)=>{
+          if(beginError)return res.status(500).json({error:beginError.message});
+          db.run(`UPDATE staff SET assigned_shift=?,assigned_duty_hours=?,assigned_by=?,assigned_at=? WHERE id=?`,
+            [shift,dutyHours,req.user.staff_id,assignedAt,member.id],(updateError)=>{
+            if(updateError)return db.run('ROLLBACK',()=>res.status(500).json({error:updateError.message}));
+            db.run(`INSERT INTO shift_assignment_history
+              (staff_id,staff_name,location_code,duty_hours,shift,assigned_by,assigned_by_name,assigned_by_role,assigned_at)
+              VALUES(?,?,?,?,?,?,?,?,?)`,
+            [member.staff_id,member.name,member.location_code,dutyHours,shift,req.user.staff_id,req.user.name,req.user.role,assignedAt],
+            (historyError)=>{
+              if(historyError)return db.run('ROLLBACK',()=>res.status(500).json({error:historyError.message}));
+              db.run('COMMIT',(commitError)=>{
+                if(commitError)return db.run('ROLLBACK',()=>res.status(500).json({error:commitError.message}));
+                audit(req.user,'SHIFT_ASSIGNED',member.staff_id,`${shift} (${dutyHours} hours) at ${member.location_code}`);
+                res.json({message:'Shift assigned successfully',staff_id:member.staff_id,shift,duty_hours:dutyHours,assigned_at:assignedAt});
+              });
+            });
+          });
+        });
+      });
+    });
+  });
 });
 // PROFILE UPDATE SHEET - Admin only. Exports current profile records as CSV.
 app.get('/api/profile-update-sheet',auth,roles('admin','master_admin'),(req,res)=>{
@@ -936,6 +1047,7 @@ app.put('/api/staff/:id/profile',auth,roles('admin','master_admin'),(req,res)=>{
       const finishUpdate=(hashedPwd)=>{
         let finalSql=sql, finalParams=params.slice();
         if(hashedPwd){finalSql+=',password=?';finalParams.splice(finalParams.length-1,0,hashedPwd);}
+        if(location!==String(s.location_code||'')||newRole!==s.role)finalSql+=',assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL';
         finalSql+=' WHERE id=?';
         run(finalSql,finalParams,res,()=>{
           audit(req.user,'PROFILE_UPDATED',s.staff_id,`Profile updated for ${s.staff_id}; password ${hashedPwd?'changed':'unchanged'}`);
@@ -1003,8 +1115,8 @@ app.put('/api/profile/me',auth,(req,res)=>{
   const x=req.body||{};
   const role=req.user.role;
   if(role==='admin'){
-    return run('UPDATE staff SET name=?,post=?,salary=?,dob=?,department=?,location_code=?,contact_number=?,dp=? WHERE id=?',
-      [x.name||req.user.name,x.post||req.user.post,x.salary||0,x.dob||'',x.department||'',x.location_code||'',x.contact_number||'',x.dp||'',req.user.id],res,()=>res.json({message:'Admin profile updated'}));
+    return         run("UPDATE staff SET name=?,post=?,salary=?,dob=?,department=?,location_code=?,contact_number=?,dp=?,assigned_shift=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_shift END,assigned_duty_hours=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_duty_hours END,assigned_by=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_by END,assigned_at=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_at END WHERE id=?",
+        [x.name||req.user.name,x.post||req.user.post,x.salary||0,x.dob||'',x.department||'',x.location_code||'',x.contact_number||'',x.dp||'',x.location_code||'',x.location_code||'',x.location_code||'',x.location_code||'',req.user.id],res,()=>res.json({message:'Admin profile updated'}));
   }
   const vals=[
     x.name||req.user.name,x.dob||'',x.contact_number||'',x.dp||'',
@@ -1139,7 +1251,7 @@ app.put('/api/staff/:id/location',auth,roles('admin','master_admin'),(req,res)=>
     if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Staff not found'});
     if(!['officer','supervisor','guard'].includes(s.role))return res.status(400).json({error:'Reliever location can be changed only for Guard/Supervisor'});
     const saveLocation=(relieverParent)=>{
-      run('UPDATE staff SET location_code=?,reliever_parent_id=? WHERE id=?',[location,relieverParent||'',s.id],res,()=>{audit(req.user,'RELIEVER_LOCATION_CHANGED',s.staff_id,`${location}; reliever parent=${relieverParent||''}`);res.json({message:'Location changed',location_code:location,reliever_parent_id:relieverParent||''});});
+      run("UPDATE staff SET location_code=?,reliever_parent_id=?,assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL WHERE id=?",[location,relieverParent||'',s.id],res,()=>{audit(req.user,'RELIEVER_LOCATION_CHANGED',s.staff_id,`${location}; reliever parent=${relieverParent||''}`);res.json({message:'Location changed',location_code:location,reliever_parent_id:relieverParent||''});});
     };
     get("SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1",[location],(pe,sp)=>{
       if(pe)return res.status(500).json({error:pe.message});
@@ -1335,13 +1447,15 @@ app.get('/api/task-targets',auth,(req,res)=>{
 });
 
 
-// Temporary ID suspension - Admin only.
-app.put('/api/staff/:id/suspend',auth,roles('admin','master_admin'),(req,res)=>{
+// Temporary ID suspension - Admin, Master Admin, or assigned-location Field Officer.
+app.put('/api/staff/:id/suspend',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   const hours=Number(req.body?.hours); const reason=String(req.body?.reason||'Admin suspension').trim();
   if(!Number.isFinite(hours)||hours<=0||hours>720) return res.status(400).json({error:'Suspension must be 1-720 hours'});
-  get('SELECT id,role,name,staff_id FROM staff WHERE id=?',[req.params.id],(err,s)=>{
-    if(err)return res.status(500).json({error:err.message}); if(!s)return res.status(404).json({error:'Staff not found'});
-    if(['admin'].includes(s.role))return res.status(403).json({error:'Admin cannot be suspended here'});
+  getStaffInManagerScope(req.params.id,req.user,
+    req.user.role==='field_officer'?['supervisor','guard']:['field_officer','officer','supervisor','guard'],
+    (err,s,scopeError)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(scopeError==='Staff member not found'?404:403).json({error:scopeError});
     const until=new Date(Date.now()+hours*3600000).toISOString();
     run("UPDATE staff SET status='suspended',suspended_until=?,suspension_reason=? WHERE id=?",[until,reason,s.id],res,()=>{
       run('INSERT INTO suspension_notifications(staff_id,staff_name,staff_role,reason,suspended_until,created_at) VALUES(?,?,?,?,?,?)',[s.staff_id,s.name,s.role,reason,until,new Date().toISOString()],res,row=>{audit(req.user,'ID_SUSPENDED',s.staff_id,`${reason}; until ${until}`);res.json({message:'ID suspended',notification_id:row.lastID,suspended_until:until});});
@@ -2092,8 +2206,8 @@ app.get('/api/staff/:id/profile-pdf',auth,roles('admin','master_admin'),(req,res
 // Field Officer, Supervisor and Guard can mark/view ONLY their own attendance.
 const SHIFT_SCHEDULES = {
   // 12-hour locations: 2 shifts
-  'Day Shift': { start: '09:00', end: '21:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
-  'Night Shift': { start: '21:00', end: '09:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Day Shift': { start: '08:00', end: '20:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Night Shift': { start: '20:00', end: '08:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
   // 8-hour locations: 3 shifts
   'Morning Shift': { start: '06:00', end: '14:00', targetHours: 8, dutyHours: 8 },
   'Evening Shift': { start: '14:00', end: '22:00', targetHours: 8, dutyHours: 8 },
@@ -2135,9 +2249,14 @@ app.post('/api/attendance',auth,(req,res)=>{
     if(!['admin','master_admin'].includes(req.user.role) && s.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can mark attendance only for yourself'});
     get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[s.location_code],(le,loc)=>{
     if(le)return res.status(500).json({error:le.message});
-    const dutyHours=Number(loc?.duty_hours)===8?8:12;
-    const shift=String(x.shift||'');
-    if(!isShiftAllowedForDuty(shift,dutyHours)) return res.status(400).json({error:`Invalid shift for ${dutyHours}-hour location. Allowed: ${shiftForDutyHours(dutyHours).join(', ')}`});
+    const dutyHours=Number(s.assigned_duty_hours)===8?8:(Number(loc?.duty_hours)===8?8:12);
+    const activeReliever=Number(s.is_reliever)===1&&
+      (!s.reliever_until||s.reliever_until>=getLocalDate(new Date()));
+    const shift=String((activeReliever?s.reliever_shift:s.assigned_shift)||x.shift||'');
+    const effectiveDutyHours=activeReliever
+      ? (Number(s.reliever_duty_hours)===8?8:12)
+      : dutyHours;
+    if(!isShiftAllowedForDuty(shift,effectiveDutyHours)) return res.status(400).json({error:`Invalid shift for ${effectiveDutyHours}-hour location. Allowed: ${shiftForDutyHours(effectiveDutyHours).join(', ')}`});
     checkGeofence(s.location_code,x.location||'',(ge,geo)=>{
     if(ge)return res.status(500).json({error:ge.message});
     if(geo.configured && !geo.allowed) return res.status(403).json({error:geo.error||`You are outside ${s.location_code} geofence (${geo.distance}m / ${geo.radius}m).`});
@@ -2163,7 +2282,7 @@ app.post('/api/attendance',auth,(req,res)=>{
         if(de)return res.status(500).json({error:de.message});
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
         run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,dutyHours,time,iso,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${dutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:dutyHours,message:`${shift} check-in saved (${dutyHours} hour duty)`});});
+          [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,effectiveDutyHours,time,iso,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:effectiveDutyHours,message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`});});
       });
     });
     });
@@ -2728,7 +2847,7 @@ app.put('/api/point-transfers/:id/approve',auth,roles('admin','master_admin'),(r
     if(!r)return res.status(404).json({error:'Transfer request not found'});
     if(r.status!=='Pending')return res.status(409).json({error:'Request already reviewed'});
     db.serialize(()=>{
-      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),'') WHERE staff_id=? AND role IN ('field_officer','officer','supervisor','guard')",[r.to_location,r.to_location,r.staff_id],function(ue){
+      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),''),assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL WHERE staff_id=? AND role IN ('field_officer','officer','supervisor','guard')",[r.to_location,r.to_location,r.staff_id],function(ue){
         if(ue)return res.status(500).json({error:ue.message});
         if(this.changes!==1)return res.status(404).json({error:'Staff member not found'});
         db.run("UPDATE point_transfer_requests SET status='Approved',reviewed_at=?,reviewed_by=? WHERE id=?",[new Date().toISOString(),req.user.staff_id,r.id],(re)=>{
@@ -2754,7 +2873,7 @@ app.put('/api/point-transfers/direct',auth,roles('admin','master_admin'),(req,re
       if(le)return res.status(500).json({error:le.message});
       if(!loc)return res.status(400).json({error:'Invalid or inactive Location Code'});
       if(String(s.location_code||'')===to)return res.status(400).json({error:'Staff is already assigned to this point'});
-      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),'') WHERE staff_id=?",[to,to,staffId],function(ue){
+      db.run("UPDATE staff SET location_code=?, reliever_parent_id=COALESCE((SELECT staff_id FROM staff WHERE role='supervisor' AND location_code=? AND status='active' ORDER BY id LIMIT 1),''),assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL WHERE staff_id=?",[to,to,staffId],function(ue){
         if(ue)return res.status(500).json({error:ue.message});
         if(this.changes!==1)return res.status(404).json({error:'Staff member not found'});
         run('INSERT INTO point_transfer_requests(staff_id,staff_name,staff_role,from_location,to_location,reason,status,requested_at,reviewed_at,reviewed_by) VALUES(?,?,?,?,?,?,?,?,?,?)',
