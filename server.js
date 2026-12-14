@@ -20,7 +20,7 @@ const PORT = process.env.PORT || 5000;
 const frontendPath = __dirname;
 // Railway persistent storage: when a Volume is attached, Railway exposes its mount
 // path through RAILWAY_VOLUME_MOUNT_PATH. Locally, the database stays beside server.js.
-const dataDir = process.env.HOSTINGER_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DB_DIR || path.join(__dirname, 'data');
+const dataDir = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DB_DIR || process.env.HOSTINGER_DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 const dbPath = path.join(dataDir, 'sndf.db');
 console.log(`SNDF SQLite database: ${dbPath}`);
