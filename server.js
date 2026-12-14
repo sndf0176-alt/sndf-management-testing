@@ -2092,8 +2092,8 @@ app.get('/api/staff/:id/profile-pdf',auth,roles('admin','master_admin'),(req,res
 // Field Officer, Supervisor and Guard can mark/view ONLY their own attendance.
 const SHIFT_SCHEDULES = {
   // 12-hour locations: 2 shifts
-  'Day Shift': { start: '08:00', end: '20:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
-  'Night Shift': { start: '20:00', end: '08:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Day Shift': { start: '09:00', end: '21:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Night Shift': { start: '21:00', end: '09:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
   // 8-hour locations: 3 shifts
   'Morning Shift': { start: '06:00', end: '14:00', targetHours: 8, dutyHours: 8 },
   'Evening Shift': { start: '14:00', end: '22:00', targetHours: 8, dutyHours: 8 },
