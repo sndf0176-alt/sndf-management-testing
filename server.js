@@ -65,7 +65,7 @@ function verifyAuthToken(req){
   const authorization=String(req.get('authorization')||'').trim();
   const alternate=String(req.get('x-auth-token')||'').trim();
   const header=authorization || alternate;
-  const match=/^(?:Bearer\\s+)?([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)$/i.exec(header);
+  const match=/^(?:Bearer\s+)?([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
   if(!match)return null;
   const [payload,signature]=match[1].split('.');
   const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
@@ -763,14 +763,15 @@ function checkGeofence(locationCode, locationText, cb){
 // =====================================================
 
 function auth(req,res,next){
-  const authorization=String(req.get('authorization')||req.get('x-auth-token')||'').trim();
+  const authorization=String(req.get('authorization')||'').trim();
+  const alternate=String(req.get('x-auth-token')||'').trim();
   const claims=verifyAuthToken(req);
   if(!claims){
     res.set('WWW-Authenticate','Bearer');
-    const hasBearer=/^Bearer\s+/i.test(authorization);
+    const hasTokenHeader=Boolean(authorization||alternate);
     return res.status(401).json({
-      error: hasBearer ? 'Invalid or expired login token. Please login again.' : 'Valid login token required',
-      code: hasBearer ? 'INVALID_LOGIN_TOKEN' : 'MISSING_BEARER_TOKEN'
+      error: hasTokenHeader ? 'Invalid or expired login token. Please login again.' : 'Valid login token required',
+      code: hasTokenHeader ? 'INVALID_LOGIN_TOKEN' : 'MISSING_BEARER_TOKEN'
     });
   }
   get('SELECT * FROM staff WHERE staff_id=? AND role=?',[claims.staff_id,claims.role],(err,user)=>{
