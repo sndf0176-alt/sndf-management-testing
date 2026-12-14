@@ -330,7 +330,6 @@
         const response = await fetch(url, {
           ...options,
           headers: requestHeaders,
-          credentials: 'same-origin',
           cache: 'no-store'
         });
         let data = {};
