@@ -296,6 +296,7 @@
         'Accept': 'application/json',
         'Authorization': `Bearer ${currentUser.auth_token || currentUser.token}`,
         'x-auth-token': currentUser.auth_token || currentUser.token,
+        'X-SNDF-Auth': currentUser.auth_token || currentUser.token,
         'x-staff-id': currentUser.staff_id,
         'x-role': currentUser.role
       };
@@ -324,6 +325,7 @@
         const requestHeaders = new Headers(options.headers || {});
         requestHeaders.set('Authorization', `Bearer ${token}`);
         requestHeaders.set('x-auth-token', token);
+        requestHeaders.set('X-SNDF-Auth', token);
         requestHeaders.set('Accept', 'application/json');
         const response = await fetch(url, {
           ...options,

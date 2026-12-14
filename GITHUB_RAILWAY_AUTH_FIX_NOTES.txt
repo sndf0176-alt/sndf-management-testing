@@ -1,0 +1,27 @@
+SNDF MANAGEMENT - AUTHENTICATION PATCH
+
+This build adds a dedicated X-SNDF-Auth header as an additional transport for the
+signed login token. The backend still verifies the HMAC signature and expiry;
+staff ID and role headers are NOT accepted as authentication.
+
+GitHub/Railway:
+1. Extract this ZIP.
+2. Upload/replace the CONTENTS of this folder in the repository root.
+   server.js and package.json must be directly in the repository root.
+3. Commit the changes and let Railway deploy.
+4. Keep AUTH_TOKEN_SECRET stable (at least 32 bytes). Do not rotate it unless
+   you intend to invalidate all active login sessions.
+5. After deployment, hard-refresh the site (Ctrl+Shift+R), log out, then log in again.
+
+Railway start command: npm start
+Node.js: 18 or newer
+
+Validation performed on this archive:
+- npm test
+- node --check server.js
+- node --check login.js
+- inline script syntax check for location-management.html
+
+The deployment still must be tested on the user's Railway service; a local
+archive test cannot guarantee the live service's environment variables,
+database state, or deployed commit.

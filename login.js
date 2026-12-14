@@ -50,8 +50,8 @@ if (loginForm) {
       }
 
       if (!response.ok) throw new Error(data.error || `Login failed (HTTP ${response.status}).`);
-      if (!data.user || !data.redirect) {
-        throw new Error('Login response is incomplete. Check the backend deployment and server logs.');
+      if (!data.user || !data.redirect || typeof data.token !== 'string' || !data.token.includes('.')) {
+        throw new Error('Login response is incomplete: signed token missing. Please check the backend deployment.');
       }
 
       data.user.auth_token = data.token;

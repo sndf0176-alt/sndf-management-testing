@@ -64,7 +64,10 @@ function verifyAuthToken(req){
   // compatibility header. Both paths still verify the HMAC signature below.
   const authorization=String(req.get('authorization')||'').trim();
   const alternate=String(req.get('x-auth-token')||'').trim();
-  const header=authorization || alternate;
+  const sndfHeader=String(req.get('x-sndf-auth')||'').trim();
+  // Some hosting/proxy layers may omit the standard Authorization header.
+  // Accept the dedicated application header as an additional transport.
+  const header=authorization || alternate || sndfHeader;
   const match=/^(?:Bearer\s+)?([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
   if(!match)return null;
   const [payload,signature]=match[1].split('.');
@@ -81,7 +84,12 @@ function verifyAuthToken(req){
   }catch(error){return null;}
 }
 
-app.use(cors());
+app.use(cors({
+  origin: true,
+  credentials: true,
+  allowedHeaders: ['Content-Type','Accept','Authorization','X-Auth-Token','X-SNDF-Auth','X-Staff-Id','X-Role'],
+  methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS']
+}));
 app.use(express.json({limit:'12mb'}));
 app.use(express.urlencoded({extended:true}));
 app.use(express.static(frontendPath, {
@@ -765,10 +773,11 @@ function checkGeofence(locationCode, locationText, cb){
 function auth(req,res,next){
   const authorization=String(req.get('authorization')||'').trim();
   const alternate=String(req.get('x-auth-token')||'').trim();
+  const sndfHeader=String(req.get('x-sndf-auth')||'').trim();
   const claims=verifyAuthToken(req);
   if(!claims){
     res.set('WWW-Authenticate','Bearer');
-    const hasTokenHeader=Boolean(authorization||alternate);
+    const hasTokenHeader=Boolean(authorization||alternate||sndfHeader);
     return res.status(401).json({
       error: hasTokenHeader ? 'Invalid or expired login token. Please login again.' : 'Valid login token required',
       code: hasTokenHeader ? 'INVALID_LOGIN_TOKEN' : 'MISSING_BEARER_TOKEN'
