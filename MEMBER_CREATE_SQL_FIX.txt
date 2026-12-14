@@ -1,0 +1,15 @@
+SNDF MEMBER CREATE SQL FIX
+
+Fixed in server.js: POST /api/staff INSERT statement.
+Cause: staff INSERT listed 29 columns but supplied only 27 SQL placeholders plus the is_reliever literal 0 (28 values total).
+Fix: increased placeholders to 28 before the final literal 0, matching the 28 values passed by the route.
+
+Validation performed:
+- node --check server.js
+- npm test (all configured syntax checks and point-monitoring test passed)
+
+Deployment:
+1. Extract this ZIP directly into the GitHub repository root (server.js and package.json must be at root).
+2. Commit/push and wait for Railway deployment to finish.
+3. Refresh the Management/Admin page and try creating the member again.
+4. Do not change or delete the Railway Volume/database for this code fix.
