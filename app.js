@@ -1124,15 +1124,40 @@ async function getPointGPS(){
 // SECTION: FUNCTION openPointCamera
 // =====================================================
 async function openPointCamera(){
-  if(!navigator.mediaDevices?.getUserMedia)return;
-  try{pointStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},aspectRatio:{ideal:16/9}},audio:false});const v=$('#pointCamera');if(v)v.srcObject=pointStream;}catch(e){alert('Camera permission required for Point Update.');}
+  const video=$('#pointCamera');
+  if(!video)return;
+  if(pointStream?.getVideoTracks().some(track=>track.readyState==='live'))return;
+  if(!window.isSecureContext){
+    alert('Camera access requires HTTPS. Open the Railway site using its https:// address.');
+    return;
+  }
+  if(!navigator.mediaDevices?.getUserMedia){
+    alert('Camera is unavailable in this browser. Allow camera access and open the site in a supported browser.');
+    return;
+  }
+  try{
+    pointStream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:'environment'}},
+      audio:false
+    });
+    video.srcObject=pointStream;
+    await video.play();
+  }catch(error){
+    const messages={
+      NotAllowedError:'Camera permission is blocked. Allow camera access for this site in your browser settings, then try again.',
+      NotFoundError:'No camera was found on this device.',
+      NotReadableError:'The camera is busy in another app. Close other camera apps and try again.',
+      SecurityError:'Camera access requires a secure HTTPS connection.'
+    };
+    alert(messages[error.name]||`Could not open the Point Update camera: ${error.message||error.name}`);
+  }
 }
 // END SECTION: FUNCTION openPointCamera
 
 // =====================================================
 // SECTION: FUNCTION capturePointPhoto
 // =====================================================
-function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;pointPhoto=captureHorizontalFrame(v,1280,.84);const img=$('#pointCaptured');if(img)img.src=pointPhoto;}
+function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoWidth)return alert('Open the camera first and wait for the live preview.');pointPhoto=captureHorizontalFrame(v,1280,.84);if(!pointPhoto)return alert('Camera photo could not be captured. Reopen the camera and try again.');const img=$('#pointCaptured');if(img)img.src=pointPhoto;}
 // END SECTION: FUNCTION capturePointPhoto
 
 // =====================================================
@@ -1780,7 +1805,7 @@ if(isAdminRole&&$('#pointMonitorGuardRows'))setInterval(loadPointMonitoringDashb
 if(['guard','supervisor'].includes(role)){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
   initWebPush();
-  openPointCamera();getPointGPS();loadPointStatus();setInterval(loadPointStatus,60000);
+  getPointGPS();loadPointStatus();setInterval(loadPointStatus,60000);
 }
 $('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser');location.href='index.html'});
 loadProfile();refresh();
