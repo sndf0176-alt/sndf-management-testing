@@ -281,6 +281,7 @@
       const $ = id => document.getElementById(id);
 
       const locationForm = $('locationForm');
+      const locationsById = new Map();
       const locationId = $('locationId');
       const codeInput = $('code');
       const nameInput = $('name');
@@ -353,6 +354,7 @@
           const rows = await apiJson('/api/locations', { headers });
 
           if (!Array.isArray(rows) || !rows.length) {
+            locationsById.clear();
             body.innerHTML = `
               <tr>
                 <td colspan="9">अभी कोई Location नहीं है।</td>
@@ -361,7 +363,10 @@
             return;
           }
 
-          body.innerHTML = rows.map(x => `
+          locationsById.clear();
+          body.innerHTML = rows.map(x => {
+            locationsById.set(String(x.id), x);
+            return `
             <tr>
               <td>${esc(x.code)}</td>
               <td>${esc(x.name)}</td>
@@ -372,11 +377,12 @@
               <td><b>${Number(x.duty_hours) === 8 ? 8 : 12} Hours</b></td>
               <td>${x.active ? 'Active' : 'Inactive'}</td>
               <td>
-                <button type="button" onclick='editLocation(${JSON.stringify(x)})'>Edit</button>
+                <button type="button" onclick="editLocationById(${Number(x.id)})">Edit</button>
                 <button type="button" class="danger" onclick="deleteLocation(${Number(x.id)})">Delete</button>
               </td>
             </tr>
-          `).join('');
+          `;
+          }).join('');
         } catch (err) {
           body.innerHTML = `
             <tr>
@@ -465,6 +471,15 @@
       // -----------------------------------------------------
       // SECTION: EDIT LOCATION
       // -----------------------------------------------------
+      function editLocationById(id) {
+        const x = locationsById.get(String(id));
+        if (!x) {
+          showMessage('Location नहीं मिली। कृपया list refresh करें।', false);
+          return;
+        }
+        editLocation(x);
+      }
+
       function editLocation(x) {
         locationId.value = x.id;
         codeInput.value = x.code || '';

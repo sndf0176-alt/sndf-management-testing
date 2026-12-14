@@ -3118,13 +3118,16 @@ app.post('/api/locations', adminOnly, (req, res) => {
   const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour' } = req.body || {};
   const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
   const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
-  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
+  const normalizedCode = String(code || '').trim();
+  const normalizedName = String(name || '').trim();
+  if (!normalizedCode || !normalizedName || !duty || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(radius) || radius <= 0) {
     return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
   }
   db.run(
     `INSERT INTO locations (code,name,address,latitude,longitude,radius_meters,duty_shift,duty_hours)
      VALUES (?,?,?,?,?,?,?,?)`,
-    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty],
+    [normalizedCode, normalizedName, String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty],
     function(err) {
       if (err) return res.status(400).json({ error: err.message });
       res.json({ ok: true, id: this.lastID });
@@ -3136,25 +3139,34 @@ app.put('/api/locations/:id', adminOnly, (req, res) => {
   const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour', active = 1 } = req.body || {};
   const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
   const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
-  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
+  const normalizedCode = String(code || '').trim();
+  const normalizedName = String(name || '').trim();
+  if (!normalizedCode || !normalizedName || !duty || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(radius) || radius <= 0) {
     return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
   }
   db.run(
     `UPDATE locations SET code=?,name=?,address=?,latitude=?,longitude=?,radius_meters=?,duty_shift=?,duty_hours=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty, active ? 1 : 0, req.params.id],
+    [normalizedCode, normalizedName, String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty, active ? 1 : 0, req.params.id],
     function(err) {
       if (err) return res.status(400).json({ error: err.message });
       if (!this.changes) return res.status(404).json({ error: 'Location not found' });
-      res.json({ ok: true });
+      db.run('UPDATE location_assignments SET location_code=? WHERE location_id=?',[normalizedCode,req.params.id],assignmentError=>{
+        if(assignmentError)return res.status(500).json({error:assignmentError.message});
+        res.json({ ok: true });
+      });
     }
   );
 });
 
 app.delete('/api/locations/:id', adminOnly, (req, res) => {
-  db.run('DELETE FROM locations WHERE id=?', [req.params.id], function(err) {
+  db.run('DELETE FROM location_assignments WHERE location_id=?',[req.params.id],assignmentErr=>{
+    if(assignmentErr)return res.status(500).json({error:assignmentErr.message});
+    db.run('DELETE FROM locations WHERE id=?', [req.params.id], function(err) {
     if (err) return res.status(500).json({ error: err.message });
     if (!this.changes) return res.status(404).json({ error: 'Location not found' });
     res.json({ ok: true });
+    });
   });
 });
 
