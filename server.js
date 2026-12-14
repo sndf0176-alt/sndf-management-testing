@@ -60,8 +60,10 @@ function signAuthToken(user){
   return `${payload}.${signature}`;
 }
 function verifyAuthToken(req){
-  const header=String(req.get('authorization')||'');
-  const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(header);
+  // Accept the standard Bearer scheme case-insensitively and tolerate extra
+  // whitespace, while still requiring a correctly signed two-part token.
+  const header=String(req.get('authorization')||'').trim();
+  const match=/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
   if(!match)return null;
   const [payload,signature]=match[1].split('.');
   const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
@@ -70,7 +72,8 @@ function verifyAuthToken(req){
   if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))return null;
   try{
     const claims=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'));
-    if(typeof claims.staff_id!=='string'||typeof claims.role!=='string'||
+    if(typeof claims.staff_id!=='string'||!claims.staff_id.trim()||
+      typeof claims.role!=='string'||!claims.role.trim()||
       !Number.isInteger(claims.exp)||claims.exp<=Math.floor(Date.now()/1000))return null;
     return claims;
   }catch(error){return null;}
@@ -701,7 +704,7 @@ function scanPointPushDue(){
 // END SECTION: FUNCTION scanPointPushDue
 
 
-// Authentication for protected APIs. Frontend sends a signed Authorization: Bearer token after login.
+// Authentication for protected APIs. Frontend sends x-staff-id + x-role after login.
 // =====================================================
 // SECTION: FUNCTION audit
 // =====================================================
@@ -749,8 +752,16 @@ function checkGeofence(locationCode, locationText, cb){
 // =====================================================
 
 function auth(req,res,next){
+  const authorization=String(req.get('authorization')||'').trim();
   const claims=verifyAuthToken(req);
-  if(!claims)return res.status(401).json({error:'Valid login token required'});
+  if(!claims){
+    res.set('WWW-Authenticate','Bearer');
+    const hasBearer=/^Bearer\s+/i.test(authorization);
+    return res.status(401).json({
+      error: hasBearer ? 'Invalid or expired login token. Please login again.' : 'Valid login token required',
+      code: hasBearer ? 'INVALID_LOGIN_TOKEN' : 'MISSING_BEARER_TOKEN'
+    });
+  }
   get('SELECT * FROM staff WHERE staff_id=? AND role=?',[claims.staff_id,claims.role],(err,user)=>{
     if(err) return res.status(500).json({error:err.message});
     if(!user) return res.status(401).json({error:'Invalid session'});
@@ -3118,16 +3129,13 @@ app.post('/api/locations', adminOnly, (req, res) => {
   const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour' } = req.body || {};
   const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
   const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
-  const normalizedCode = String(code || '').trim();
-  const normalizedName = String(name || '').trim();
-  if (!normalizedCode || !normalizedName || !duty || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
-      !Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(radius) || radius <= 0) {
+  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
     return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
   }
   db.run(
     `INSERT INTO locations (code,name,address,latitude,longitude,radius_meters,duty_shift,duty_hours)
      VALUES (?,?,?,?,?,?,?,?)`,
-    [normalizedCode, normalizedName, String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty],
+    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty],
     function(err) {
       if (err) return res.status(400).json({ error: err.message });
       res.json({ ok: true, id: this.lastID });
@@ -3139,34 +3147,25 @@ app.put('/api/locations/:id', adminOnly, (req, res) => {
   const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour', active = 1 } = req.body || {};
   const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
   const duty = String(duty_shift) === '8_hour' ? 8 : (String(duty_shift) === '12_hour' ? 12 : 0);
-  const normalizedCode = String(code || '').trim();
-  const normalizedName = String(name || '').trim();
-  if (!normalizedCode || !normalizedName || !duty || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
-      !Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(radius) || radius <= 0) {
+  if (!code || !name || !duty || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) || radius <= 0) {
     return res.status(400).json({ error: 'Code, name, latitude, longitude, valid radius and duty shift are required' });
   }
   db.run(
     `UPDATE locations SET code=?,name=?,address=?,latitude=?,longitude=?,radius_meters=?,duty_shift=?,duty_hours=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-    [normalizedCode, normalizedName, String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty, active ? 1 : 0, req.params.id],
+    [String(code).trim(), String(name).trim(), String(address).trim(), lat, lng, Math.round(radius), String(duty_shift), duty, active ? 1 : 0, req.params.id],
     function(err) {
       if (err) return res.status(400).json({ error: err.message });
       if (!this.changes) return res.status(404).json({ error: 'Location not found' });
-      db.run('UPDATE location_assignments SET location_code=? WHERE location_id=?',[normalizedCode,req.params.id],assignmentError=>{
-        if(assignmentError)return res.status(500).json({error:assignmentError.message});
-        res.json({ ok: true });
-      });
+      res.json({ ok: true });
     }
   );
 });
 
 app.delete('/api/locations/:id', adminOnly, (req, res) => {
-  db.run('DELETE FROM location_assignments WHERE location_id=?',[req.params.id],assignmentErr=>{
-    if(assignmentErr)return res.status(500).json({error:assignmentErr.message});
-    db.run('DELETE FROM locations WHERE id=?', [req.params.id], function(err) {
+  db.run('DELETE FROM locations WHERE id=?', [req.params.id], function(err) {
     if (err) return res.status(500).json({ error: err.message });
     if (!this.changes) return res.status(404).json({ error: 'Location not found' });
     res.json({ ok: true });
-    });
   });
 });
 

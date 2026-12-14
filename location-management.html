@@ -268,20 +268,14 @@
       // =====================================================
       const currentUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
 
-      if (
-        !currentUser ||
-        !['admin', 'master_admin'].includes(currentUser.role) ||
-        !currentUser.auth_token
-      ) {
+      if (!currentUser || !['admin', 'master_admin'].includes(currentUser.role) || !currentUser.auth_token) {
         sessionStorage.removeItem('sndfUser');
         location.replace('login.html?role=admin');
-        throw new Error('Login required: please sign in again.');
       }
 
       const $ = id => document.getElementById(id);
 
       const locationForm = $('locationForm');
-      const locationsById = new Map();
       const locationId = $('locationId');
       const codeInput = $('code');
       const nameInput = $('name');
@@ -295,10 +289,11 @@
       const msg = $('msg');
       const saveButton = locationForm.querySelector('button[type="submit"]');
 
-      // The backend protects /api/locations with a signed Bearer token.
-      // x-staff-id and x-role are supplementary headers, not authentication.
+      // Every protected API requires the signed Bearer token issued by /api/login.
+      // x-staff-id and x-role are informational only; they are not authentication.
       const headers = {
         'Content-Type': 'application/json',
+        'Accept': 'application/json',
         'Authorization': `Bearer ${currentUser.auth_token}`,
         'x-staff-id': currentUser.staff_id,
         'x-role': currentUser.role
@@ -325,13 +320,11 @@
           // Server returned a non-JSON response.
         }
 
-        if (response.status === 401) {
-          sessionStorage.removeItem('sndfUser');
-          location.replace('login.html?role=admin');
-          throw new Error('आपका login session समाप्त हो गया है। कृपया दोबारा login करें।');
-        }
-
         if (!response.ok) {
+          if (response.status === 401) {
+            sessionStorage.removeItem('sndfUser');
+            throw new Error('Login session invalid or expired. Please login again.');
+          }
           throw new Error(data.error || `Server error (${response.status})`);
         }
 
@@ -354,7 +347,6 @@
           const rows = await apiJson('/api/locations', { headers });
 
           if (!Array.isArray(rows) || !rows.length) {
-            locationsById.clear();
             body.innerHTML = `
               <tr>
                 <td colspan="9">अभी कोई Location नहीं है।</td>
@@ -363,10 +355,7 @@
             return;
           }
 
-          locationsById.clear();
-          body.innerHTML = rows.map(x => {
-            locationsById.set(String(x.id), x);
-            return `
+          body.innerHTML = rows.map(x => `
             <tr>
               <td>${esc(x.code)}</td>
               <td>${esc(x.name)}</td>
@@ -377,12 +366,11 @@
               <td><b>${Number(x.duty_hours) === 8 ? 8 : 12} Hours</b></td>
               <td>${x.active ? 'Active' : 'Inactive'}</td>
               <td>
-                <button type="button" onclick="editLocationById(${Number(x.id)})">Edit</button>
+                <button type="button" onclick='editLocation(${JSON.stringify(x)})'>Edit</button>
                 <button type="button" class="danger" onclick="deleteLocation(${Number(x.id)})">Delete</button>
               </td>
             </tr>
-          `;
-          }).join('');
+          `).join('');
         } catch (err) {
           body.innerHTML = `
             <tr>
@@ -471,15 +459,6 @@
       // -----------------------------------------------------
       // SECTION: EDIT LOCATION
       // -----------------------------------------------------
-      function editLocationById(id) {
-        const x = locationsById.get(String(id));
-        if (!x) {
-          showMessage('Location नहीं मिली। कृपया list refresh करें।', false);
-          return;
-        }
-        editLocation(x);
-      }
-
       function editLocation(x) {
         locationId.value = x.id;
         codeInput.value = x.code || '';

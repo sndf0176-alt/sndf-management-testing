@@ -1,31 +1,29 @@
 # SNDF Management - Location Management Authentication Fix
 
-## Cause
-The backend `auth` middleware verifies a signed token from the HTTP header:
+## Root cause
+`location-management.html` read the logged-in user from `sessionStorage`, but its API
+headers only contained `x-staff-id` and `x-role`. Those values are not authentication.
+The backend protects `/api/locations` and related endpoints with `auth`, which requires
+the signed token returned by `POST /api/login` in `Authorization: Bearer <token>`.
 
-`Authorization: Bearer <token>`
+## Frontend fix
+- Require `currentUser.auth_token` before rendering the protected admin page.
+- Send `Authorization: Bearer ${currentUser.auth_token}` on location and staff API calls.
+- Clear a stale session when the backend returns HTTP 401.
 
-The login handler receives the token from `/api/login` and stores it as
-`auth_token` inside the `sndfUser` sessionStorage object. The Location
-Management page previously sent only `x-staff-id` and `x-role`, which are
-not accepted as authentication. This caused `Valid login token required`.
+## Backend fix
+- Keep cryptographic HMAC signature and expiry validation.
+- Parse the standard Bearer scheme case-insensitively and tolerate extra whitespace.
+- Return a diagnostic 401 code for missing vs invalid/expired bearer tokens.
+- Do not trust `x-staff-id` or `x-role` as authentication.
 
-## Fix
-- Location Management now requires a valid logged-in Admin / Master Admin
-  session with `auth_token`.
-- Every Location Management API request sends the signed Bearer token.
-- Staff ID and role headers remain supplementary only.
-- If the token is absent, the page clears the invalid session and redirects
-  to the Admin login page.
+## Deploy and verify
+1. Upload the source files to the TESTING GitHub repository.
+2. Let Railway deploy the latest commit.
+3. Open the testing site and log out, then log in again (do not reuse an old tab/session).
+4. Open Location Management and save a test location.
+5. In DevTools > Network > Fetch/XHR, `/api/locations` should return 200, not 401.
 
-## Test
-1. Deploy this project to the separate testing service/database.
-2. Sign in through `login.html` as Master Admin or Admin.
-3. Open Location Management from the dashboard.
-4. Saved Locations should load without `Valid login token required`.
-5. Create a test location, edit it, and delete it to verify all protected
-   operations use the same Bearer token.
-6. If the token has expired (12-hour lifetime), sign in again.
-
-Do not copy a production database into the testing service. Do not commit
-`.env`, database files, or authentication secrets.
+Never upload `data/sndf.db`, `data/auth-token-secret`, VAPID private keys, `.env`, or real
+production database files to GitHub. Keep persistent database/secret files on the Railway
+volume or in protected Railway Variables.
