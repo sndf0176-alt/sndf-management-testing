@@ -60,28 +60,31 @@ function signAuthToken(user){
   return `${payload}.${signature}`;
 }
 function verifyAuthToken(req){
-  // Accept Authorization: Bearer <token> and the explicit x-auth-token
-  // compatibility header. Both paths still verify the HMAC signature below.
   const authorization=String(req.get('authorization')||'').trim();
   const alternate=String(req.get('x-auth-token')||'').trim();
   const sndfHeader=String(req.get('x-sndf-auth')||'').trim();
-  // Some hosting/proxy layers may omit the standard Authorization header.
-  // Accept the dedicated application header as an additional transport.
-  const header=authorization || alternate || sndfHeader;
-  const match=/^(?:Bearer\s+)?([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
-  if(!match)return null;
-  const [payload,signature]=match[1].split('.');
-  const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
-  let actual;
-  try{actual=Buffer.from(signature,'base64url');}catch(error){return null;}
-  if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))return null;
-  try{
-    const claims=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'));
-    if(typeof claims.staff_id!=='string'||!claims.staff_id.trim()||
-      typeof claims.role!=='string'||!claims.role.trim()||
-      !Number.isInteger(claims.exp)||claims.exp<=Math.floor(Date.now()/1000))return null;
-    return claims;
-  }catch(error){return null;}
+  const cookies=String(req.get('cookie')||'').split(';');
+  const authCookie=cookies.map(value=>value.trim()).find(value=>value.startsWith('sndf_auth='));
+  const cookieToken=authCookie ? authCookie.slice('sndf_auth='.length) : '';
+  const tokens=[authorization,alternate,sndfHeader,cookieToken]
+    .map(header=>/^(?:Bearer\s+)?([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header))
+    .filter(Boolean)
+    .map(match=>match[1]);
+
+  for(const token of tokens){
+    const [payload,signature]=token.split('.');
+    const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
+    let actual;
+    try{actual=Buffer.from(signature,'base64url');}catch(error){continue;}
+    if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))continue;
+    try{
+      const claims=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'));
+      if(typeof claims.staff_id==='string'&&claims.staff_id.trim()&&
+        typeof claims.role==='string'&&claims.role.trim()&&
+        Number.isInteger(claims.exp)&&claims.exp>Math.floor(Date.now()/1000))return claims;
+    }catch(error){}
+  }
+  return null;
 }
 
 app.use(cors({
@@ -777,7 +780,7 @@ function auth(req,res,next){
   const claims=verifyAuthToken(req);
   if(!claims){
     res.set('WWW-Authenticate','Bearer');
-    const hasTokenHeader=Boolean(authorization||alternate||sndfHeader);
+    const hasTokenHeader=Boolean(authorization||alternate||sndfHeader||/(?:^|;\s*)sndf_auth=/.test(req.get('cookie')||''));
     return res.status(401).json({
       error: hasTokenHeader ? 'Invalid or expired login token. Please login again.' : 'Valid login token required',
       code: hasTokenHeader ? 'INVALID_LOGIN_TOKEN' : 'MISSING_BEARER_TOKEN'
@@ -2840,7 +2843,16 @@ app.post('/api/login',(req,res)=>{
     if(user.status==='suspended'&&user.suspended_until&&new Date(user.suspended_until)>new Date())return res.status(403).json({error:`Account suspended until ${new Date(user.suspended_until).toLocaleString()}`});
     const redirect={master_admin:'admin.html',admin:'admin.html',field_officer:'field-officer.html',officer:'officer.html',supervisor:'supervisor.html',guard:'guard.html'}[role];
     audit({staff_id:user.staff_id,role:user.role},'LOGIN_SUCCESS',user.staff_id,'Successful login');
-    res.json({message:'Login successful',redirect,user,token:signAuthToken(user)});
+    const token=signAuthToken(user);
+    const secureCookie=process.env.NODE_ENV==='production'||Boolean(process.env.RAILWAY_SERVICE_ID)||req.get('x-forwarded-proto')==='https';
+    res.cookie('sndf_auth',token,{
+      httpOnly:true,
+      secure:secureCookie,
+      sameSite:'lax',
+      path:'/',
+      maxAge:AUTH_TOKEN_TTL_SECONDS*1000
+    });
+    res.json({message:'Login successful',redirect,user,token});
   });
 });
 
