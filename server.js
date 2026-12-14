@@ -701,7 +701,7 @@ function scanPointPushDue(){
 // END SECTION: FUNCTION scanPointPushDue
 
 
-// Authentication for protected APIs. Frontend sends x-staff-id + x-role after login.
+// Authentication for protected APIs. Frontend sends a signed Authorization: Bearer token after login.
 // =====================================================
 // SECTION: FUNCTION audit
 // =====================================================

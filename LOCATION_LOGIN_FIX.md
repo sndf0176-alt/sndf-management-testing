@@ -1,27 +1,31 @@
-# SNDF Management - Location Login Fix
+# SNDF Management - Location Management Authentication Fix
 
-Fixed the Location Management "Login required" problem.
+## Cause
+The backend `auth` middleware verifies a signed token from the HTTP header:
 
-Cause:
-- `/api/locations` is protected by the backend authentication headers.
-- `location-management.html` was calling `/api/locations` without sending `x-staff-id` and `x-role`.
-- Admin dashboard point-transfer location loading had the same missing-header issue.
+`Authorization: Bearer <token>`
 
-Fix:
-- Location Management now sends the logged-in user's authentication headers when loading saved locations.
-- Point Transfer location loading now sends the same headers and handles non-OK responses.
+The login handler receives the token from `/api/login` and stores it as
+`auth_token` inside the `sndfUser` sessionStorage object. The Location
+Management page previously sent only `x-staff-id` and `x-role`, which are
+not accepted as authentication. This caused `Valid login token required`.
 
-Testing:
-1. Extract this ZIP.
-2. Open terminal in this exact extracted folder.
-3. Run `npm install`
-4. Run `npm start`
-5. Open `http://localhost:5000/login.html`
-6. For local development only, login as Master Admin: `adi123` / `sndf1234`. Production uses the password configured in Railway Variables.
-7. Open Location Management.
-8. Saved Locations should show `अभी कोई Location नहीं है।` instead of `Login required`.
-9. Create a location and it should appear immediately in Saved Locations.
+## Fix
+- Location Management now requires a valid logged-in Admin / Master Admin
+  session with `auth_token`.
+- Every Location Management API request sends the signed Bearer token.
+- Staff ID and role headers remain supplementary only.
+- If the token is absent, the page clears the invalid session and redirects
+  to the Admin login page.
 
-Important:
-- Do not run server.js from a different old folder.
-- If the browser still shows the old message, press Ctrl+Shift+R after restarting the server.
+## Test
+1. Deploy this project to the separate testing service/database.
+2. Sign in through `login.html` as Master Admin or Admin.
+3. Open Location Management from the dashboard.
+4. Saved Locations should load without `Valid login token required`.
+5. Create a test location, edit it, and delete it to verify all protected
+   operations use the same Bearer token.
+6. If the token has expired (12-hour lifetime), sign in again.
+
+Do not copy a production database into the testing service. Do not commit
+`.env`, database files, or authentication secrets.

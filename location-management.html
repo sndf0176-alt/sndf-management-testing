@@ -268,8 +268,14 @@
       // =====================================================
       const currentUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
 
-      if (!currentUser || !['admin', 'master_admin'].includes(currentUser.role)) {
+      if (
+        !currentUser ||
+        !['admin', 'master_admin'].includes(currentUser.role) ||
+        !currentUser.auth_token
+      ) {
+        sessionStorage.removeItem('sndfUser');
         location.replace('login.html?role=admin');
+        throw new Error('Login required: please sign in again.');
       }
 
       const $ = id => document.getElementById(id);
@@ -288,11 +294,13 @@
       const msg = $('msg');
       const saveButton = locationForm.querySelector('button[type="submit"]');
 
-      // Send the logged-in admin information with every API request.
+      // The backend protects /api/locations with a signed Bearer token.
+      // x-staff-id and x-role are supplementary headers, not authentication.
       const headers = {
         'Content-Type': 'application/json',
-        'x-staff-id': currentUser?.staff_id || 'admin',
-        'x-role': currentUser?.role || 'admin'
+        'Authorization': `Bearer ${currentUser.auth_token}`,
+        'x-staff-id': currentUser.staff_id,
+        'x-role': currentUser.role
       };
 
       // -----------------------------------------------------
@@ -314,6 +322,12 @@
           data = await response.json();
         } catch (_) {
           // Server returned a non-JSON response.
+        }
+
+        if (response.status === 401) {
+          sessionStorage.removeItem('sndfUser');
+          location.replace('login.html?role=admin');
+          throw new Error('आपका login session समाप्त हो गया है। कृपया दोबारा login करें।');
         }
 
         if (!response.ok) {
