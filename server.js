@@ -106,6 +106,7 @@ app.use(express.static(frontendPath, {
 // Simple deployment diagnostics (does not expose database credentials).
 app.get('/api/deployment', (req,res)=>res.json({
   service:'SNDF backend',
+  staffCreateFix:'sql-values-29-v1',
   storage: process.env.RAILWAY_VOLUME_MOUNT_PATH ? 'railway-volume' : 'local',
   database: path.basename(dbPath)
 }));
