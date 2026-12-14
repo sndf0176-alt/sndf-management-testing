@@ -268,7 +268,7 @@
       // =====================================================
       const currentUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
 
-      if (!currentUser || !['admin', 'master_admin'].includes(currentUser.role) || !currentUser.auth_token) {
+      if (!currentUser || !['admin', 'master_admin'].includes(currentUser.role) || !(currentUser.auth_token || currentUser.token)) {
         sessionStorage.removeItem('sndfUser');
         location.replace('login.html?role=admin');
       }
@@ -294,7 +294,8 @@
       const headers = {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
-        'Authorization': `Bearer ${currentUser.auth_token}`,
+        'Authorization': `Bearer ${currentUser.auth_token || currentUser.token}`,
+        'x-auth-token': currentUser.auth_token || currentUser.token,
         'x-staff-id': currentUser.staff_id,
         'x-role': currentUser.role
       };
@@ -311,7 +312,24 @@
       // SECTION: API HELPER
       // -----------------------------------------------------
       async function apiJson(url, options = {}) {
-        const response = await fetch(url, options);
+        // Read the latest session for every request (not only once at page load),
+        // then attach the signed token to every protected API call.
+        const savedUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
+        const token = savedUser?.auth_token || savedUser?.token || currentUser?.auth_token || currentUser?.token;
+        if (!token) {
+          sessionStorage.removeItem('sndfUser');
+          location.replace('login.html?role=admin');
+          throw new Error('Login token missing. Please login again.');
+        }
+        const requestHeaders = new Headers(options.headers || {});
+        requestHeaders.set('Authorization', `Bearer ${token}`);
+        requestHeaders.set('x-auth-token', token);
+        requestHeaders.set('Accept', 'application/json');
+        const response = await fetch(url, {
+          ...options,
+          headers: requestHeaders,
+          cache: 'no-store'
+        });
         let data = {};
 
         try {
@@ -513,9 +531,13 @@
           (p) => {
             latitudeInput.value = p.coords.latitude.toFixed(7);
             longitudeInput.value = p.coords.longitude.toFixed(7);
+            const accuracy = Math.round(Number(p.coords.accuracy || 0));
 
             showMessage(
-              '✅ Current GPS coordinates भर दिए गए हैं। अब Save Location दबाएँ।'
+              `✅ GPS coordinates भर दिए गए। अनुमानित accuracy: ${accuracy} मीटर। ` +
+              (accuracy > 50
+                ? 'बेहतर accuracy के लिए खुले स्थान पर GPS दोबारा लें।'
+                : 'अब Save Location दबाएँ।')
             );
           },
           (err) => {
@@ -526,7 +548,7 @@
           },
           {
             enableHighAccuracy: true,
-            timeout: 15000,
+            timeout: 30000,
             maximumAge: 0
           }
         );

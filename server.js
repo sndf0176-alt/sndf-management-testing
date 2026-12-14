@@ -60,10 +60,12 @@ function signAuthToken(user){
   return `${payload}.${signature}`;
 }
 function verifyAuthToken(req){
-  // Accept the standard Bearer scheme case-insensitively and tolerate extra
-  // whitespace, while still requiring a correctly signed two-part token.
-  const header=String(req.get('authorization')||'').trim();
-  const match=/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
+  // Accept Authorization: Bearer <token> and the explicit x-auth-token
+  // compatibility header. Both paths still verify the HMAC signature below.
+  const authorization=String(req.get('authorization')||'').trim();
+  const alternate=String(req.get('x-auth-token')||'').trim();
+  const header=authorization || alternate;
+  const match=/^(?:Bearer\\s+)?([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)$/i.exec(header);
   if(!match)return null;
   const [payload,signature]=match[1].split('.');
   const expected=crypto.createHmac('sha256',AUTH_TOKEN_SECRET).update(payload).digest();
@@ -82,7 +84,16 @@ function verifyAuthToken(req){
 app.use(cors());
 app.use(express.json({limit:'12mb'}));
 app.use(express.urlencoded({extended:true}));
-app.use(express.static(frontendPath));
+app.use(express.static(frontendPath, {
+  setHeaders(res, filePath) {
+    const file = path.basename(filePath).toLowerCase();
+    if (['location-management.html', 'login.js'].includes(file)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+  }
+}));
 
 // Simple deployment diagnostics (does not expose database credentials).
 app.get('/api/deployment', (req,res)=>res.json({
@@ -752,7 +763,7 @@ function checkGeofence(locationCode, locationText, cb){
 // =====================================================
 
 function auth(req,res,next){
-  const authorization=String(req.get('authorization')||'').trim();
+  const authorization=String(req.get('authorization')||req.get('x-auth-token')||'').trim();
   const claims=verifyAuthToken(req);
   if(!claims){
     res.set('WWW-Authenticate','Bearer');

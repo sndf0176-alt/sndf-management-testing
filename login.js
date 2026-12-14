@@ -55,6 +55,7 @@ if (loginForm) {
       }
 
       data.user.auth_token = data.token;
+      data.user.token = data.token; // compatibility for pages using the older token property
       sessionStorage.setItem('sndfUser', JSON.stringify(data.user));
       location.href = data.redirect;
     } catch (error) {
