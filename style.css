@@ -353,6 +353,10 @@ button {
 .sidebar a.duty-nav-link:hover {
   background:#194f87;
 }
+.sidebar a.duty-nav-link.active {
+  background:#194f87;
+  box-shadow:inset 3px 0 #8ec8ff;
+}
 /* END CSS SECTION */
 .sidebar button:hover,.sidebar button.active {
   background:#194f87;
@@ -365,6 +369,13 @@ button {
 /* END CSS SECTION */
 .dash-main {
   padding:18px 22px;
+}
+.dashboard-page-frame {
+  display:block;
+  width:100%;
+  min-height:calc(100vh - 112px);
+  border:0;
+  background:#f3f7fb;
 }
 /* END CSS SECTION */
 .stats {

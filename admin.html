@@ -43,12 +43,12 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-        <a class="duty-nav-link" href="shift-assignment.html">🕒 Shift Assignment</a>
-        <a class="duty-nav-link" href="duty-scheduler.html">◷ Duty Scheduler</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=shifts">🕒 Shift Management</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=reports">▤ Duty Reports</a>
+        <a class="duty-nav-link" href="shift-assignment.html" data-dashboard-page="shift-assignment.html">🕒 Shift Assignment</a>
+        <a class="duty-nav-link" href="duty-scheduler.html" data-dashboard-page="duty-scheduler.html">◷ Duty Scheduler</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=relievers" data-dashboard-page="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=shifts" data-dashboard-page="duty-scheduler.html?section=shifts">🕒 Shift Management</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar" data-dashboard-page="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=reports" data-dashboard-page="duty-scheduler.html?section=reports">▤ Duty Reports</a>
         <button data-view="reliever">
           ♻ Reliever Management
         </button>
@@ -88,7 +88,7 @@
         <button data-view="reports">
           ▥ Reports & Audit
         </button>
-        <button type="button" id="locationManagementBtn" class="location-management-btn" title="Location Management">
+        <button type="button" id="locationManagementBtn" class="location-management-btn" title="Location Management" data-dashboard-page="location-management.html">
           📍 Location Management
         </button>
         <button data-view="profile-records">
@@ -105,6 +105,9 @@
       <main class="dash-main">
         <div id="status" class="status">
         </div>
+        <section id="dashboard-page-view" class="view hidden">
+          <iframe id="dashboardPageFrame" class="dashboard-page-frame" title="Dashboard page" loading="lazy"></iframe>
+        </section>
         <section id="home" class="view">
           <div class="dash-hero">
             <div>
@@ -582,7 +585,7 @@
           <div class="panel">
             <h3>Assign Guard Shift</h3>
             <p class="muted-note">Select a location, enter the Guard ID, and choose Day or Night shift. The assignment repeats daily until stopped.</p>
-            <a class="action success" href="shift-assignment.html">Open Shift Assignment</a>
+            <a class="action success" href="shift-assignment.html" data-dashboard-page="shift-assignment.html">Open Shift Assignment</a>
           </div>
           <div class="panel table-wrap">
             <h3>
@@ -1051,7 +1054,7 @@
           <div class="account-heading">
             <div><h2>Account & Payroll</h2><p class="muted-note">Monthly salary status, location totals and payment records.</p></div>
             <label class="account-period-control">Salary month<input id="accountPeriod" type="month" required></label>
-            <a class="action primary-action account-payslip-link" href="payslips.html">Payment Slips</a>
+            <a class="action primary-action account-payslip-link" href="payslips.html" data-dashboard-page="payslips.html">Payment Slips</a>
           </div>
           <nav class="account-nav" aria-label="Account sections">
             <a href="#accountOverview">Overview</a>
@@ -1937,16 +1940,6 @@
       <!-- END SECTION: MAIN -->
     </div>
     <script src="app.js">
-    </script>
-    <!-- =====================================================
-     LOCATION MANAGEMENT NAVIGATION
-     Admin sidebar se Location Management page open hota hai.
-     ===================================================== -->
-    <script>
-      // LOCATION MANAGEMENT BUTTON
-        document.getElementById('locationManagementBtn')?.addEventListener('click', function () {
-          window.location.href = 'location-management.html';
-        });
     </script>
   </body>
 </html>

@@ -21,7 +21,29 @@ function renderTopProfile(u=user){const r=u?.role||role;$$('.app-user').forEach(
 // END SECTION: FUNCTION renderTopProfile
 
 
-$$('[data-view]').forEach((b,i)=>{b.onclick=()=>{ $$('.view').forEach(v=>v.classList.add('hidden')); $('#'+b.dataset.view)?.classList.remove('hidden');$$('[data-view]').forEach(z=>z.classList.remove('active'));b.classList.add('active');$('.sidebar')?.classList.remove('open')};if(i===0)b.classList.add('active')});
+function openDashboardPage(path,trigger){
+ const frame=$('#dashboardPageFrame'),view=$('#dashboard-page-view');
+ if(!frame||!view)return msg('Dashboard page panel is unavailable. Please refresh the page.');
+ const target=new URL(path,location.href);
+ if(target.origin!==location.origin)throw new Error('Dashboard pages must be opened from this site.');
+ $$('.view').forEach(section=>section.classList.add('hidden'));
+ view.classList.remove('hidden');
+ $$('.sidebar [data-view],.sidebar [data-dashboard-page]').forEach(item=>item.classList.remove('active'));
+ trigger?.classList.add('active');
+ $('.sidebar')?.classList.remove('open');
+ const source=target.pathname+target.search+target.hash;
+ if(frame.dataset.source!==source){frame.dataset.source=source;frame.src=source;}
+}
+window.openDashboardPage=openDashboardPage;
+$$('[data-view]').forEach((b,i)=>{b.onclick=()=>{ $$('.view').forEach(v=>v.classList.add('hidden')); $('#'+b.dataset.view)?.classList.remove('hidden');$$('.sidebar [data-view],.sidebar [data-dashboard-page]').forEach(z=>z.classList.remove('active'));b.classList.add('active');$('.sidebar')?.classList.remove('open')} ;if(i===0)b.classList.add('active')});
+$$('[data-dashboard-page]').forEach(link=>link.addEventListener('click',event=>{event.preventDefault();openDashboardPage(link.dataset.dashboardPage,link)}));
+$('#dashboardPageFrame')?.addEventListener('load',event=>{
+ const childDocument=event.currentTarget.contentDocument;
+ if(!childDocument)return;
+ let style=childDocument.getElementById('dashboard-embedded-page-style');
+ if(!style){style=childDocument.createElement('style');style.id='dashboard-embedded-page-style';childDocument.head.appendChild(style);}
+ style.textContent='body{margin:0!important}.appbar{display:none!important}.layout>.sidebar{display:none!important}.main{width:100%!important}';
+});
 $('.mobile-toggle')?.addEventListener('click',()=>$('.sidebar')?.classList.toggle('open'));
 if(location.hash==='#point-updates')document.querySelector('[data-view="point-updates"]')?.click();
 // =====================================================
@@ -524,14 +546,14 @@ function renderProfileRecords(list){
 // =====================================================
 // SECTION: FUNCTION viewProfile
 // =====================================================
-function viewProfile(id){location.href='profile-view.html?id='+encodeURIComponent(id);}
+function viewProfile(id){openDashboardPage('profile-view.html?id='+encodeURIComponent(id));}
 // END SECTION: FUNCTION viewProfile
 
 window.viewProfile=viewProfile;
 // =====================================================
 // SECTION: FUNCTION editProfile
 // =====================================================
-function editProfile(id){location.href='edit-profile.html?id='+encodeURIComponent(id);}
+function editProfile(id){openDashboardPage('edit-profile.html?id='+encodeURIComponent(id));}
 // END SECTION: FUNCTION editProfile
 
 window.editProfile=editProfile;
@@ -1932,4 +1954,4 @@ $('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser'
 async function loadMyAssignedLocations(){const box=$('#myLocationCards');if(!box)return;try{const locs=await api('/my-locations');box.innerHTML=locs.length?locs.map(l=>`<div class="panel"><h3>📍 ${escape(l.code)} — ${escape(l.name)}</h3><p>${escape(l.address||'')}</p><b>${Number(l.duty_hours)===8?8:12} Hours Duty</b></div>`).join(''):'<p class="muted-note">No locations assigned yet.</p>'}catch(e){box.innerHTML='<p>'+escape(e.message)+'</p>'}}
 loadMyAssignedLocations();
 
-function printMySalarySlip(){location.href='payslips.html?mode=self';}
+function printMySalarySlip(){openDashboardPage('payslips.html?mode=self');}
