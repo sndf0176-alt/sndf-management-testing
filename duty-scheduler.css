@@ -43,3 +43,5 @@
 .duty-hidden{display:none!important}
 @media(max-width:900px){.duty-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.duty-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.duty-shell{padding:18px 12px 40px}.duty-heading{align-items:flex-start;flex-direction:column}.duty-panel{padding:14px}.duty-panel-title{align-items:flex-start}.duty-form,.duty-filters{grid-template-columns:1fr}.duty-form-wide{grid-column:auto}.calendar-cell{min-height:70px;padding:5px}.calendar-duty{font-size:9px}.duty-tabs button{padding:11px 10px;font-size:12px}.duty-back{font-size:12px}}
+@media(max-width:420px){.duty-shell{padding:14px 10px 32px}.duty-heading .duty-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.duty-heading .duty-actions .action{width:100%;min-width:0}.duty-heading .duty-actions .action:last-child{grid-column:1/-1}.duty-panel-title{flex-wrap:wrap}.calendar-grid{gap:3px}.calendar-cell{min-height:60px;padding:4px}.calendar-cell.heading{font-size:9px}}
+@media(min-width:601px) and (max-width:760px){.duty-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}

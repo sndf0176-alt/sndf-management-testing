@@ -35,3 +35,7 @@
   .shift-assignment-card{grid-template-columns:1fr 1fr;gap:10px}
   .shift-assignment-card .action{grid-column:1/-1;width:100%}
 }
+@media(max-width:420px){
+  .shift-assignment-card{grid-template-columns:1fr}
+  .shift-assignment-card .action{grid-column:auto}
+}
