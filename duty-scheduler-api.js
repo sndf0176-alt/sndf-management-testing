@@ -485,7 +485,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
       ORDER BY d.schedule_date,d.start_time,d.location_code LIMIT 1500`, params);
   }
 
-  async function validateAssignment(user, data, scheduleId = null, database = db) {
+  async function validateAssignment(user, data, scheduleId = null, database = db, skipScheduleConflicts = false) {
     if (!validDate(data.schedule_date)) {
       throw Object.assign(new Error('Enter a valid schedule date'), { status: 400 });
     }
@@ -552,14 +552,19 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         WHERE staff_id=? AND date=? AND lower(COALESCE(attendance_status,''))='leave' LIMIT 1`, [staffId, data.schedule_date]);
       if (leave && !locationWide) throw Object.assign(new Error(`${person.name} has approved leave on ${data.schedule_date}`), { status: 409 });
       const existing = await dbAll(database, `SELECT id,schedule_date,start_time,end_time FROM duty_schedules
-        WHERE (guard_id=? OR reliever_id=? OR (guard_id IS NULL AND location_code=?))
+        WHERE (guard_id=? OR reliever_id=?)
         AND duty_status!='Cancelled' AND id!=COALESCE(?,0)`,
-      [staffId, staffId, data.location_code, scheduleId]);
+      [staffId, staffId, scheduleId]);
       const [newStart, newEnd] = dutyWindow(data.schedule_date, data.start_time, data.end_time);
-      if (existing.some(row => {
+      const conflict = existing.find(row => {
         const [start, end] = dutyWindow(row.schedule_date, row.start_time, row.end_time);
         return newStart < end && start < newEnd;
-      })) throw Object.assign(new Error(`${person.name} already has an overlapping duty assignment`), { status: 409 });
+      });
+      if (conflict && !skipScheduleConflicts) {
+        throw Object.assign(new Error(
+          `${person.name} already has a duty scheduled on ${conflict.schedule_date} (${conflict.start_time}-${conflict.end_time}). Cancel that scheduled duty before assigning this shift`
+        ), { status: 409 });
+      }
     }
     return { shift, warnings, dutyHours };
   }
@@ -673,12 +678,17 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         if (guard.location_code !== String(data.location_code)) {
           throw Object.assign(new Error('The Guard must be assigned to the selected location'), { status: 400 });
         }
+        const activeAssignment = await dbGet(transactionDb, `SELECT id FROM regular_duty_assignments
+          WHERE guard_id=? AND active=1 LIMIT 1`, [guard.staff_id]);
+        if (activeAssignment) {
+          throw Object.assign(new Error(`${guard.name} already has an ongoing duty assignment; stop it before changing shifts`), { status: 409 });
+        }
         const { shift, dutyHours } = await validateAssignment(req.user, {
           schedule_date: data.start_date,
           location_code: data.location_code,
           guard_id: data.guard_id,
           shift_type_id: data.shift_type_id
-        }, null, transactionDb);
+        }, null, transactionDb, true);
         const leave = await dbGet(transactionDb, `SELECT id FROM attendance
           WHERE staff_id=? AND date=? AND lower(COALESCE(attendance_status,''))='leave' LIMIT 1`,
         [guard.staff_id, data.start_date]);
@@ -687,19 +697,36 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         if (!standardShiftsForDutyHours(dutyHours).some(standard => standard.name === shift.name)) {
           throw Object.assign(new Error('Choose a supported Day/Night shift for the location duty duration'), { status: 400 });
         }
-        const activeAssignment = await dbGet(transactionDb, `SELECT id FROM regular_duty_assignments
-          WHERE guard_id=? AND active=1 LIMIT 1`, [guard.staff_id]);
-        if (activeAssignment) {
-          throw Object.assign(new Error(`${guard.name} already has an ongoing duty assignment; stop it before changing shifts`), { status: 409 });
-        }
-
-        const futureSchedules = await dbAll(transactionDb, `SELECT schedule_date,start_time,end_time
-          FROM duty_schedules WHERE guard_id=? AND schedule_date>=? AND duty_status!='Cancelled'`,
-        [guard.staff_id, data.start_date]);
-        if (futureSchedules.some(schedule => recurringShiftOverlaps(
+        const scheduledDuties = await dbAll(transactionDb, `SELECT id,schedule_date,start_time,end_time,
+          duty_status,actual_duty_start,actual_duty_end FROM duty_schedules
+          WHERE guard_id=? AND schedule_date>=? AND duty_status!='Cancelled'`,
+        [guard.staff_id, addDays(data.start_date, -1)]);
+        const conflicts = scheduledDuties.filter(schedule => recurringShiftOverlaps(
           data.start_date, shift.start_time, shift.end_time,
-          schedule.schedule_date, schedule.start_time, schedule.end_time))) {
-          throw Object.assign(new Error(`${guard.name} has an overlapping scheduled duty after ${data.start_date}`), { status: 409 });
+          schedule.schedule_date, schedule.start_time, schedule.end_time));
+        let replacedSchedules = 0;
+        if (conflicts.length) {
+          const canReplace = conflicts.every(schedule => schedule.duty_status === 'Scheduled' &&
+            !schedule.actual_duty_start && !schedule.actual_duty_end);
+          const dates = conflicts.slice(0, 3).map(schedule =>
+            `${schedule.schedule_date} (${schedule.start_time}-${schedule.end_time})`).join(', ');
+          if (!canReplace || data.replace_scheduled !== true) {
+            const message = canReplace
+              ? `${guard.name} has ${conflicts.length} unstarted scheduled duty(s) that overlap: ${dates}. Confirm replacement to cancel these and assign this shift.`
+              : `${guard.name} has an overlapping duty that has started or is not Scheduled: ${dates}. Close or cancel it from Duty Scheduler first.`;
+            throw Object.assign(new Error(message), { status: 409, replaceable: canReplace });
+          }
+          const now = new Date().toISOString();
+          for (const schedule of conflicts) {
+            await dbRun(transactionDb, `UPDATE duty_schedules
+              SET duty_status='Cancelled',updated_at=? WHERE id=? AND duty_status='Scheduled'`,
+            [now, schedule.id]);
+            await dbRun(transactionDb, `INSERT INTO duty_status_history
+              (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+              VALUES(?,'Scheduled','Cancelled',?,?,?)`,
+            [schedule.id, req.user.staff_id, now, 'Replaced by ongoing Guard shift assignment']);
+          }
+          replacedSchedules = conflicts.length;
         }
 
         const now = new Date().toISOString();
@@ -707,15 +734,22 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
           (guard_id,location_code,shift_type_id,start_date,active,assigned_by,created_at)
           VALUES(?,?,?,?,1,?,?)`,
         [guard.staff_id, data.location_code, shift.id, data.start_date, req.user.staff_id, now]);
-        return { id: saved.lastID, guard, shift };
+        return { id: saved.lastID, guard, shift, replacedSchedules };
       });
       await notifyStaff(result.guard.staff_id, 'Ongoing duty assigned',
         `${result.shift.name} at ${data.location_code} starts ${data.start_date} and repeats daily until stopped.`, 'duty-assigned');
       audit(req.user, 'REGULAR_DUTY_ASSIGNED', result.id,
-        `${result.guard.staff_id} • ${data.location_code} • ${data.start_date}`);
-      res.status(201).json({ id: result.id, message: 'Ongoing Guard duty assigned' });
+        `${result.guard.staff_id} • ${data.location_code} • ${data.start_date} • cancelled scheduled duties=${result.replacedSchedules}`);
+      res.status(201).json({
+        id: result.id,
+        message: result.replacedSchedules
+          ? `Ongoing Guard duty assigned; ${result.replacedSchedules} unstarted scheduled duty(s) were cancelled`
+          : 'Ongoing Guard duty assigned'
+      });
     } catch (error) {
-      if (error.status) return res.status(error.status).json({ error: error.message });
+      if (error.status) return res.status(error.status).json({
+        error: error.message, replaceable: Boolean(error.replaceable)
+      });
       sendError(res, error);
     }
   });

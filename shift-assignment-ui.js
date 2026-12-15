@@ -35,7 +35,11 @@
     const text = await response.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { throw new Error('Backend response error'); }
-    if (!response.ok) throw new Error(data.error || 'Request failed');
+    if (!response.ok) {
+      const error = new Error(data.error || 'Request failed');
+      error.replaceable = data.replaceable === true;
+      throw error;
+    }
     return data;
   }
 
@@ -133,15 +137,23 @@
       return;
     }
     try {
-      const result = await api('/duty/guard-assignments', {
+      const createAssignment = replaceScheduled => api('/duty/guard-assignments', {
         method: 'POST',
         body: JSON.stringify({
           location_code: locationCode,
           guard_id: guard.staff_id,
           start_date: today,
-          shift_type_id: Number(shiftTypeId)
+          shift_type_id: Number(shiftTypeId),
+          replace_scheduled: replaceScheduled
         })
       });
+      let result;
+      try {
+        result = await createAssignment(false);
+      } catch (error) {
+        if (!error.replaceable || !window.confirm(error.message)) throw error;
+        result = await createAssignment(true);
+      }
       $('#assignmentGuardId').value = '';
       $('#assignmentShift').value = '';
       await loadAssignments();
