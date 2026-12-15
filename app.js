@@ -621,14 +621,7 @@ function populateLocationSelects(){
 // =====================================================
 
 function currentShift(){
-  if(currentShiftAssignment?.assigned_shift)return currentShiftAssignment.assigned_shift;
-  const h=new Date().getHours(), duty=currentDutyHours();
-  if(duty===8){
-    if(h>=6&&h<14)return 'Morning Shift';
-    if(h>=14&&h<22)return 'Evening Shift';
-    return 'Night Shift 8H';
-  }
-  return h>=8&&h<20?'Day Shift':'Night Shift';
+  return currentShiftAssignment?.assigned_shift||'';
 }
 
 // END SECTION: FUNCTION currentShift
@@ -647,7 +640,8 @@ async function loadCurrentShiftAssignment(){
 // SECTION: FUNCTION fillAutoAttendance
 // =====================================================
 function fillAutoAttendance(){
-  const map={autoName:user?.name,autoStaffId:user?.staff_id,autoRole:label(user?.role),autoLocationCode:user?.location_code||'—',autoParentId:user?.parent_id||'—',autoShift:currentShift()+' • '+currentDutyHours()+' Hours Duty',autoDutyHours:currentDutyHours()+' Hours'};
+  const shift=currentShift();
+  const map={autoName:user?.name,autoStaffId:user?.staff_id,autoRole:label(user?.role),autoLocationCode:user?.location_code||'—',autoParentId:user?.parent_id||'—',autoShift:shift?`${shift} • ${currentDutyHours()} Hours Duty`:'Shift not assigned',autoDutyHours:currentDutyHours()+' Hours'};
   Object.entries(map).forEach(([id,v])=>{const x=$('#'+id);if(x)x.textContent=v||'—'});
 }
 // END SECTION: FUNCTION fillAutoAttendance
@@ -720,6 +714,7 @@ $('#capturePhoto')?.addEventListener('click',async()=>{
 });
 $('#retakePhoto')?.addEventListener('click',()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');startLiveCamera();});
 $('#checkIn')?.addEventListener('click',async()=>{
+  if(!currentShift())return alert('A shift has not been assigned to your Guard ID yet. Please contact your Admin.');
   if(!photo)return alert('Check In se pehle photo lena zaroori hai.');
   if(!gpsCoords)getLiveGPS();
   try{
@@ -1062,7 +1057,7 @@ function renderShiftMember(member){
     : [['Day Shift','Day Shift — 08:00–20:00'],['Night Shift','Night Shift — 20:00–08:00']];
   const select=$('#shiftAssignmentShift');
   if(select){
-    select.innerHTML=choices.map(([value,text])=>`<option value="${value}">${text}</option>`).join('');
+    select.innerHTML='<option value="">Select shift</option>'+choices.map(([value,text])=>`<option value="${value}">${text}</option>`).join('');
     if(choices.some(([value])=>value===member.assigned_shift))select.value=member.assigned_shift;
   }
   const info=$('#shiftAssignmentMemberInfo');

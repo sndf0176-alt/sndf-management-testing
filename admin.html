@@ -43,6 +43,7 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
+        <a class="duty-nav-link" href="shift-assignment.html">🕒 Shift Assignment</a>
         <a class="duty-nav-link" href="duty-scheduler.html">◷ Duty Scheduler</a>
         <a class="duty-nav-link" href="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
         <a class="duty-nav-link" href="duty-scheduler.html?section=shifts">🕒 Shift Management</a>
@@ -579,27 +580,9 @@
             <!-- END SECTION: FORM -->
           </div>
           <div class="panel">
-            <h3>Assign Member Shift</h3>
-            <p class="muted-note">Choose a member ID and assign a permanent duty shift. The selected shift will be enforced during Check In. 8-hour locations allow Morning / Evening / Night; 12-hour locations allow Day / Night.</p>
-            <form id="shiftAssignmentForm" class="grid-form">
-              <label>Member ID<input id="shiftAssignmentStaffId" type="text" placeholder="Enter exact Staff ID" required></label>
-              <label>Shift<select id="shiftAssignmentShift" required><option value="">Select a member first</option></select></label>
-              <span id="shiftAssignmentMemberInfo" class="muted-note" aria-live="polite">Enter a Staff ID to see the member and available shifts.</span>
-              <button type="submit" class="action success">✓ Done — Assign Shift</button>
-            </form>
-            <p id="shiftAssignmentMessage" class="muted-note" aria-live="polite"></p>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Current Shift Assignments</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Role</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentRows"><tr><td colspan="8">Loading assignments…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Shift Assignment History</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentHistoryRows"><tr><td colspan="7">Loading history…</td></tr></tbody>
-            </table>
+            <h3>Assign Guard Shift</h3>
+            <p class="muted-note">Select a location, enter the Guard ID, and choose Day or Night shift. The assignment repeats daily until stopped.</p>
+            <a class="action success" href="shift-assignment.html">Open Shift Assignment</a>
           </div>
           <div class="panel table-wrap">
             <h3>

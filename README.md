@@ -13,6 +13,7 @@ SNDF Security & Staff Management System — frontend pages + Node.js/Express bac
 - `location-management.html` — location management
 - `app.js` / `server.js` — application logic and backend
 - `duty-scheduler.html`, `duty-scheduler-ui.js`, `duty-scheduler.css` — role-aware duty scheduling interface
+- `shift-assignment.html`, `shift-assignment-ui.js`, `shift-assignment.css` — focused location, Guard ID, and shift assignment page
 - `duty-scheduler-api.js` — duty schedule APIs and additive SQLite migrations
 - `style.css` — shared styling
 - `package.json` — Node.js dependencies
@@ -58,6 +59,6 @@ The authenticated Duty Scheduler is linked from the Admin, Field Officer, Superv
 
 On startup, the server safely creates the `duty_schedules`, `regular_duty_assignments`, `reliever_assignments`, `shift_types`, `duty_status_history`, and `reliever_availability` tables and indexes. Existing staff, locations, and attendance data are not rewritten. Existing attendance records marked `Leave` are checked before assignment. Opening/closing a duty records duty timestamps only and does not create attendance.
 
-Shift times are configured per location in `location_shift_types`; the same shift name can have different times at different locations. Each location receives only its compatible standard shifts (8-hour: Morning, Evening, Night 8H; 12-hour: Day, Night), including when a location is added after startup. Regular Guard duty is assigned to an individual Guard and configured location shift, starts on a selected date, and repeats daily until an Admin stops it. The selected ongoing assignment is also used by the existing attendance shift lookup. Daily schedule records are generated as those dates are viewed or reported; stopping an assignment cancels its future scheduled duties. Reliever assignments remain limited by their selected start and end dates.
+Shift times are configured per location in `location_shift_types`; the same shift name can have different times at different locations. Each location receives only its compatible standard shifts (8-hour: Morning, Evening, Night 8H; 12-hour: Day, Night), including when a location is added after startup. Admins and Field Officers can use the focused Shift Assignment page to select a location, enter a Guard ID, and choose a shift. New Guards have no assigned shift by default; attendance is blocked until an Admin or Field Officer assigns one. A regular Guard assignment starts today and repeats daily until stopped; the selected ongoing assignment is used by the existing attendance shift lookup. Daily schedule records are generated as those dates are viewed or reported; stopping an assignment cancels its future scheduled duties. Reliever assignments remain limited by their selected start and end dates.
 
 Reliever assignments support up to 31 consecutive days per submission; each date is independently validated and stored. Duty Reports export as native Excel `.xlsx` workbooks, CSV, or PDF. Railway uses the same configured persistent SQLite data directory as the rest of the application.

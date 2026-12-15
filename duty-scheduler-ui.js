@@ -119,13 +119,9 @@
     form.elements.shift_type_id.innerHTML = optionList(active,
       active.length ? 'Select shift' : 'No compatible shifts configured', row =>
       `${row.name} (${row.start_time}-${row.end_time})`, row => row.shift_type_id);
-    if (active[0]) {
-      form.elements.shift_type_id.value = active[0].shift_type_id;
-      setShiftTimes(form, active[0].shift_type_id);
-    } else {
-      form.elements.start_time.value = '';
-      form.elements.end_time.value = '';
-    }
+    form.elements.shift_type_id.value = '';
+    form.elements.start_time.value = '';
+    form.elements.end_time.value = '';
   }
 
   async function loadLocationShifts(locationCode, form) {

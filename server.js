@@ -2296,12 +2296,13 @@ app.post('/api/attendance',auth,(req,res)=>{
     if(assignmentError)return res.status(500).json({error:assignmentError.message});
     const dutyHours=Number(s.assigned_duty_hours)===8?8:(Number(loc?.duty_hours)===8?8:12);
     const shift=String((activeReliever?s.reliever_shift:
-      (regularAssignment&&regularAssignment.assigned_shift)||s.assigned_shift)||x.shift||'');
+      (regularAssignment&&regularAssignment.assigned_shift)||s.assigned_shift)||'');
     const effectiveDutyHours=activeReliever
       ? (Number(s.reliever_duty_hours)===8?8:12)
       : regularAssignment
         ? (Number(regularAssignment.duty_hours)===8?8:12)
         : dutyHours;
+    if(!shift) return res.status(400).json({error:'No shift has been assigned to this Guard ID. Please contact your Admin.'});
     if(!isShiftAllowedForDuty(shift,effectiveDutyHours)) return res.status(400).json({error:`Invalid shift for ${effectiveDutyHours}-hour location. Allowed: ${shiftForDutyHours(effectiveDutyHours).join(', ')}`});
     checkGeofence(s.location_code,x.location||'',(ge,geo)=>{
     if(ge)return res.status(500).json({error:ge.message});

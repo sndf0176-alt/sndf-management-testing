@@ -53,9 +53,7 @@
         <button data-view="team-management">
           👤 Officer Management
         </button>
-        <button data-view="shift-management">
-          🕒 Shift Management
-        </button>
+        <a class="duty-nav-link" href="shift-assignment.html">🕒 Shift Assignment</a>
         <button data-view="suspend">
           ⛔ ID Suspension
         </button>
@@ -510,31 +508,6 @@
           </div>
         </section>
         <!-- END SECTION: SECTION -->
-        <section id="shift-management" class="view hidden">
-          <h2>Shift Management</h2>
-          <div class="panel">
-            <p class="muted-note">You can assign shifts only to Supervisors and Guards at your assigned locations. Assigned shifts are enforced during Check In. 8-hour locations allow Morning / Evening / Night; 12-hour locations allow Day / Night.</p>
-            <form id="shiftAssignmentForm" class="grid-form">
-              <label>Member ID<input id="shiftAssignmentStaffId" type="text" placeholder="Enter exact Staff ID" required></label>
-              <label>Shift<select id="shiftAssignmentShift" required><option value="">Select a member first</option></select></label>
-              <span id="shiftAssignmentMemberInfo" class="muted-note" aria-live="polite">Enter a Staff ID to see the member and available shifts.</span>
-              <button type="submit" class="action success">✓ Done — Assign Shift</button>
-            </form>
-            <p id="shiftAssignmentMessage" class="muted-note" aria-live="polite"></p>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Current Shift Assignments</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Role</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentRows"><tr><td colspan="8">Loading assignments…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Shift Assignment History</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentHistoryRows"><tr><td colspan="7">Loading history…</td></tr></tbody>
-            </table>
-          </div>
-        </section>
         <section id="daily" class="view hidden">
           <h2>
             Daily Attendance
