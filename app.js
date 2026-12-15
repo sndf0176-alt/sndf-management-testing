@@ -97,10 +97,10 @@ async function loadPremiumDashboard(stats){
 
 // =====================================================
 
-async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); fillAutoAttendance(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats')]);staff=s;
+async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats')]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole){loadPayroll();loadReports();loadRelievers();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole){loadPayroll();loadReports();loadRelievers();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -584,6 +584,7 @@ async function removeStaff(id){if(!confirm('Delete this member?'))return;try{awa
 window.checkout=checkout;window.removeStaff=removeStaff;window.downloadAttendance=downloadAttendance;window.makePayment=makePayment;
 let stream=null,photo='',gpsCoords=null,openAttendanceId=null;
 let locationConfigs={};
+let currentShiftAssignment=null;
 // =====================================================
 // SECTION: FUNCTION loadLocationConfigs
 // =====================================================
@@ -593,7 +594,7 @@ async function loadLocationConfigs(){try{const rows=await api('/locations'); loc
 // =====================================================
 // SECTION: FUNCTION currentDutyHours
 // =====================================================
-function currentDutyHours(){const code=String(user?.location_code||''); return Number(locationConfigs[code]?.duty_hours)===8?8:12;}
+function currentDutyHours(){if(Number(currentShiftAssignment?.duty_hours)===8)return 8;const code=String(user?.location_code||''); return Number(locationConfigs[code]?.duty_hours)===8?8:12;}
 // END SECTION: FUNCTION currentDutyHours
 
 // =====================================================
@@ -620,6 +621,7 @@ function populateLocationSelects(){
 // =====================================================
 
 function currentShift(){
+  if(currentShiftAssignment?.assigned_shift)return currentShiftAssignment.assigned_shift;
   const h=new Date().getHours(), duty=currentDutyHours();
   if(duty===8){
     if(h>=6&&h<14)return 'Morning Shift';
@@ -630,6 +632,16 @@ function currentShift(){
 }
 
 // END SECTION: FUNCTION currentShift
+
+async function loadCurrentShiftAssignment(){
+  try{
+    currentShiftAssignment=await api('/shift-assignment/me');
+    fillAutoAttendance();
+  }catch(error){
+    console.error('Assigned shift could not be loaded:',error.message);
+    currentShiftAssignment=null;
+  }
+}
 
 // =====================================================
 // SECTION: FUNCTION fillAutoAttendance
@@ -817,7 +829,19 @@ $('#profileForm')?.addEventListener('submit',async e=>{
     msg('Complete profile submitted to Admin Panel ✓');loadProfile();refresh();
   }catch(err){alert(err.message)}
 });
-$('#suspendForm')?.addEventListener('submit',async e=>{e.preventDefault();try{await api('/staff/'+$('#suspendStaff').value+'/suspend',{method:'PUT',body:JSON.stringify({hours:Number($('#suspendHours').value),reason:$('#suspendReason').value})});msg('ID suspended');refresh()}catch(err){alert(err.message)}});
+$('#suspendForm')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const typedId=String($('#suspendStaffId')?.value||'').trim();
+  const selectedId=$('#suspendStaff')?.value||'';
+  const target=typedId
+    ? staff.find(person=>String(person.staff_id).toLowerCase()===typedId.toLowerCase())
+    : staff.find(person=>String(person.id)===selectedId);
+  if(!target)return alert('Enter a valid Staff ID from your managed member list, or select a member.');
+  try{
+    await api('/staff/'+target.id+'/suspend',{method:'PUT',body:JSON.stringify({hours:Number($('#suspendHours').value),reason:$('#suspendReason').value})});
+    msg(`ID ${target.staff_id} suspended`);e.target.reset();refresh();
+  }catch(err){alert(err.message)}
+});
 $('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';downloadAttendance('',d,'',loc,duty,shift)});
 $('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';downloadAttendance('', '', m, loc,duty,shift)});
 $('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',new Date().toISOString().slice(0,10));$('#attendanceMonth')?.setAttribute('value',new Date().toISOString().slice(0,7));$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
@@ -1018,6 +1042,88 @@ async function loadRelievers(){
 }
 
 // END SECTION: FUNCTION loadRelievers
+
+function fillSuspendMembers(list){
+  const select=$('#suspendStaff');
+  if(!select)return;
+  const selected=select.value;
+  const allowed=role==='field_officer'?['supervisor','guard']:['field_officer','officer','supervisor','guard'];
+  const options=list.filter(person=>allowed.includes(person.role)&&person.status==='active');
+  select.innerHTML='<option value="">Select member</option>'+options.map(person=>
+    `<option value="${person.id}">${escape(person.name)} — ${escape(person.staff_id)} (${label(person.role)})</option>`
+  ).join('');
+  if(options.some(person=>String(person.id)===selected))select.value=selected;
+}
+
+function renderShiftMember(member){
+  const dutyHours=Number(member.duty_hours)===8?8:12;
+  const choices=dutyHours===8
+    ? [['Morning Shift','Morning Shift — 06:00–14:00'],['Evening Shift','Evening Shift — 14:00–22:00'],['Night Shift 8H','Night Shift — 22:00–06:00']]
+    : [['Day Shift','Day Shift — 08:00–20:00'],['Night Shift','Night Shift — 20:00–08:00']];
+  const select=$('#shiftAssignmentShift');
+  if(select){
+    select.innerHTML=choices.map(([value,text])=>`<option value="${value}">${text}</option>`).join('');
+    if(choices.some(([value])=>value===member.assigned_shift))select.value=member.assigned_shift;
+  }
+  const info=$('#shiftAssignmentMemberInfo');
+  if(info)info.textContent=`${member.name} • ${label(member.role)} • ${member.location_code||'No location'} • ${dutyHours}-hour duty`;
+}
+
+async function loadShiftAssignments(){
+  if(!$('#shiftAssignmentForm'))return;
+  const message=$('#shiftAssignmentMessage');
+  try{
+    const data=await api('/shift-assignments');
+    const members=data.members||[],history=data.history||[];
+    window._shiftMembers=members;
+    const rows=$('#shiftAssignmentRows');
+    if(rows)rows.innerHTML=members.map(member=>`<tr>
+      <td>${escape(member.name)}</td><td>${escape(member.staff_id)}</td><td>${escape(label(member.role))}</td>
+      <td>${escape(member.location_code||'—')}</td><td>${Number(member.duty_hours)===8?8:12} Hours</td>
+      <td>${escape(member.assigned_shift||'Not assigned')}</td><td>${escape(member.assigned_by_name||member.assigned_by||'—')}</td>
+      <td>${member.assigned_at?escape(new Date(member.assigned_at).toLocaleString()):'—'}</td>
+    </tr>`).join('')||'<tr><td colspan="8">No active members in your managed locations.</td></tr>';
+    const historyRows=$('#shiftAssignmentHistoryRows');
+    if(historyRows)historyRows.innerHTML=history.map(item=>`<tr>
+      <td>${escape(item.staff_name)}</td><td>${escape(item.staff_id)}</td><td>${escape(item.location_code)}</td>
+      <td>${Number(item.duty_hours)} Hours</td><td>${escape(item.shift)}</td>
+      <td>${escape(item.assigned_by_name)} (${escape(label(item.assigned_by_role))})</td>
+      <td>${escape(new Date(item.assigned_at).toLocaleString())}</td>
+    </tr>`).join('')||'<tr><td colspan="7">No shift assignment history.</td></tr>';
+    if(message)message.textContent='';
+  }catch(error){
+    if(message)message.textContent=`Could not load shift assignments: ${error.message}`;
+    const rows=$('#shiftAssignmentRows');if(rows)rows.innerHTML=`<tr><td colspan="8">${escape(error.message)}</td></tr>`;
+    const historyRows=$('#shiftAssignmentHistoryRows');if(historyRows)historyRows.innerHTML=`<tr><td colspan="7">${escape(error.message)}</td></tr>`;
+  }
+}
+
+$('#shiftAssignmentStaffId')?.addEventListener('input',event=>{
+  const entered=String(event.target.value||'').trim().toLowerCase();
+  const member=(window._shiftMembers||[]).find(item=>String(item.staff_id).toLowerCase()===entered);
+  if(member)return renderShiftMember(member);
+  const select=$('#shiftAssignmentShift');
+  if(select)select.innerHTML='<option value="">Select a valid member ID first</option>';
+  const info=$('#shiftAssignmentMemberInfo');
+  if(info)info.textContent=entered?'Member not found in your active assigned locations.':'Enter a Staff ID to see the member and available shifts.';
+});
+
+$('#shiftAssignmentForm')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const entered=String($('#shiftAssignmentStaffId')?.value||'').trim();
+  const member=(window._shiftMembers||[]).find(item=>String(item.staff_id).toLowerCase()===entered.toLowerCase());
+  if(!member)return alert('Enter a valid active Staff ID from your managed locations.');
+  const shift=$('#shiftAssignmentShift')?.value||'';
+  const message=$('#shiftAssignmentMessage');
+  try{
+    const result=await api('/shift-assignments',{method:'POST',body:JSON.stringify({staff_id:member.id,shift})});
+    if(message)message.textContent=`${result.message}: ${result.staff_id} • ${result.shift} • ${result.duty_hours} hours`;
+    event.target.reset();
+    const select=$('#shiftAssignmentShift');if(select)select.innerHTML='<option value="">Select a member first</option>';
+    const info=$('#shiftAssignmentMemberInfo');if(info)info.textContent='Enter a Staff ID to see the member and available shifts.';
+    await loadShiftAssignments();
+  }catch(error){if(message)message.textContent=error.message;else alert(error.message);}
+});
 
 // =====================================================
 // SECTION: FUNCTION loadNotifications
@@ -1810,7 +1916,8 @@ if(['guard','supervisor'].includes(role)){
 $('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser');location.href='index.html'});
 loadProfile();refresh();
 if($('#p_staff_id')) $('#p_staff_id').value=user.staff_id;
-if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#suspend')?.remove(); $('#profile-records')?.remove(); }
+if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#profile-records')?.remove(); }
+if(!['admin','master_admin','field_officer'].includes(role))$('#suspend')?.remove();
 if(!isAdminRole) $$('[onclick^="downloadAttendance"]').forEach(b=>b.remove());
 if(!['admin','field_officer','officer'].includes(role)) $('#fine')?.querySelector('.fine-form')?.remove();
 if(isAdminRole) $('#fine')?.querySelector('.fine-form')?.insertAdjacentHTML('afterend','<p>Admin may fine Guard or Supervisor.</p>');

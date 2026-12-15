@@ -7,7 +7,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "reset-local-demo": "node seed-local-demo.js",
-    "test": "node --check server.js && node --check app.js && node --check login.js && node --check edit-profile.js && node --check payslips.js && node --check point-monitoring-time.js && node point-monitoring-time.test.js && node --check seed-local-demo.js && node --check seed-50-staff-2-months.js && node --check seed-payroll-demo.js && node --check start-payroll-demo.js && node --check remove-demo-data.js",
+    "test": "node --check server.js && node --check duty-scheduler-api.js && node --check duty-scheduler-ui.js && node --check app.js && node --check login.js && node --check edit-profile.js && node --check payslips.js && node --check point-monitoring-time.js && node point-monitoring-time.test.js && node duty-scheduler.test.js && node --check seed-local-demo.js && node --check seed-50-staff-2-months.js && node --check seed-payroll-demo.js && node --check start-payroll-demo.js && node --check remove-demo-data.js",
     "seed:50-demo": "node seed-50-staff-2-months.js",
     "remove:demo": "node remove-demo-data.js --confirm",
     "demo:payroll:seed": "node seed-payroll-demo.js",

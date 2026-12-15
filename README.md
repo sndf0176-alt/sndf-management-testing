@@ -12,6 +12,8 @@ SNDF Security & Staff Management System — frontend pages + Node.js/Express bac
 - `guard.html` — guard dashboard
 - `location-management.html` — location management
 - `app.js` / `server.js` — application logic and backend
+- `duty-scheduler.html`, `duty-scheduler-ui.js`, `duty-scheduler.css` — role-aware duty scheduling interface
+- `duty-scheduler-api.js` — duty schedule APIs and additive SQLite migrations
 - `style.css` — shared styling
 - `package.json` — Node.js dependencies
 - image/SVG assets — project graphics
@@ -49,3 +51,11 @@ Do not commit `.env`, database files, passwords, tokens, or other secrets.
 
 ## Hostinger
 See `HOSTINGER_DEPLOYMENT.md` for the Node.js Web App deployment steps. The app is configured to use `HOSTINGER_DATA_DIR` when provided, otherwise it stores SQLite data in the local `data/` folder.
+
+## Duty scheduling
+
+The authenticated Duty Scheduler is linked from the Admin, Field Officer, Supervisor, and Guard dashboards. Admins and Field Officers can create and manage schedules only in their permitted locations; Supervisors can view their assigned locations and update permitted duty statuses; Guards see only schedules assigned to them. Master Admin retains approval and delete controls.
+
+On startup, the server safely creates the `duty_schedules`, `reliever_assignments`, `shift_types`, `duty_status_history`, and `reliever_availability` tables and indexes. Existing staff, locations, and attendance data are not rewritten. Existing attendance records marked `Leave` are checked before assignment. Opening/closing a duty records duty timestamps only and does not create attendance.
+
+Reliever assignments support up to 31 consecutive days per submission; each date is independently validated and stored. Duty Reports export as native Excel `.xlsx` workbooks, CSV, or PDF. Railway uses the same configured persistent SQLite data directory as the rest of the application.

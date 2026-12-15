@@ -14,6 +14,7 @@ const PDFDocument = require('pdfkit');
 const webpush = require('web-push');
 const crypto = require('crypto');
 const {getLocalDate, isIsoDateOnOrAfter, parseTimeMinutes} = require('./point-monitoring-time');
+const {ensureDutySchema, installDutyRoutes} = require('./duty-scheduler-api');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -27,6 +28,7 @@ console.log(`SNDF SQLite database: ${dbPath}`);
 const db = new sqlite3.Database(dbPath);
 
 db.configure('busyTimeout', 5000);
+db.run('PRAGMA foreign_keys = ON');
 
 function loadAuthTokenSecret(){
   const configured=String(process.env.AUTH_TOKEN_SECRET||'');
@@ -808,6 +810,7 @@ function auth(req,res,next){
 function roles(...allowed){ return (req,res,next)=>allowed.includes(req.user.role) ? next() : res.status(403).json({error:`Only ${allowed.join(' or ')} can perform this action`}); }
 // END SECTION: FUNCTION roles
 
+installDutyRoutes(app, {db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml});
 
 app.get('/api/health',(req,res)=>res.json({status:'healthy',service:'SNDF backend',time:new Date().toISOString()}));
 
@@ -3345,9 +3348,15 @@ ensureMasterAdmin((masterError)=>{
         console.error('Point monitoring schema migration failed:',pointMigrationError.message);
         process.exit(1);
       }
-      app.listen(PORT,'0.0.0.0',()=>{
-        console.log(`SNDF backend running on port ${PORT}`);
-        startPointMonitoringScheduler();
+      ensureDutySchema(db,(dutyMigrationError)=>{
+        if(dutyMigrationError){
+          console.error('Duty scheduler schema migration failed:',dutyMigrationError.message);
+          process.exit(1);
+        }
+        app.listen(PORT,'0.0.0.0',()=>{
+          console.log(`SNDF backend running on port ${PORT}`);
+          startPointMonitoringScheduler();
+        });
       });
     });
   });

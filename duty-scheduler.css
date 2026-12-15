@@ -1,0 +1,45 @@
+.duty-back{margin-left:auto;color:#fff;font-size:14px;font-weight:700}
+.duty-shell{width:min(1440px,100%);margin:0 auto;padding:28px 24px 60px}
+.duty-heading,.duty-panel-title{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.duty-heading{margin-bottom:20px}
+.duty-heading h1{font-size:clamp(28px,4vw,40px);margin:5px 0}
+.duty-heading p,.duty-panel-title p{color:var(--muted);margin:5px 0}
+.duty-actions{display:flex;gap:8px;flex-wrap:wrap}
+.duty-message{display:none;margin:0 0 16px;padding:12px 15px;border-radius:8px;background:#e8f4ff;color:#113e68}
+.duty-message.error{display:block;background:#fff0ee;color:#8b2520}
+.duty-tabs{display:flex;gap:7px;overflow-x:auto;border-bottom:1px solid var(--line);margin-bottom:18px}
+.duty-tabs button{border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:14px;font-weight:600;padding:12px 14px;white-space:nowrap;border-bottom:3px solid transparent}
+.duty-tabs button.active{color:var(--blue);border-color:var(--blue)}
+.duty-panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px;box-shadow:0 6px 20px rgba(8,40,79,.06)}
+.duty-panel h2{margin:0;font-size:22px}
+.duty-form,.duty-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:18px 0;padding:16px;background:#f6faff;border:1px solid var(--line);border-radius:9px}
+.duty-form h3{grid-column:1/-1;margin:0}
+.duty-form label,.duty-filters label,.duty-report-tools label{display:flex;flex-direction:column;gap:6px;color:#42566e;font-weight:600;font-size:12px}
+.duty-form input,.duty-form select,.duty-filters input,.duty-filters select,.duty-report-tools select{width:100%;min-height:40px;border:1px solid #cbd9e8;border-radius:6px;padding:8px 10px;background:#fff;color:var(--ink);font:14px Arial,sans-serif}
+.duty-nav-link{display:block;width:100%;padding:12px 10px;color:inherit;border-radius:6px;font-size:13px;font-weight:600}
+.duty-nav-link:hover{background:#194f87}
+.duty-form-wide{grid-column:1/-1}
+.duty-form-actions{display:flex;align-items:center;gap:9px}
+.duty-filters{grid-template-columns:repeat(7,minmax(110px,1fr));align-items:end}
+.duty-table-wrap{width:100%;overflow-x:auto}
+.duty-table{width:100%;border-collapse:collapse;min-width:860px;font-size:13px}
+.duty-table th,.duty-table td{text-align:left;padding:11px 9px;border-bottom:1px solid #e8eef5;vertical-align:middle}
+.duty-table th{color:#5d7189;background:#f8fbff;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.duty-table td small{display:block;color:var(--muted);margin-top:3px}
+.duty-table .action{margin:2px 3px 2px 0}
+.duty-status{display:inline-block;padding:4px 8px;border-radius:20px;background:#edf3f9;font-size:11px;font-weight:700;white-space:nowrap}
+.duty-status.open{background:#e5f7ed;color:#14643b}.duty-status.closed{background:#e8efff;color:#294c9a}.duty-status.absent,.duty-status.cancelled{background:#fff0ee;color:#a52d25}.duty-status.replaced{background:#fff6df;color:#865d00}
+.duty-footnote{font-size:12px;color:var(--muted)}
+.duty-report-tools{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:18px 0}
+.duty-report-tools label{min-width:220px}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.calendar-cell{min-height:94px;padding:8px;border:1px solid var(--line);border-radius:7px;background:#fff;overflow:hidden}
+.calendar-cell.heading{min-height:0;border:0;background:#f6faff;color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase}
+.calendar-cell.outside{background:#f7f9fc;color:#a0a9b5}
+.calendar-cell.today{border-color:var(--blue)}
+.calendar-day{font-size:12px;font-weight:700;margin-bottom:5px}
+.calendar-duty{display:block;max-height:34px;overflow:hidden;margin:3px 0;padding:3px 5px;border-radius:4px;background:#eaf3ff;color:#174e8d;font-size:10px;line-height:1.35}
+.manager-only.hidden{display:none}
+.duty-hidden{display:none!important}
+@media(max-width:900px){.duty-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.duty-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.duty-shell{padding:18px 12px 40px}.duty-heading{align-items:flex-start;flex-direction:column}.duty-panel{padding:14px}.duty-panel-title{align-items:flex-start}.duty-form,.duty-filters{grid-template-columns:1fr}.duty-form-wide{grid-column:auto}.calendar-cell{min-height:70px;padding:5px}.calendar-duty{font-size:9px}.duty-tabs button{padding:11px 10px;font-size:12px}.duty-back{font-size:12px}}

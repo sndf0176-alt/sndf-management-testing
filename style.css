@@ -341,6 +341,18 @@ button {
   border-radius:6px;
   font-size:13px;
 }
+.sidebar a.duty-nav-link {
+  display:block;
+  width:100%;
+  padding:12px 10px;
+  color:inherit;
+  border-radius:6px;
+  font-size:13px;
+  font-weight:600;
+}
+.sidebar a.duty-nav-link:hover {
+  background:#194f87;
+}
 /* END CSS SECTION */
 .sidebar button:hover,.sidebar button.active {
   background:#194f87;
