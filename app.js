@@ -14,6 +14,7 @@ function label(r){return {master_admin:'Master Admin',admin:'Admin',field_office
 // END SECTION: FUNCTION label
 
 const isAdminRole=['admin','master_admin'].includes(role);
+let dashboardFrameResizeObserver=null;
 // =====================================================
 // SECTION: FUNCTION renderTopProfile
 // =====================================================
@@ -84,6 +85,19 @@ $('#dashboardPageFrame')?.addEventListener('load',event=>{
  let style=childDocument.getElementById('dashboard-embedded-page-style');
  if(!style){style=childDocument.createElement('style');style.id='dashboard-embedded-page-style';childDocument.head.appendChild(style);}
  style.textContent='html,body{font-family:Inter,Segoe UI,Arial,sans-serif!important}body{margin:0!important}body *{font-family:inherit!important}.appbar{display:none!important}.layout>.sidebar{display:none!important}.main{width:100%!important}';
+ dashboardFrameResizeObserver?.disconnect();
+ const resizeFrame=()=>{
+  const bodyHeight=childDocument.body?.scrollHeight||0;
+  const documentHeight=childDocument.documentElement.scrollHeight;
+  frame.style.height=`${Math.max(bodyHeight,documentHeight)}px`;
+ };
+ resizeFrame();
+ const FrameResizeObserver=frame.contentWindow.ResizeObserver;
+ if(FrameResizeObserver){
+  dashboardFrameResizeObserver=new FrameResizeObserver(resizeFrame);
+  dashboardFrameResizeObserver.observe(childDocument.body);
+  dashboardFrameResizeObserver.observe(childDocument.documentElement);
+ }
 });
 $('.mobile-toggle')?.addEventListener('click',()=>$('.sidebar')?.classList.toggle('open'));
 if(location.hash==='#point-updates')document.querySelector('[data-view="point-updates"]')?.click();
