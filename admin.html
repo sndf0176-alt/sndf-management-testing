@@ -44,7 +44,7 @@
           ◷ Daily Attendance
         </button>
         <button data-view="reliever">
-          ♻ Reliever Management
+          ◷ Shift Management
         </button>
         <button data-view="point-updates">
           📸 Point Update
@@ -487,8 +487,19 @@
         <!-- END SECTION: SECTION -->
         <section id="reliever" class="view hidden">
           <h2>
-            Reliever Management
+            Shift Management
           </h2>
+          <p class="muted-note">Daily Duty Management aur Reliever Management ab ek hi Shift Management module ke andar rahenge.</p>
+          <div class="panel" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+            <button type="button" class="action" disabled aria-disabled="true" title="Daily Duty Scheduler ka backend workflow abhi add nahi hua hai">
+              ◷ Daily Duty Management <small>(Next module)</small>
+            </button>
+            <button type="button" class="action success" aria-current="page">
+              ♻ Reliever Management
+            </button>
+            <span class="muted-note">Shift Timing Settings, Duty Calendar aur Shift Reports bhi isi module ke sub-sections honge.</span>
+          </div>
+          <h3>Reliever Management</h3>
           <div class="panel">
             <div class="stats stats-premium reliever-stats">
               <div class="stat">
@@ -572,29 +583,6 @@
               </button>
             </form>
             <!-- END SECTION: FORM -->
-          </div>
-          <div class="panel">
-            <h3>Assign Member Shift</h3>
-            <p class="muted-note">Choose a member ID and assign a permanent duty shift. The selected shift will be enforced during Check In. 8-hour locations allow Morning / Evening / Night; 12-hour locations allow Day / Night.</p>
-            <form id="shiftAssignmentForm" class="grid-form">
-              <label>Member ID<input id="shiftAssignmentStaffId" type="text" placeholder="Enter exact Staff ID" required></label>
-              <label>Shift<select id="shiftAssignmentShift" required><option value="">Select a member first</option></select></label>
-              <span id="shiftAssignmentMemberInfo" class="muted-note" aria-live="polite">Enter a Staff ID to see the member and available shifts.</span>
-              <button type="submit" class="action success">✓ Done — Assign Shift</button>
-            </form>
-            <p id="shiftAssignmentMessage" class="muted-note" aria-live="polite"></p>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Current Shift Assignments</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Role</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentRows"><tr><td colspan="8">Loading assignments…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Shift Assignment History</h3>
-            <table><thead><tr><th>Member</th><th>ID</th><th>Location</th><th>Duty</th><th>Shift</th><th>Assigned By</th><th>Assigned At</th></tr></thead>
-              <tbody id="shiftAssignmentHistoryRows"><tr><td colspan="7">Loading history…</td></tr></tbody>
-            </table>
           </div>
           <div class="panel table-wrap">
             <h3>
@@ -1442,14 +1430,13 @@
           </h2>
           <div class="panel">
             <form id="suspendForm" class="grid-form">
-              <label>Select member<select id="suspendStaff">
+              <select id="suspendStaff" required>
                 <option value="">
                   Select member
                 </option>
-              </select></label>
-              <label>Or enter Staff ID<input id="suspendStaffId" type="text" placeholder="Type exact Staff ID"></label>
-              <label>Suspension hours<input id="suspendHours" type="number" min="1" max="720" value="12" required></label>
-              <label>Reason<input id="suspendReason" placeholder="Reason" required></label>
+              </select>
+              <input id="suspendHours" type="number" min="1" max="720" value="12" required>
+              <input id="suspendReason" placeholder="Reason" required>
               <button class="action danger">
                 Suspend ID
               </button>
