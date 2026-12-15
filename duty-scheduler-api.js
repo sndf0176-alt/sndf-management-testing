@@ -3,6 +3,13 @@ const sqlite3 = require('sqlite3').verbose();
 const VALID_STATUSES = ['Scheduled', 'Open', 'Closed', 'Absent', 'Replaced', 'Cancelled'];
 const MANAGERS = ['master_admin', 'admin', 'field_officer'];
 const DUTY_ROLES = [...MANAGERS, 'supervisor', 'guard', 'officer'];
+const STANDARD_SHIFTS = [
+  { dutyHours: 8, name: 'Morning Shift', start: '06:00', end: '14:00' },
+  { dutyHours: 8, name: 'Evening Shift', start: '14:00', end: '22:00' },
+  { dutyHours: 8, name: 'Night Shift 8H', start: '22:00', end: '06:00' },
+  { dutyHours: 12, name: 'Day Shift', start: '08:00', end: '20:00' },
+  { dutyHours: 12, name: 'Night Shift', start: '20:00', end: '08:00' }
+];
 
 function buildDutyWorkbook(title, headers, rows, { makeZip, excelColumnName, excelXml }) {
   const cell = (value, column, row, style) =>
@@ -73,6 +80,23 @@ function validDate(value) {
 
 function validTime(value) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''));
+}
+
+function shiftDurationMinutes(start, end) {
+  if (!validTime(start) || !validTime(end)) return null;
+  const toMinutes = value => {
+    const [hour, minute] = value.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  const startMinutes = toMinutes(start);
+  let endMinutes = toMinutes(end);
+  if (endMinutes <= startMinutes) endMinutes += 1440;
+  return endMinutes - startMinutes;
+}
+
+function standardShiftsForDutyHours(hours) {
+  const dutyHours = Number(hours) === 8 ? 8 : 12;
+  return STANDARD_SHIFTS.filter(shift => shift.dutyHours === dutyHours);
 }
 
 function dutyWindow(date, start, end) {
@@ -219,19 +243,45 @@ async function ensureDutySchema(db, done) {
     }
     await dbRun(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_duty_schedule_regular_date
       ON duty_schedules(regular_assignment_id,schedule_date) WHERE regular_assignment_id IS NOT NULL`);
-    for (const [name, start, end] of [
-      ['Morning Shift', '06:00', '14:00'],
-      ['Evening Shift', '14:00', '22:00'],
-      ['Night Shift', '22:00', '06:00']
-    ]) await dbRun(db, 'INSERT OR IGNORE INTO shift_types(name,start_time,end_time) VALUES(?,?,?)', [name, start, end]);
-    await dbRun(db, `INSERT OR IGNORE INTO location_shift_types
-      (location_code,shift_type_id,start_time,end_time,updated_at)
-      SELECT l.code,s.id,s.start_time,s.end_time,CURRENT_TIMESTAMP
-      FROM locations l CROSS JOIN shift_types s
-      WHERE l.active=1 AND s.active=1`);
+    for (const shift of STANDARD_SHIFTS) {
+      await dbRun(db, 'INSERT OR IGNORE INTO shift_types(name,start_time,end_time) VALUES(?,?,?)',
+        [shift.name, shift.start, shift.end]);
+    }
+    const locations = await dbAll(db, 'SELECT code FROM locations WHERE active=1');
+    for (const location of locations) await seedLocationShiftDefaults(db, location.code);
     done(null);
   } catch (error) {
     done(error);
+  }
+}
+
+async function seedLocationShiftDefaults(database, locationCode) {
+  const location = await dbGet(database, 'SELECT duty_hours FROM locations WHERE code=? AND active=1', [locationCode]);
+  if (!location) return;
+  const shifts = standardShiftsForDutyHours(location.duty_hours);
+  const standardNames = STANDARD_SHIFTS.map(shift => shift.name);
+  const allowedNames = shifts.map(shift => shift.name);
+  const disallowed = standardNames.filter(name => !allowedNames.includes(name));
+  if (disallowed.length) {
+    const ids = await dbAll(database,
+      `SELECT id FROM shift_types WHERE name IN (${disallowed.map(() => '?').join(',')})`, disallowed);
+    if (ids.length) {
+      await dbRun(database, `UPDATE location_shift_types SET active=0
+        WHERE location_code=? AND shift_type_id IN (${ids.map(() => '?').join(',')})`,
+      [locationCode, ...ids.map(row => row.id)]);
+    }
+  }
+  for (const shift of shifts) {
+    const shiftType = await dbGet(database, 'SELECT id FROM shift_types WHERE name=?', [shift.name]);
+    if (!shiftType) continue;
+    await dbRun(database, `INSERT OR IGNORE INTO location_shift_types
+      (location_code,shift_type_id,start_time,end_time,updated_at) VALUES(?,?,?,?,?)`,
+    [locationCode, shiftType.id, shift.start, shift.end, new Date().toISOString()]);
+    if (shift.name === 'Night Shift' && Number(location.duty_hours) !== 8) {
+      await dbRun(database, `UPDATE location_shift_types SET start_time=?,end_time=?,updated_at=?
+        WHERE location_code=? AND shift_type_id=? AND start_time='22:00' AND end_time='06:00'`,
+      [shift.start, shift.end, new Date().toISOString(), locationCode, shiftType.id]);
+    }
   }
 }
 
@@ -263,15 +313,15 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
 
   async function allowedLocations(user) {
     if (user.role === 'master_admin' || user.role === 'admin') {
-      return dbAll(db, 'SELECT code,name FROM locations WHERE active=1 ORDER BY name');
+      return dbAll(db, 'SELECT code,name,duty_hours FROM locations WHERE active=1 ORDER BY name');
     }
     if (user.role === 'field_officer' || user.role === 'officer') {
-      return dbAll(db, `SELECT l.code,l.name FROM locations l
+      return dbAll(db, `SELECT l.code,l.name,l.duty_hours FROM locations l
         JOIN location_assignments a ON a.location_code=l.code
         WHERE a.staff_id=? AND l.active=1 ORDER BY l.name`, [user.staff_id]);
     }
     if (user.role === 'supervisor') {
-      return dbAll(db, `SELECT code,name FROM locations WHERE active=1 AND
+      return dbAll(db, `SELECT code,name,duty_hours FROM locations WHERE active=1 AND
         (code=? OR code IN (SELECT location_code FROM staff WHERE parent_id=? OR reliever_parent_id=?))
         ORDER BY name`, [user.location_code || '', user.staff_id, user.staff_id]);
     }
@@ -281,6 +331,17 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
   async function canAccessLocation(user, code) {
     const locations = await allowedLocations(user);
     return locations.some(location => location.code === code);
+  }
+
+  async function validateShiftDuration(database, locationCode, start, end) {
+    const location = await dbGet(database,
+      'SELECT duty_hours FROM locations WHERE code=? AND active=1', [locationCode]);
+    if (!location) throw Object.assign(new Error('Select an active, valid Location Code'), { status: 400 });
+    const dutyHours = Number(location.duty_hours) === 8 ? 8 : 12;
+    if (shiftDurationMinutes(start, end) !== dutyHours * 60) {
+      throw Object.assign(new Error(`Shift times must match this location's ${dutyHours}-hour duty duration`), { status: 400 });
+    }
+    return dutyHours;
   }
 
   async function canAccessSchedule(user, schedule) {
@@ -431,7 +492,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
     if (!await canAccessLocation(user, data.location_code)) {
       throw Object.assign(new Error('You are not authorized to assign this location'), { status: 403 });
     }
-    const location = await dbGet(database, 'SELECT code FROM locations WHERE code=? AND active=1', [data.location_code]);
+    const location = await dbGet(database, 'SELECT code,duty_hours FROM locations WHERE code=? AND active=1', [data.location_code]);
     if (!location) throw Object.assign(new Error('Select an active, valid Location Code'), { status: 400 });
     const shift = await dbGet(database, `SELECT st.id,st.name,lst.start_time,lst.end_time,lst.id AS location_shift_id
       FROM location_shift_types lst JOIN shift_types st ON st.id=lst.shift_type_id
@@ -439,6 +500,10 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
     [data.location_code, Number(data.shift_type_id)]);
     if (!shift || !validTime(shift.start_time) || !validTime(shift.end_time)) {
       throw Object.assign(new Error('Select a valid shift configured for this location'), { status: 400 });
+    }
+    const dutyHours = Number(location.duty_hours) === 8 ? 8 : 12;
+    if (shiftDurationMinutes(shift.start_time, shift.end_time) !== dutyHours * 60) {
+      throw Object.assign(new Error(`The shift must match this location's ${dutyHours}-hour duty duration`), { status: 400 });
     }
     data.start_time = shift.start_time;
     data.end_time = shift.end_time;
@@ -496,7 +561,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         return newStart < end && start < newEnd;
       })) throw Object.assign(new Error(`${person.name} already has an overlapping duty assignment`), { status: 409 });
     }
-    return { shift, warnings };
+    return { shift, warnings, dutyHours };
   }
 
   async function notifyStaff(staffId, title, message, type) {
@@ -608,7 +673,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         if (guard.location_code !== String(data.location_code)) {
           throw Object.assign(new Error('The Guard must be assigned to the selected location'), { status: 400 });
         }
-        const { shift } = await validateAssignment(req.user, {
+        const { shift, dutyHours } = await validateAssignment(req.user, {
           schedule_date: data.start_date,
           location_code: data.location_code,
           guard_id: data.guard_id,
@@ -619,13 +684,13 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         [guard.staff_id, data.start_date]);
         if (leave) throw Object.assign(new Error(`${guard.name} has approved leave on ${data.start_date}`), { status: 409 });
 
-        const activeAssignments = await dbAll(transactionDb, `SELECT a.start_date,lst.start_time,lst.end_time
-          FROM regular_duty_assignments a
-          JOIN location_shift_types lst ON lst.location_code=a.location_code AND lst.shift_type_id=a.shift_type_id
-          WHERE a.guard_id=? AND a.active=1`, [guard.staff_id]);
-        if (activeAssignments.some(assignment =>
-          shiftsOverlapDaily(shift.start_time, shift.end_time, assignment.start_time, assignment.end_time))) {
-          throw Object.assign(new Error(`${guard.name} already has an overlapping ongoing duty assignment`), { status: 409 });
+        if (!standardShiftsForDutyHours(dutyHours).some(standard => standard.name === shift.name)) {
+          throw Object.assign(new Error('Choose a supported Day/Night shift for the location duty duration'), { status: 400 });
+        }
+        const activeAssignment = await dbGet(transactionDb, `SELECT id FROM regular_duty_assignments
+          WHERE guard_id=? AND active=1 LIMIT 1`, [guard.staff_id]);
+        if (activeAssignment) {
+          throw Object.assign(new Error(`${guard.name} already has an ongoing duty assignment; stop it before changing shifts`), { status: 409 });
         }
 
         const futureSchedules = await dbAll(transactionDb, `SELECT schedule_date,start_time,end_time
@@ -929,6 +994,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
       const locations = locationCode ? permitted.filter(location => location.code === locationCode) : permitted;
       const codes = locations.map(location => location.code);
       if (!codes.length) return res.json([]);
+      for (const location of locations) await seedLocationShiftDefaults(db, location.code);
       const marks = codes.map(() => '?').join(',');
       res.json(await dbAll(db, `SELECT lst.id,st.id AS shift_type_id,lst.location_code,l.name AS location_name,
         st.name,lst.start_time,lst.end_time,lst.active
@@ -948,6 +1014,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
       if (!await canAccessLocation(req.user, String(locationCode))) {
         return res.status(403).json({ error: 'You are not authorized to configure this location' });
       }
+      await validateShiftDuration(db, String(locationCode), start, end);
       const result = await inTransaction(async transactionDb => {
         let shift = await dbGet(transactionDb, 'SELECT id FROM shift_types WHERE lower(trim(name))=lower(trim(?))', [String(name).trim()]);
         if (!shift) {
@@ -988,6 +1055,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
           !await canAccessLocation(req.user, String(locationCode))) {
           throw Object.assign(new Error('You are not authorized to configure this location'), { status: 403 });
         }
+        await validateShiftDuration(transactionDb, String(locationCode), start, end);
         let shiftTypeId = current.shift_type_id;
         if (String(name).trim().toLowerCase() !== current.name.toLowerCase()) {
           let otherType = await dbGet(transactionDb,
@@ -1135,4 +1203,14 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
   });
 }
 
-module.exports = { ensureDutySchema, installDutyRoutes, validDate, validTime, dutyWindow, shiftsOverlapDaily };
+module.exports = {
+  ensureDutySchema,
+  installDutyRoutes,
+  seedLocationShiftDefaults,
+  validDate,
+  validTime,
+  dutyWindow,
+  shiftsOverlapDaily,
+  shiftDurationMinutes,
+  standardShiftsForDutyHours
+};

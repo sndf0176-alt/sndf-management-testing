@@ -99,9 +99,25 @@
       `${row.name} (${row.staff_id})`, row => row.staff_id);
   }
 
+  function assignmentShifts(locationCode, rows) {
+    const location = meta.locations.find(row => row.code === locationCode);
+    const dutyHours = Number(location?.duty_hours) === 8 ? 8 : 12;
+    const names = dutyHours === 8
+      ? ['Morning Shift', 'Evening Shift', 'Night Shift 8H']
+      : ['Day Shift', 'Night Shift'];
+    return rows.filter(row => {
+      const [startHour, startMinute] = row.start_time.split(':').map(Number);
+      const [endHour, endMinute] = row.end_time.split(':').map(Number);
+      let duration = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
+      if (duration <= 0) duration += 1440;
+      return Number(row.active) === 1 && names.includes(row.name) && duration === dutyHours * 60;
+    });
+  }
+
   function fillLocationShiftSelect(form, rows) {
-    const active = rows.filter(row => Number(row.active) === 1);
-    form.elements.shift_type_id.innerHTML = optionList(active, 'Select shift', row =>
+    const active = assignmentShifts(form.elements.location_code.value, rows);
+    form.elements.shift_type_id.innerHTML = optionList(active,
+      active.length ? 'Select shift' : 'No compatible shifts configured', row =>
       `${row.name} (${row.start_time}-${row.end_time})`, row => row.shift_type_id);
     if (active[0]) {
       form.elements.shift_type_id.value = active[0].shift_type_id;

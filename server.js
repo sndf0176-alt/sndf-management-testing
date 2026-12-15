@@ -829,10 +829,30 @@ app.get('/api/staff',auth,(req,res)=>{
 app.get('/api/shift-assignment/me',auth,(req,res)=>{
   const activeReliever=Number(req.user.is_reliever)===1&&
     (!req.user.reliever_until||req.user.reliever_until>=getLocalDate(new Date()));
-  res.json({
-    assigned_shift:(activeReliever?req.user.reliever_shift:req.user.assigned_shift)||null,
-    duty_hours:Number(activeReliever?req.user.reliever_duty_hours:req.user.assigned_duty_hours)||null,
-    assigned_at:req.user.assigned_at||null
+  if(activeReliever){
+    return res.json({
+      assigned_shift:req.user.reliever_shift||null,
+      duty_hours:Number(req.user.reliever_duty_hours)||null,
+      assigned_at:req.user.assigned_at||null
+    });
+  }
+  const today=getLocalDate(new Date());
+  get(`SELECT st.name AS assigned_shift,l.duty_hours,lst.start_time,lst.end_time,a.created_at
+    FROM regular_duty_assignments a
+    JOIN shift_types st ON st.id=a.shift_type_id
+    JOIN locations l ON l.code=a.location_code
+    JOIN location_shift_types lst ON lst.location_code=a.location_code AND lst.shift_type_id=a.shift_type_id
+    WHERE a.guard_id=? AND a.location_code=? AND a.active=1 AND a.start_date<=? AND l.active=1
+    ORDER BY a.start_date DESC,a.id DESC LIMIT 1`,
+  [req.user.staff_id,req.user.location_code||'',today],(error,assignment)=>{
+    if(error)return res.status(500).json({error:error.message});
+    res.json({
+      assigned_shift:(assignment&&assignment.assigned_shift)||req.user.assigned_shift||null,
+      duty_hours:assignment?Number(assignment.duty_hours):Number(req.user.assigned_duty_hours)||null,
+      shift_start:assignment&&assignment.start_time||null,
+      shift_end:assignment&&assignment.end_time||null,
+      assigned_at:(assignment&&assignment.created_at)||req.user.assigned_at||null
+    });
   });
 });
 
@@ -861,10 +881,15 @@ app.get('/api/shift-assignments',auth,roles('admin','master_admin','field_office
   const roleParams=targetRoles.map(()=>'?').join(',');
   const scope=fieldOfficer?' AND s.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)':'';
   const today=getLocalDate(new Date());
-  const memberParams=fieldOfficer?[today,today,...targetRoles,req.user.staff_id]:[today,today,...targetRoles];
+  const memberParams=fieldOfficer?[today,today,today,...targetRoles,req.user.staff_id]:[today,today,today,...targetRoles];
   db.all(`SELECT s.id,s.role,s.name,s.staff_id,s.location_code,s.status,
     CASE WHEN s.is_reliever=1 AND (s.reliever_until IS NULL OR s.reliever_until>=?)
-      THEN s.reliever_shift ELSE s.assigned_shift END AS assigned_shift,
+      THEN s.reliever_shift ELSE COALESCE((
+        SELECT st.name FROM regular_duty_assignments ra
+        JOIN shift_types st ON st.id=ra.shift_type_id
+        WHERE ra.guard_id=s.staff_id AND ra.location_code=s.location_code AND ra.active=1 AND ra.start_date<=?
+        ORDER BY ra.start_date DESC,ra.id DESC LIMIT 1
+      ),s.assigned_shift) END AS assigned_shift,
     s.assigned_duty_hours,s.assigned_by,assigner.name AS assigned_by_name,s.assigned_at,
     CASE WHEN s.is_reliever=1 AND (s.reliever_until IS NULL OR s.reliever_until>=?)
       THEN COALESCE(s.reliever_duty_hours,12) ELSE COALESCE(l.duty_hours,12) END AS duty_hours
@@ -903,6 +928,11 @@ app.post('/api/shift-assignments',auth,roles('admin','master_admin','field_offic
       if(!isShiftAllowedForDuty(shift,dutyHours)){
         return res.status(400).json({error:`Choose a valid ${dutyHours}-hour shift: ${shiftForDutyHours(dutyHours).join(', ')}`});
       }
+      get(`SELECT id FROM regular_duty_assignments
+        WHERE guard_id=? AND active=1 AND start_date<=? LIMIT 1`,
+      [member.staff_id,getLocalDate(new Date())],(assignmentError,assignment)=>{
+        if(assignmentError)return res.status(500).json({error:assignmentError.message});
+        if(assignment)return res.status(409).json({error:'This Guard has an ongoing Duty Scheduler assignment. Stop it or change the shift in Duty Scheduler.'});
       const assignedAt=new Date().toISOString();
       db.serialize(()=>{
         db.run('BEGIN IMMEDIATE',(beginError)=>{
@@ -922,6 +952,7 @@ app.post('/api/shift-assignments',auth,roles('admin','master_admin','field_offic
                 res.json({message:'Shift assigned successfully',staff_id:member.staff_id,shift,duty_hours:dutyHours,assigned_at:assignedAt});
               });
             });
+          });
           });
         });
       });
@@ -2252,13 +2283,25 @@ app.post('/api/attendance',auth,(req,res)=>{
     if(!['admin','master_admin'].includes(req.user.role) && s.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can mark attendance only for yourself'});
     get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[s.location_code],(le,loc)=>{
     if(le)return res.status(500).json({error:le.message});
-    const dutyHours=Number(s.assigned_duty_hours)===8?8:(Number(loc?.duty_hours)===8?8:12);
     const activeReliever=Number(s.is_reliever)===1&&
       (!s.reliever_until||s.reliever_until>=getLocalDate(new Date()));
-    const shift=String((activeReliever?s.reliever_shift:s.assigned_shift)||x.shift||'');
+    get(`SELECT st.name AS assigned_shift,l.duty_hours,lst.start_time,lst.end_time
+      FROM regular_duty_assignments a
+      JOIN shift_types st ON st.id=a.shift_type_id
+      JOIN locations l ON l.code=a.location_code
+      JOIN location_shift_types lst ON lst.location_code=a.location_code AND lst.shift_type_id=a.shift_type_id
+      WHERE a.guard_id=? AND a.location_code=? AND a.active=1 AND a.start_date<=? AND l.active=1
+      ORDER BY a.start_date DESC,a.id DESC LIMIT 1`,
+    [s.staff_id,s.location_code,getLocalDate(new Date())],(assignmentError,regularAssignment)=>{
+    if(assignmentError)return res.status(500).json({error:assignmentError.message});
+    const dutyHours=Number(s.assigned_duty_hours)===8?8:(Number(loc?.duty_hours)===8?8:12);
+    const shift=String((activeReliever?s.reliever_shift:
+      (regularAssignment&&regularAssignment.assigned_shift)||s.assigned_shift)||x.shift||'');
     const effectiveDutyHours=activeReliever
       ? (Number(s.reliever_duty_hours)===8?8:12)
-      : dutyHours;
+      : regularAssignment
+        ? (Number(regularAssignment.duty_hours)===8?8:12)
+        : dutyHours;
     if(!isShiftAllowedForDuty(shift,effectiveDutyHours)) return res.status(400).json({error:`Invalid shift for ${effectiveDutyHours}-hour location. Allowed: ${shiftForDutyHours(effectiveDutyHours).join(', ')}`});
     checkGeofence(s.location_code,x.location||'',(ge,geo)=>{
     if(ge)return res.status(500).json({error:ge.message});
@@ -2267,10 +2310,13 @@ app.post('/api/attendance',auth,(req,res)=>{
     // 30-minute check-in window: normal staff cannot start a shift more than 30 minutes after shift start.
     // Admin reliever check-ins use the dedicated reliever endpoint and are exempt from this window.
     if(!['admin','master_admin'].includes(req.user.role)){
-      const schedule=SHIFT_SCHEDULES[shift];
+      const standardSchedule=SHIFT_SCHEDULES[shift];
+      const schedule=!activeReliever&&regularAssignment&&regularAssignment.assigned_shift===shift
+        ? {start:regularAssignment.start_time,end:regularAssignment.end_time}
+        : standardSchedule;
       const [sh,sm]=schedule.start.split(':').map(Number);
       const start=new Date(now); start.setHours(sh,sm,0,0);
-      if((shift==='Night Shift' && now.getHours()<8) || (shift==='Night Shift 8H' && now.getHours()<6)) start.setDate(start.getDate()-1);
+      if(schedule.end<=schedule.start && `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`<schedule.end) start.setDate(start.getDate()-1);
       const minutesLate=(now-start)/60000;
       if(minutesLate>30) return res.status(403).json({error:`Check-in closed: ${shift} check-in is allowed only within 30 minutes of ${schedule.start}.`});
       if(minutesLate < -30) return res.status(403).json({error:`Check-in opens at ${schedule.start} for ${shift}.`});
@@ -2288,6 +2334,7 @@ app.post('/api/attendance',auth,(req,res)=>{
           [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,effectiveDutyHours,time,iso,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:effectiveDutyHours,message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`});});
       });
     });
+      });
     });
     });
   });
