@@ -74,6 +74,10 @@ $('#dashboardPageFrame')?.addEventListener('load',event=>{
  const frame=event.currentTarget,childDocument=frame.contentDocument;
  if(!childDocument)return;
  const loadedUrl=new URL(childDocument.location.href);
+ if(['/admin.html','/field-officer.html','/officer.html','/supervisor.html','/guard.html'].includes(loadedUrl.pathname)){
+  window.location.replace(loadedUrl.href);
+  return;
+ }
  frame.dataset.loadedPath=loadedUrl.pathname;
  const pendingSection=frame.dataset.pendingSection;
  if(pendingSection&&loadedUrl.pathname.endsWith('/duty-scheduler.html')){
