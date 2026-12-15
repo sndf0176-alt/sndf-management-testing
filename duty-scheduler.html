@@ -28,18 +28,20 @@
 
     <section class="duty-panel" id="tab-schedules">
       <div class="duty-panel-title"><div><h2>Daily & weekly schedules</h2><p>Search by date, location, Guard, shift, or status.</p></div></div>
-      <form id="scheduleForm" class="duty-form manager-only">
-        <h3 id="scheduleFormTitle">Assign a duty</h3>
-        <input type="hidden" name="id">
-        <label>Schedule Date<input type="date" name="schedule_date" required></label>
+      <form id="guardAssignmentForm" class="duty-form manager-only">
+        <h3>Assign an ongoing Guard duty</h3>
         <label>Location<select name="location_code" required></select></label>
+        <label>Guard<select name="guard_id" required></select></label>
+        <label>Duty starts from<input type="date" name="start_date" required></label>
         <label>Shift<select name="shift_type_id" required></select></label>
         <label>Duty Start<input type="time" name="start_time" readonly required></label>
         <label>Duty End<input type="time" name="end_time" readonly required></label>
-        <div class="duty-form-wide" id="locationStaffPreview" aria-live="polite">Select a location to see its active staff.</div>
-        <label class="duty-form-wide">Remarks<input name="remarks" maxlength="2000" placeholder="Optional notes"></label>
-        <div class="duty-form-wide duty-form-actions"><button class="action primary-action" type="submit">Save schedule</button><button class="action hidden" id="cancelEdit" type="button">Cancel edit</button></div>
+        <div class="duty-form-wide">This Guard's duty repeats daily from the start date until an Admin stops the assignment. The location's configured shift times are used.</div>
+        <div class="duty-form-wide duty-form-actions"><button class="action primary-action" type="submit">Assign ongoing duty</button></div>
       </form>
+      <div class="duty-table-wrap">
+        <table class="duty-table"><thead><tr><th>Guard</th><th>Location</th><th>Shift / Duty time</th><th>Starts from</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="guardAssignmentRows"></tbody></table>
+      </div>
       <div class="duty-filters">
         <label>From<input type="date" id="filterFrom"></label>
         <label>To<input type="date" id="filterTo"></label>
@@ -49,8 +51,8 @@
         <label>Status<select id="filterStatus"><option value="">All statuses</option><option>Scheduled</option><option>Open</option><option>Closed</option><option>Absent</option><option>Replaced</option><option>Cancelled</option></select></label>
         <button type="button" class="action primary-action" id="applyFilters">Search</button>
       </div>
-      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Location staff</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
-      <p class="duty-footnote">A duty schedule applies the selected shift to all active Guards at that location. Opening or closing it does not create attendance.</p>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Guard</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
+      <p class="duty-footnote">Ongoing Guard assignments repeat daily without an end date until stopped. Reliever assignments remain date-limited. Opening or closing a duty does not create attendance.</p>
     </section>
 
     <section class="duty-panel hidden" id="tab-relievers">
