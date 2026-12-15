@@ -13,7 +13,14 @@ const bcrypt = require('bcryptjs');
 const PDFDocument = require('pdfkit');
 const webpush = require('web-push');
 const crypto = require('crypto');
-const {getLocalDate, isIsoDateOnOrAfter, parseTimeMinutes} = require('./point-monitoring-time');
+const {
+  getAttendancePolicyWindow,
+  getLocalDate,
+  getLocalTime,
+  isCheckInAllowed,
+  isIsoDateOnOrAfter,
+  parseTimeMinutes
+} = require('./point-monitoring-time');
 const {ensureDutySchema, installDutyRoutes} = require('./duty-scheduler-api');
 
 const app = express();
@@ -148,7 +155,7 @@ const columns = {
     ['reliever_until','TEXT'],['reliever_original_location_code','TEXT'],
     ['assigned_shift','TEXT'],['assigned_duty_hours','INTEGER'],['assigned_by','TEXT'],['assigned_at','TEXT']
   ],
-  attendance: [['photo','TEXT'],['location','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
+  attendance: [['photo','TEXT'],['location','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['scheduled_checkout_at','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
   fines: [], notices: [], help_requests: [], point_transfer_requests: []
 };
 
@@ -206,7 +213,7 @@ db.serialize(()=>{
 
   db.run(`CREATE TABLE IF NOT EXISTS attendance (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT,
-    location TEXT, shift TEXT, duty_hours INTEGER DEFAULT 12, check_in TEXT, check_in_at TEXT, check_out TEXT, hours_worked REAL DEFAULT 0,
+    location TEXT, shift TEXT, duty_hours INTEGER DEFAULT 12, check_in TEXT, check_in_at TEXT, check_out TEXT, scheduled_checkout_at TEXT, hours_worked REAL DEFAULT 0,
     attendance_status TEXT DEFAULT 'Present'
   )`);
   columns.attendance.forEach(([c,t])=>db.run(`ALTER TABLE attendance ADD COLUMN ${c} ${t}`,()=>{}));
@@ -1302,14 +1309,15 @@ app.post('/api/reliever-checkin',auth,roles('admin','master_admin'),(req,res)=>{
     if(err)return res.status(500).json({error:err.message});
     if(!s)return res.status(404).json({error:'Reliever Officer/Supervisor/Guard not found'});
     if(!s.is_reliever)return res.status(403).json({error:'Selected member is not marked as Reliever'});
-    const now=new Date(), date=now.toISOString().slice(0,10), time=now.toTimeString().slice(0,8), iso=now.toISOString();
+    const now=new Date(), date=getLocalDate(now), time=getLocalTime(now), iso=now.toISOString();
+    const scheduledCheckoutAt=getAttendancePolicyWindow(now,SHIFT_SCHEDULES[shift].start,SHIFT_SCHEDULES[shift].end).auto_checkout_at;
     get('SELECT id FROM attendance WHERE staff_id=? AND date=? ORDER BY id DESC LIMIT 1',[targetId,date],(ae,existing)=>{
       if(ae)return res.status(500).json({error:ae.message});
       if(existing)return res.status(409).json({error:'Reliever already has attendance today'});
       db.run('UPDATE staff SET location_code=? WHERE id=?',[location,s.id],(ue)=>{
         if(ue)return res.status(500).json({error:ue.message});
-        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,date,x.photo||'',location,shift,time,iso,'Present - Reliever Check-In'],res,row=>{
+        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [s.staff_id,s.name,date,x.photo||'',location,shift,time,iso,scheduledCheckoutAt,'Present - Reliever Check-In'],res,row=>{
             audit(req.user,'RELIEVER_CHECKIN',s.staff_id,`${shift}; location=${location}`);
             res.status(201).json({id:row.lastID,message:'Reliever check-in saved'});
           });
@@ -2259,6 +2267,33 @@ function shiftForDutyHours(hours){ return Number(hours)===8 ? ['Morning Shift','
 function isShiftAllowedForDuty(shift,hours){ return shiftForDutyHours(hours).includes(shift); }
 // END SECTION: FUNCTION isShiftAllowedForDuty
 
+function getAttendanceCheckoutDeadline(row){
+  if(row.scheduled_checkout_at && Number.isFinite(Date.parse(row.scheduled_checkout_at))){
+    return new Date(row.scheduled_checkout_at);
+  }
+  const schedule=SHIFT_SCHEDULES[row.shift];
+  if(!schedule)return null;
+  const checkInAt=row.check_in_at||`${row.date}T${row.check_in||'00:00:00'}Z`;
+  return new Date(getAttendancePolicyWindow(checkInAt,schedule.start,schedule.end).auto_checkout_at);
+}
+
+function getAttendanceCheckoutDetails(row,checkoutAt){
+  let hours=row.check_in_at
+    ? (checkoutAt-new Date(row.check_in_at))/3600000
+    : (checkoutAt-new Date(`${row.date}T${row.check_in||'00:00:00'}Z`))/3600000;
+  if(hours<0 || hours>24)return null;
+  hours=Number(hours.toFixed(2));
+  const dutyHours=Number(row.duty_hours)===8?8:12;
+  const halfDay=dutyHours===12 && hours<8;
+  return {
+    hours,
+    dutyHours,
+    halfDay,
+    status:halfDay?'Half Day - Early Leave (< 8 Hours)':'Present - Shift Completed',
+    time:getLocalTime(checkoutAt)
+  };
+}
+
 app.get('/api/attendance',auth,(req,res)=>{
   // Admins can review all attendance. Every non-admin account sees only its own
   // personal attendance here; team records are served separately by /api/team-attendance.
@@ -2307,20 +2342,18 @@ app.post('/api/attendance',auth,(req,res)=>{
     checkGeofence(s.location_code,x.location||'',(ge,geo)=>{
     if(ge)return res.status(500).json({error:ge.message});
     if(geo.configured && !geo.allowed) return res.status(403).json({error:geo.error||`You are outside ${s.location_code} geofence (${geo.distance}m / ${geo.radius}m).`});
-    const now=new Date(), date=now.toISOString().slice(0,10), time=now.toTimeString().slice(0,8), iso=now.toISOString();
-    // 30-minute check-in window: normal staff cannot start a shift more than 30 minutes after shift start.
-    // Admin reliever check-ins use the dedicated reliever endpoint and are exempt from this window.
+    const now=new Date(), date=getLocalDate(now), time=getLocalTime(now), iso=now.toISOString();
+    let scheduledCheckoutAt=null;
     if(!['admin','master_admin'].includes(req.user.role)){
       const standardSchedule=SHIFT_SCHEDULES[shift];
       const schedule=!activeReliever&&regularAssignment&&regularAssignment.assigned_shift===shift
         ? {start:regularAssignment.start_time,end:regularAssignment.end_time}
         : standardSchedule;
-      const [sh,sm]=schedule.start.split(':').map(Number);
-      const start=new Date(now); start.setHours(sh,sm,0,0);
-      if(schedule.end<=schedule.start && `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`<schedule.end) start.setDate(start.getDate()-1);
-      const minutesLate=(now-start)/60000;
-      if(minutesLate>30) return res.status(403).json({error:`Check-in closed: ${shift} check-in is allowed only within 30 minutes of ${schedule.start}.`});
-      if(minutesLate < -30) return res.status(403).json({error:`Check-in opens at ${schedule.start} for ${shift}.`});
+      const attendanceWindow=getAttendancePolicyWindow(now,schedule.start,schedule.end);
+      if(!isCheckInAllowed(now,attendanceWindow)){
+        return res.status(403).json({error:`Check-in is allowed from 15 minutes before through 30 minutes after ${schedule.start} for ${shift}.`});
+      }
+      scheduledCheckoutAt=attendanceWindow.auto_checkout_at;
     }
     // Never allow a second open shift. This also protects an overnight Night Shift.
     get('SELECT id,check_out FROM attendance WHERE staff_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1',[targetId],(ae,open)=>{
@@ -2331,8 +2364,8 @@ app.post('/api/attendance',auth,(req,res)=>{
       get('SELECT id FROM attendance WHERE staff_id=? AND date=? AND shift=? ORDER BY id DESC LIMIT 1',[targetId,date,shift],(de,existing)=>{
         if(de)return res.status(500).json({error:de.message});
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
-        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,effectiveDutyHours,time,iso,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:effectiveDutyHours,message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`});});
+        run('INSERT INTO attendance(staff_id,name,date,photo,location,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          [s.staff_id,s.name,date,x.photo||'',x.location||'',shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; location=${x.location||''}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:effectiveDutyHours,checkout_deadline:scheduledCheckoutAt,message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`});});
       });
     });
       });
@@ -2349,18 +2382,62 @@ app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
     if(row.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can check out only your own attendance'});
     if(row.check_out)return res.status(409).json({error:'Already checked out'});
     const now=new Date();
-    let hours=0;
-    if(row.check_in_at){ hours=(now-new Date(row.check_in_at))/3600000; }
-    else { const [hh,mm,ss]=String(row.check_in||'00:00:00').split(':').map(Number); const start=new Date(now); start.setHours(hh||0,mm||0,ss||0,0); hours=(now-start)/3600000; if(hours<0)hours+=24; }
-    if(hours<0 || hours>24)return res.status(409).json({error:'Invalid check-in time'});
-    hours=Number(hours.toFixed(2));
-    const dutyHours=Number(row.duty_hours)===8?8:12;
-    const halfDay=dutyHours===12 && hours<8;
-    const status=halfDay?'Half Day - Early Leave (< 8 Hours)':'Present - Shift Completed';
+    const deadline=getAttendanceCheckoutDeadline(row);
+    const autoCheckout=Boolean(deadline&&deadline<=now);
+    const checkoutAt=autoCheckout?deadline:now;
+    const details=getAttendanceCheckoutDetails(row,checkoutAt);
+    if(!details)return res.status(409).json({error:'Invalid check-in time'});
     run('UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=? WHERE id=? AND check_out IS NULL',
-      [now.toTimeString().slice(0,8),hours,status,row.id],res,()=>{audit(req.user,'ATTENDANCE_CHECKOUT',row.staff_id,`${hours} hours; duty=${dutyHours}; ${status}`);res.json({message:'Check-out saved',hours_worked:hours,duty_hours:dutyHours,attendance_status:status,half_day:halfDay});});
+      [details.time,details.hours,details.status,row.id],res,result=>{
+        if(!result.changes)return res.status(409).json({error:'Already checked out'});
+        audit(req.user,autoCheckout?'ATTENDANCE_AUTO_CHECKOUT':'ATTENDANCE_CHECKOUT',row.staff_id,`${details.hours} hours; duty=${details.dutyHours}; ${details.status}`);
+        res.json({message:autoCheckout?'Automatic check-out time applied':'Check-out saved',hours_worked:details.hours,duty_hours:details.dutyHours,attendance_status:details.status,half_day:details.halfDay,auto_checkout:autoCheckout});
+      });
   });
 });
+
+let attendanceAutoCheckoutRunning=false;
+function scanAttendanceAutoCheckout(){
+  if(attendanceAutoCheckoutRunning)return;
+  attendanceAutoCheckoutRunning=true;
+  const now=new Date();
+  db.all(`SELECT * FROM attendance WHERE check_out IS NULL AND COALESCE(check_in,'')!='Manual'
+    AND (scheduled_checkout_at IS NULL OR scheduled_checkout_at<=?)`,
+    [now.toISOString()],(queryError,rows)=>{
+      if(queryError){
+        attendanceAutoCheckoutRunning=false;
+        console.error('Attendance auto-checkout scan failed:',queryError.message);
+        return;
+      }
+      let remaining=rows.length;
+      if(!remaining){attendanceAutoCheckoutRunning=false;return;}
+      rows.forEach(row=>{
+        const deadline=getAttendanceCheckoutDeadline(row);
+        if(!deadline||deadline>now){
+          if(!deadline)console.error(`Attendance ${row.id} has no valid shift schedule for automatic check-out`);
+          if(!--remaining)attendanceAutoCheckoutRunning=false;
+          return;
+        }
+        const details=getAttendanceCheckoutDetails(row,deadline);
+        if(!details){
+          console.error(`Attendance ${row.id} has an invalid time range; automatic check-out skipped`);
+          if(!--remaining)attendanceAutoCheckoutRunning=false;
+          return;
+        }
+        db.run(`UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=?,scheduled_checkout_at=?
+          WHERE id=? AND check_out IS NULL`,
+        [details.time,details.hours,details.status,deadline.toISOString(),row.id],function(updateError){
+          if(updateError)console.error(`Attendance ${row.id} auto-checkout failed:`,updateError.message);
+          else if(this.changes){
+            audit({staff_id:'system',role:'system'},'ATTENDANCE_AUTO_CHECKOUT',row.staff_id,
+              `${details.hours} hours; duty=${details.dutyHours}; ${details.status}; deadline=${deadline.toISOString()}`);
+          }
+          if(!--remaining)attendanceAutoCheckoutRunning=false;
+        });
+      });
+    });
+}
+
 app.delete('/api/attendance/:id',auth,roles('admin','master_admin'),(req,res)=>run('DELETE FROM attendance WHERE id=?',[req.params.id],res,()=>res.json({message:'Attendance deleted'})));
 app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
   const wanted=req.query.role;
@@ -3368,6 +3445,8 @@ app.delete('/api/locations/:id', adminOnly, (req, res) => {
 function startPointMonitoringScheduler(){
   setInterval(scanPointPushDue,30000);
   setTimeout(scanPointPushDue,5000);
+  setInterval(scanAttendanceAutoCheckout,10000);
+  setTimeout(scanAttendanceAutoCheckout,5000);
   const expireRelievers=()=>expireRelieverAssignments(error=>{
     if(error)console.error('Reliever expiry failed:',error.message);
   });

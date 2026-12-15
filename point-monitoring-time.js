@@ -71,9 +71,36 @@ function getShiftWindow(nowValue, settings) {
   };
 }
 
+function getAttendancePolicyWindow(nowValue, shiftStart, shiftEnd, timeZone = 'Asia/Kolkata') {
+  const shift = getShiftWindow(nowValue, {
+    shift_start: shiftStart,
+    shift_end: shiftEnd,
+    time_zone: timeZone
+  });
+  const start = Date.parse(shift.start_at);
+  const end = Date.parse(shift.end_at);
+  return {
+    ...shift,
+    check_in_opens_at: new Date(start - 15 * 60 * 1000).toISOString(),
+    check_in_closes_at: new Date(start + 30 * 60 * 1000).toISOString(),
+    auto_checkout_at: new Date(end + 15 * 60 * 1000).toISOString()
+  };
+}
+
+function isCheckInAllowed(nowValue, attendanceWindow) {
+  const now = new Date(nowValue).getTime();
+  return now >= Date.parse(attendanceWindow.check_in_opens_at) &&
+    now <= Date.parse(attendanceWindow.check_in_closes_at);
+}
+
 function getLocalDate(nowValue, timeZone = 'Asia/Kolkata') {
   const parts = getZonedParts(new Date(nowValue), timeZone);
   return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+function getLocalTime(nowValue, timeZone = 'Asia/Kolkata') {
+  const parts = getZonedParts(new Date(nowValue), timeZone);
+  return `${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}:${String(parts.second).padStart(2, '0')}`;
 }
 
 function isIsoDateOnOrAfter(value, minimumDate) {
@@ -85,4 +112,12 @@ function isIsoDateOnOrAfter(value, minimumDate) {
   return isCalendarDate(value) && isCalendarDate(minimumDate) && value >= minimumDate;
 }
 
-module.exports = { getShiftWindow, getLocalDate, isIsoDateOnOrAfter, parseTimeMinutes };
+module.exports = {
+  getShiftWindow,
+  getAttendancePolicyWindow,
+  isCheckInAllowed,
+  getLocalDate,
+  getLocalTime,
+  isIsoDateOnOrAfter,
+  parseTimeMinutes
+};
