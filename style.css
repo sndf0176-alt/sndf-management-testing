@@ -357,6 +357,43 @@ button {
   background:#194f87;
   box-shadow:inset 3px 0 #8ec8ff;
 }
+.sidebar-nav-group {
+  position:relative;
+  margin:2px 0;
+}
+.sidebar .sidebar-nav-toggle {
+  justify-content:space-between;
+  margin:0;
+  cursor:pointer;
+}
+.sidebar-nav-chevron {
+  transition:transform .18s ease;
+}
+.sidebar-submenu {
+  display:none;
+  padding:3px 0 5px 10px;
+  border-left:1px solid rgba(185,220,255,.28);
+  margin:0 0 4px 12px;
+}
+.sidebar-nav-group:hover > .sidebar-submenu,
+.sidebar-nav-group:focus-within > .sidebar-submenu,
+.sidebar-nav-group.open > .sidebar-submenu {
+  display:block;
+}
+.sidebar-nav-group:hover > .sidebar-nav-toggle,
+.sidebar-nav-group:focus-within > .sidebar-nav-toggle,
+.sidebar-nav-group.open > .sidebar-nav-toggle {
+  background:#194f87;
+}
+.sidebar-nav-group:hover .sidebar-nav-chevron,
+.sidebar-nav-group:focus-within .sidebar-nav-chevron,
+.sidebar-nav-group.open .sidebar-nav-chevron {
+  transform:rotate(180deg);
+}
+.sidebar-submenu a.duty-nav-link {
+  padding:9px 8px;
+  font-size:12px;
+}
 /* END CSS SECTION */
 .sidebar button:hover,.sidebar button.active {
   background:#194f87;

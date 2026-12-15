@@ -43,12 +43,20 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-        <a class="duty-nav-link" href="shift-assignment.html" data-dashboard-page="shift-assignment.html">🕒 Shift Assignment</a>
-        <a class="duty-nav-link" href="duty-scheduler.html" data-dashboard-page="duty-scheduler.html">◷ Duty Scheduler</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=relievers" data-dashboard-page="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=shifts" data-dashboard-page="duty-scheduler.html?section=shifts">🕒 Shift Management</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar" data-dashboard-page="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=reports" data-dashboard-page="duty-scheduler.html?section=reports">▤ Duty Reports</a>
+        <div class="sidebar-nav-group" id="shiftNavGroup">
+          <button type="button" class="sidebar-nav-toggle" id="shiftNavToggle" aria-expanded="false" aria-controls="shiftNavSubmenu">
+            <span>🕒 Shift Assignment</span><span class="sidebar-nav-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div class="sidebar-submenu" id="shiftNavSubmenu">
+            <a class="duty-nav-link" href="shift-assignment.html" data-dashboard-page="shift-assignment.html">Assign Shift</a>
+            <a class="duty-nav-link" href="duty-scheduler.html" data-dashboard-page="duty-scheduler.html">Duty Scheduler</a>
+            <a class="duty-nav-link" href="duty-scheduler.html?section=relievers" data-dashboard-page="duty-scheduler.html?section=relievers">Reliever Management</a>
+            <a class="duty-nav-link" href="duty-scheduler.html?section=shifts" data-dashboard-page="duty-scheduler.html?section=shifts">Shift Management</a>
+            <a class="duty-nav-link" href="duty-scheduler.html?section=calendar" data-dashboard-page="duty-scheduler.html?section=calendar">Calendar</a>
+            <a class="duty-nav-link" href="duty-scheduler.html?section=reports" data-dashboard-page="duty-scheduler.html?section=reports">Reports</a>
+            <a class="duty-nav-link" href="location-management.html" data-dashboard-page="location-management.html">Location Management</a>
+          </div>
+        </div>
         <button data-view="reliever">
           ♻ Reliever Management
         </button>
@@ -87,9 +95,6 @@
         </button>
         <button data-view="reports">
           ▥ Reports & Audit
-        </button>
-        <button type="button" id="locationManagementBtn" class="location-management-btn" title="Location Management" data-dashboard-page="location-management.html">
-          📍 Location Management
         </button>
         <button data-view="profile-records">
           ♙ All Profile Records
