@@ -177,7 +177,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats')]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole){loadPayroll();loadReports();loadRelievers();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -1096,7 +1096,7 @@ $('#cancelTaskReport')?.addEventListener('click',()=>$('#taskReportPanel')?.clas
 // =====================================================
 
 async function loadRelievers(){
-  if(!isAdminRole||!$('#relieverStaff'))return;
+  if(!(isAdminRole||role==='field_officer')||!$('#relieverStaff'))return;
   try{
     const rows=await api('/relievers'); window._relievers=rows;
     const sel=$('#relieverStaff');
@@ -1110,7 +1110,11 @@ async function loadRelievers(){
     const rowMini=x=>`<tr><td>${escape(label(x.role))}</td><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td></tr>`;
     if(selectedBox)selectedBox.innerHTML=active.filter(x=>Number(x.is_reliever)===1).map(rowMini).join('')||'<tr><td colspan="4">No selected relievers.</td></tr>';
     if(unselectedBox)unselectedBox.innerHTML=active.filter(x=>Number(x.is_reliever)!==1).map(rowMini).join('')||'<tr><td colspan="4">No unselected members.</td></tr>';
-  }catch(e){console.log(e.message)}
+  }catch(e){
+    const body=$('#relieverRows');
+    if(body)body.innerHTML=`<tr><td colspan="10">${escape(e.message)}</td></tr>`;
+    console.error('Reliever list could not be loaded:',e.message);
+  }
 }
 
 // END SECTION: FUNCTION loadRelievers

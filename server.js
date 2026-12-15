@@ -882,6 +882,21 @@ function getStaffInManagerScope(staffRowId,actor,allowedRoles,cb){
   });
 }
 
+function fieldOfficerHasAssignedLocation(actor,locationCode,callback){
+  if(actor.role!=='field_officer')return callback(null,true);
+  if(!locationCode)return callback(null,false);
+  get('SELECT 1 AS allowed FROM location_assignments WHERE staff_id=? AND location_code=? LIMIT 1',
+    [actor.staff_id,locationCode],(error,row)=>callback(error,Boolean(row)));
+}
+
+function requireFieldOfficerLocation(actor,locationCode,res,next){
+  fieldOfficerHasAssignedLocation(actor,locationCode,(error,allowed)=>{
+    if(error)return res.status(500).json({error:error.message});
+    if(!allowed)return res.status(403).json({error:'This location is outside your assigned locations'});
+    next();
+  });
+}
+
 app.get('/api/shift-assignments',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   const fieldOfficer=req.user.role==='field_officer';
   const targetRoles=fieldOfficer?['supervisor','guard']:['field_officer','officer','supervisor','guard'];
@@ -1231,7 +1246,7 @@ function expireRelieverAssignments(done){
   });
 }
 
-app.post('/api/relievers/assign',auth,roles('admin','master_admin'),(req,res)=>{
+app.post('/api/relievers/assign',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   const staffId=String(req.body?.staff_id||'').trim(), location=String(req.body?.location_code||'').trim();
   const endDate=String(req.body?.end_date||'').trim();
   const dutyHours=Number(req.body?.duty_hours)===8?8:12;
@@ -1241,15 +1256,19 @@ app.post('/api/relievers/assign',auth,roles('admin','master_admin'),(req,res)=>{
   if(!isIsoDateOnOrAfter(endDate,getLocalDate(new Date())))return res.status(400).json({error:'Assignment end date must be today or a valid future date'});
   expireRelieverAssignments(expirationError=>{
    if(expirationError)return res.status(500).json({error:expirationError.message});
+   requireFieldOfficerLocation(req.user,location,res,()=>{
    get('SELECT * FROM staff WHERE staff_id=? AND role IN ("officer","supervisor","guard")',[staffId],(e,s)=>{
     if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Reliever Officer/Supervisor/Guard not found'});
     if(s.status!=='active')return res.status(400).json({error:'Only active staff can be assigned as Reliever'});
+    if(req.user.role==='field_officer'&&!['supervisor','guard'].includes(s.role))return res.status(403).json({error:'Field Officers can assign only Guards or Supervisors as Relievers'});
+    requireFieldOfficerLocation(req.user,s.location_code,res,()=>{
     const needsReturnLocation=Number(s.is_reliever)===1&&s.reliever_original_location_code==null;
     const requestedReturnLocation=String(req.body?.return_location_code||'').trim();
     if(needsReturnLocation&&!requestedReturnLocation)return res.status(400).json({error:'Select the location to restore after this existing reliever assignment'});
     const originalLocation=Number(s.is_reliever)===1
       ? (s.reliever_original_location_code??requestedReturnLocation)
       : String(s.location_code||'');
+    requireFieldOfficerLocation(req.user,originalLocation,res,()=>{
     get('SELECT code FROM locations WHERE code=? AND active=1',[location],(le,lr)=>{
       if(le)return res.status(500).json({error:le.message}); if(!lr)return res.status(400).json({error:'Invalid or inactive Location Code'});
       const saveAssignment=async()=>{
@@ -1263,23 +1282,31 @@ app.post('/api/relievers/assign',auth,roles('admin','master_admin'),(req,res)=>{
         });
       };
       if(!needsReturnLocation)return saveAssignment();
+      requireFieldOfficerLocation(req.user,requestedReturnLocation,res,()=>{
       get('SELECT code FROM locations WHERE code=? AND active=1',[requestedReturnLocation],(returnError,returnRow)=>{
         if(returnError)return res.status(500).json({error:returnError.message});
         if(!returnRow)return res.status(400).json({error:'Select a valid active return location'});
         saveAssignment();
       });
+      });
+    });
+    });
     });
   });
+   });
   });
 });
 
-// RELIEVER MANAGEMENT - Admin assigns temporary duties, changes locations and records reliever check-ins.
-app.get('/api/relievers',auth,roles('admin','master_admin'),(req,res)=>{
+// Reliever assignment is location-scoped for Field Officers; Admin retains global management.
+app.get('/api/relievers',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   expireRelieverAssignments(error=>{
     if(error)return res.status(500).json({error:error.message});
+    const fieldOfficer=req.user.role==='field_officer';
+    const locationScope=fieldOfficer?' AND location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)':'';
     all(`SELECT id,role,name,staff_id,location_code,parent_id,status,is_reliever,
       reliever_duty_hours,reliever_shift,reliever_until,reliever_original_location_code FROM staff
-      WHERE role IN ('officer','supervisor','guard') ORDER BY role,name`,[],res);
+      WHERE role IN ('officer','supervisor','guard')${locationScope} ORDER BY role,name`,
+    fieldOfficer?[req.user.staff_id]:[],res);
   });
 });
 app.put('/api/staff/:id/location',auth,roles('admin','master_admin'),(req,res)=>{

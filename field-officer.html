@@ -41,7 +41,9 @@
           ◷ Daily Attendance
         </button>
         <a class="duty-nav-link" href="duty-scheduler.html">◷ Duty Scheduler</a>
-        <a class="duty-nav-link" href="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
+        <button data-view="reliever">
+          ♻ Reliever Management
+        </button>
         <a class="duty-nav-link" href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
         <a class="duty-nav-link" href="duty-scheduler.html?section=reports">▤ Duty Reports</a>
         <button data-view="account">
@@ -453,6 +455,68 @@
         </section>
         <!-- END SECTION: SECTION -->
         <section id="my-locations" class="view hidden"><h2>📍 My Assigned Locations</h2><div class="panel"><p>Sirf wahi locations aur un locations ki Supervisor/Guard attendance yahan manage hogi jo Master Admin/Admin ne assign ki hain.</p><div id="myLocationCards" class="role-lists"></div></div></section>
+        <section id="reliever" class="view hidden">
+          <h2>Reliever Management</h2>
+          <div class="panel">
+            <div class="stats stats-premium reliever-stats">
+              <div class="stat"><small>Total Selectable</small><b id="relieverTotal">0</b></div>
+              <div class="stat"><small>Selected Reliever</small><b id="relieverSelected">0</b></div>
+              <div class="stat"><small>Unselected</small><b id="relieverUnselected">0</b></div>
+            </div>
+            <p class="muted-note">Aap sirf apni assigned locations par active Guard/Supervisor ko reliever assign kar sakte hain. Assignment end date ke baad unki purani location restore hogi.</p>
+            <form id="relieverForm" class="grid-form">
+              <label>Select Guard / Supervisor
+                <select id="relieverStaff" required><option value="">Select staff member</option></select>
+              </label>
+              <label>Or enter Employee ID
+                <input id="relieverStaffIdInput" type="text" placeholder="Type exact Employee ID">
+              </label>
+              <label>Reliever Location
+                <select id="relieverLocation" required><option value="">Select assigned location</option></select>
+              </label>
+              <label>Duty Hours
+                <select id="relieverDutyHours" required>
+                  <option value="12">12 Hours</option>
+                  <option value="8">8 Hours</option>
+                </select>
+              </label>
+              <label>Shift
+                <select id="relieverShift" required>
+                  <option value="Day Shift">Day Shift — 08:00–20:00</option>
+                  <option value="Night Shift">Night Shift — 20:00–08:00</option>
+                </select>
+              </label>
+              <label>Assignment End Date
+                <input id="relieverEndDate" type="date" required>
+              </label>
+              <label id="relieverReturnLocationField" class="hidden">Return Location
+                <select id="relieverReturnLocation"><option value="">Select assigned location</option></select>
+              </label>
+              <button type="submit" class="action success">✓ Assign Reliever</button>
+            </form>
+          </div>
+          <div class="panel table-wrap">
+            <h3>Staff in your assigned locations</h3>
+            <table>
+              <thead><tr><th>Role</th><th>Name</th><th>ID</th><th>Location</th><th>Parent</th><th>Reliever</th><th>Duty Hours</th><th>Shift</th><th>Until</th><th>Status</th></tr></thead>
+              <tbody id="relieverRows"></tbody>
+            </table>
+          </div>
+          <div class="role-lists">
+            <div class="panel role-list-panel">
+              <h3>Selected Relievers</h3>
+              <div class="table-wrap">
+                <table><thead><tr><th>Role</th><th>Name</th><th>ID</th><th>Location</th></tr></thead><tbody id="selectedRelieverRows"></tbody></table>
+              </div>
+            </div>
+            <div class="panel role-list-panel">
+              <h3>Unselected Staff</h3>
+              <div class="table-wrap">
+                <table><thead><tr><th>Role</th><th>Name</th><th>ID</th><th>Location</th></tr></thead><tbody id="unselectedRelieverRows"></tbody></table>
+              </div>
+            </div>
+          </div>
+        </section>
         <section id="team-management" class="view hidden">
           <h2>
             Officer Management
