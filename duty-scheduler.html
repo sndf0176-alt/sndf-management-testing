@@ -20,7 +20,6 @@
     <div id="dutyMessage" class="duty-message" role="status" aria-live="polite"></div>
     <nav class="duty-tabs" aria-label="Duty scheduling sections">
       <button type="button" data-tab="schedules" class="active">Duty Scheduler</button>
-      <button type="button" data-tab="relievers">Reliever Management</button>
       <button type="button" data-tab="shifts">Shift Management</button>
       <button type="button" data-tab="calendar">Duty Calendar</button>
       <button type="button" data-tab="reports">Duty Reports</button>
@@ -53,23 +52,6 @@
       </div>
       <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Guard</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
       <p class="duty-footnote">Ongoing Guard assignments repeat daily without an end date until stopped. Reliever assignments remain date-limited. Opening or closing a duty does not create attendance.</p>
-    </section>
-
-    <section class="duty-panel hidden" id="tab-relievers">
-      <div class="duty-panel-title"><div><h2>Reliever Management</h2><p>Schedule temporary replacements for one or more days.</p></div></div>
-      <form id="relieverForm" class="duty-form manager-only">
-        <label>Reliever<select name="reliever_id" required></select></label>
-        <label>Location<select name="location_code" required></select></label>
-        <label>First date<input type="date" name="start_date" required></label>
-        <label>Last date<input type="date" name="end_date" required></label>
-        <label>Replacement Guard ID<select name="replacement_guard_id"></select></label>
-        <label>Shift<select name="shift_type_id" required></select></label>
-        <label>Duty Start<input type="time" name="start_time" readonly required></label>
-        <label>Duty End<input type="time" name="end_time" readonly required></label>
-        <label class="duty-form-wide">Replacement reason<input name="replacement_reason" required maxlength="1000" placeholder="Absent, leave, unavailable, etc."></label>
-        <div class="duty-form-wide"><button class="action primary-action" type="submit">Assign reliever</button></div>
-      </form>
-      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Reliever</th><th>ID / Mobile</th><th>Availability</th><th>Location / Date</th><th>Shift / Duty time</th><th>Replacement Guard / Reason</th><th>Change availability</th></tr></thead><tbody id="relieverRows"></tbody></table></div>
     </section>
 
     <section class="duty-panel hidden" id="tab-shifts">
