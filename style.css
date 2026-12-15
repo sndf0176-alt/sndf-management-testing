@@ -16,9 +16,6 @@
   --green:#198754;
   --shadow:0 12px 30px rgba(8,40,79,.12);
 }
-.shift-assignment-shell {
-  font-size: 14px;
-}
 /* END CSS SECTION */
 * {
   box-sizing:border-box;
@@ -337,6 +334,11 @@ button {
 .sidebar {
   background:linear-gradient(#0a315f,#08284f);
   min-height:calc(100vh - 72px);
+  height:calc(100vh - 72px);
+  position:sticky;
+  top:72px;
+  align-self:start;
+  overflow-y:auto;
   padding:12px;
   color:#e6effa;
 }
