@@ -19,7 +19,9 @@
 
   const dashboardFile = user.role === 'field_officer' ? 'field-officer.html' : 'admin.html';
   $('#backDashboard').href = dashboardFile;
+  $('#shiftBackSidebar').href = dashboardFile;
   $('#shiftWelcome').textContent = `${user.name || user.role} • ${user.staff_id || ''}`;
+  $('#shiftMenuToggle').addEventListener('click', () => $('#shiftSidebar').classList.toggle('open'));
 
   async function api(path, options = {}) {
     const response = await fetch(`/api${path}`, {
@@ -109,15 +111,65 @@
     </article>`).join('') || '<div class="shift-assignment-empty">No active shift assignments.</div>';
   }
 
+  function isNightShiftName(name) {
+    return /night|evening/i.test(String(name || ''));
+  }
+
+  function renderLocationOverview(locationCode) {
+    const location = meta.locations.find(item => item.code === locationCode);
+    const guards = guardsAt(locationCode);
+    const relievers = meta.staff.filter(person => person.location_code === locationCode && Number(person.is_reliever) === 1);
+    const locationAssignments = assignments.filter(row =>
+      row.location_code === locationCode && Number(row.active) === 1);
+    const assignmentByGuard = new Map(locationAssignments.map(row => [row.guard_id, row]));
+
+    if (!locationCode) {
+      $('#selectedLocationTitle').textContent = 'Location Overview';
+      $('#selectedLocationSubtitle').textContent = 'Select a location to view the current deployment.';
+      $('#selectedLocationCode').textContent = 'No location selected';
+    } else {
+      $('#selectedLocationTitle').textContent = location?.name || locationCode;
+      $('#selectedLocationSubtitle').textContent = `${guards.length} regular Guards working at this location`;
+      $('#selectedLocationCode').textContent = locationCode;
+    }
+
+    let dayCount = 0;
+    let nightCount = 0;
+    const rows = guards.map(person => {
+      const assignment = assignmentByGuard.get(person.staff_id);
+      if (assignment) {
+        if (isNightShiftName(assignment.shift_name)) nightCount += 1;
+        else dayCount += 1;
+      }
+      return `<tr>
+        <td>${escapeHtml(person.name)}</td>
+        <td>${escapeHtml(person.staff_id)}</td>
+        <td>${assignment ? escapeHtml(assignment.shift_name) : '—'}</td>
+        <td>${assignment ? `${escapeHtml(assignment.start_time)}–${escapeHtml(assignment.end_time)}` : '—'}</td>
+        <td><span class="shift-status ${assignment ? 'assigned' : 'unassigned'}">${assignment ? 'Assigned' : 'Unassigned'}</span></td>
+      </tr>`;
+    });
+
+    $('#workingGuardCount').textContent = guards.length;
+    $('#dayShiftCount').textContent = dayCount;
+    $('#nightShiftCount').textContent = nightCount;
+    $('#locationRelieverCount').textContent = relievers.length;
+    $('#locationGuardRows').innerHTML = locationCode
+      ? (rows.join('') || '<tr><td colspan="5">No active Guards at this location</td></tr>')
+      : '<tr><td colspan="5">Select a location</td></tr>';
+  }
+
   async function loadAssignments() {
     assignments = await api('/duty/guard-assignments');
     renderAssignments();
+    renderLocationOverview($('#assignmentLocation').value);
   }
 
   $('#assignmentLocation').addEventListener('change', async event => {
     const locationCode = event.target.value;
     fillGuardIds(locationCode);
     $('#assignmentGuardId').value = '';
+    renderLocationOverview(locationCode);
     try { await loadShifts(locationCode); }
     catch (error) { showMessage(error.message, true); }
   });
@@ -172,6 +224,47 @@
       await loadAssignments();
       showMessage(result.message || 'Shift stopped.');
     } catch (error) { showMessage(error.message, true); }
+  });
+
+  function csvCell(value) {
+    const text = String(value ?? '');
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  $('#downloadLocationSheet').addEventListener('click', () => {
+    const locationCode = $('#assignmentLocation').value;
+    if (!locationCode) {
+      showMessage('Select a location before downloading the sheet.', true);
+      return;
+    }
+    const location = meta.locations.find(item => item.code === locationCode);
+    const guards = guardsAt(locationCode);
+    const locationAssignments = assignments.filter(row =>
+      row.location_code === locationCode && Number(row.active) === 1);
+    const assignmentByGuard = new Map(locationAssignments.map(row => [row.guard_id, row]));
+    const rows = [['Location', 'Location Code', 'Guard Name', 'Guard ID', 'Shift', 'Duty Time', 'Status']];
+    guards.forEach(person => {
+      const assignment = assignmentByGuard.get(person.staff_id);
+      rows.push([
+        location?.name || locationCode,
+        locationCode,
+        person.name,
+        person.staff_id,
+        assignment?.shift_name || '',
+        assignment ? `${assignment.start_time}-${assignment.end_time}` : '',
+        assignment ? 'Assigned' : 'Unassigned'
+      ]);
+    });
+    const csv = '\ufeff' + rows.map(row => row.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `SNDF-${locationCode}-shift-sheet.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+    showMessage('Location shift sheet downloaded.');
   });
 
   async function initialize() {

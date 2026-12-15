@@ -12,7 +12,17 @@
     <a class="brand" href="index.html"><img src="assets-logo.png" alt="SNDF">SNDF <small>SECURITY SERVICES</small></a>
     <a id="backDashboard" class="duty-back" href="admin.html">Back to dashboard</a>
   </header>
-  <main class="duty-shell">
+  <div class="duty-app-layout">
+    <aside class="duty-sidebar">
+      <div class="side-label">DUTY OPERATIONS</div>
+      <button type="button" data-side-tab="schedules" class="active">◷ Duty Scheduler</button>
+      <button type="button" data-side-tab="relievers">♻ Reliever Management</button>
+      <button type="button" data-side-tab="shifts">🕒 Shift Management</button>
+      <button type="button" data-side-tab="calendar">▦ Duty Calendar</button>
+      <button type="button" data-side-tab="reports">▤ Duty Reports</button>
+      <a id="dutyShiftAssignmentLink" href="shift-assignment.html">🕒 Shift Assignment</a>
+    </aside>
+    <main class="duty-shell">
     <div class="duty-heading">
       <div><span class="eyebrow">SNDF • OPERATIONS</span><h1>Duty Scheduler</h1><p id="dutyWelcome"></p></div>
       <div class="duty-actions"><button type="button" class="action" id="todayButton">Today</button><button type="button" class="action" id="weekButton">This week</button><button type="button" class="action" id="monthButton">This month</button></div>
@@ -100,7 +110,8 @@
       </div>
       <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date</th><th>Location</th><th>Guard / Reliever</th><th>Shift / Time</th><th>Status / Reason</th></tr></thead><tbody id="reportRows"></tbody></table></div>
     </section>
-  </main>
+    </main>
+  </div>
   <script src="duty-scheduler-ui.js"></script>
 </body>
 </html>

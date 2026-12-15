@@ -28,6 +28,7 @@
     officer: 'officer.html', supervisor: 'supervisor.html', guard: 'guard.html'
   }[role];
   $('#backDashboard').href = dashboardFile;
+  $('#dutyShiftAssignmentLink').href = 'shift-assignment.html';
   $('#dutyWelcome').textContent = `${user.name || role} • ${user.staff_id || ''}`;
   document.querySelectorAll('.manager-only').forEach(element => {
     if (!isManager) element.classList.add('hidden');
@@ -325,7 +326,13 @@
     button.addEventListener('click', () => {
       document.querySelectorAll('.duty-tabs button').forEach(tab => tab.classList.toggle('active', tab === button));
       document.querySelectorAll('[id^="tab-"]').forEach(tab => tab.classList.toggle('hidden', tab.id !== `tab-${button.dataset.tab}`));
+      document.querySelectorAll('.duty-sidebar button').forEach(side => side.classList.toggle('active', side.dataset.sideTab === button.dataset.tab));
       if (button.dataset.tab === 'calendar') loadCalendarMonth();
+    });
+  });
+  document.querySelectorAll('.duty-sidebar button').forEach(button => {
+    button.addEventListener('click', () => {
+      document.querySelector(`.duty-tabs button[data-tab="${CSS.escape(button.dataset.sideTab)}"]`)?.click();
     });
   });
 
