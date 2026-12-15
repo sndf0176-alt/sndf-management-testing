@@ -246,7 +246,7 @@
         <!-- LOCATION ASSIGNMENT -->
         <section class="card">
           <h2>🔐 Location Assignment</h2>
-          <p class="muted">Main Office ko chhodkar sari active locations yahan dikhenगी. Field Officer/Officer ID select karein, location ke saamne tick karein aur Assign button dabayein. Ek staff ko multiple locations assign ki ja sakti hain.</p>
+          <p class="muted"><strong>TESTING ONLY:</strong> Main Office abhi test ke liye Field Officer/Officer ko assign kiya ja sakta hai. Testing ke baad Main Office ko sirf Admin ke under rakhne ke liye yeh permission wapas restrict karein. Field Officer/Officer ID select karein, location ke saamne tick karein aur Assign dabayein. Ek staff ko multiple locations assign ki ja sakti hain.</p>
           <div class="assign-grid">
             <div>
               <div class="field"><label>Field Officer / Officer ID</label><select id="assignStaff"><option value="">Select Staff ID</option></select></div>
@@ -616,7 +616,7 @@
             console.warn('Location assignments could not be loaded:', assignmentError.message);
           }
 
-          const assignable=(locs||[]).filter(x=>x.active && String(x.name||'').trim().toLowerCase()!=='main office' && String(x.code||'').trim().toLowerCase()!=='main office');
+          const assignable=(locs||[]).filter(x=>x.active);
           list.innerHTML=assignable.map(x=>{
             const ids=(assignments||[]).filter(a=>Number(a.location_id)===Number(x.id)).map(a=>esc(a.staff_id)).join(', ')||'Unassigned';
             return `<label class="check-row"><input type="checkbox" value="${Number(x.id)}"><span><b>${esc(x.code)}</b> — ${esc(x.name)}<br><small>${esc(x.address||'')}</small><br><span class="badge">Field/Officer ID: ${ids}</span></span><span class="badge">${Number(x.duty_hours)===8?8:12}H</span></label>`;
