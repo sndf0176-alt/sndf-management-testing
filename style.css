@@ -4,6 +4,7 @@
    ===================================================== */
 /* SNDF Security Services - shared responsive stylesheet */
 :root {
+  --font-family:Inter,Segoe UI,Arial,sans-serif;
   --navy:#08284f;
   --blue:#155bb2;
   --sky:#eef7ff;
@@ -22,11 +23,18 @@
 /* END CSS SECTION */
 html {
   scroll-behavior:smooth;
+  font-family:var(--font-family)!important;
+}
+/* END CSS SECTION */
+*,
+*::before,
+*::after {
+  font-family:inherit!important;
 }
 /* END CSS SECTION */
 body {
   margin:0;
-  font-family:Inter,Segoe UI,Arial,sans-serif;
+  font-family:var(--font-family);
   color:var(--ink);
   background:#f6faff;
 }
@@ -54,7 +62,7 @@ button {
   display:flex;
   align-items:center;
   gap:8px;
-  font:bold 25px Georgia,serif;
+  font:bold 25px var(--font-family);
   letter-spacing:1px;
 }
 /* END CSS SECTION */
@@ -67,7 +75,7 @@ button {
 }
 /* END CSS SECTION */
 .brand small {
-  font:7px Arial;
+  font:7px var(--font-family);
   letter-spacing:1px;
   color:#e5bd65;
 }

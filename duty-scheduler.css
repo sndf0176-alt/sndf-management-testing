@@ -15,7 +15,7 @@
 .duty-form,.duty-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:18px 0;padding:16px;background:#f6faff;border:1px solid var(--line);border-radius:9px}
 .duty-form h3{grid-column:1/-1;margin:0}
 .duty-form label,.duty-filters label,.duty-report-tools label{display:flex;flex-direction:column;gap:6px;color:#42566e;font-weight:600;font-size:12px}
-.duty-form input,.duty-form select,.duty-filters input,.duty-filters select,.duty-report-tools select{width:100%;min-height:40px;border:1px solid #cbd9e8;border-radius:6px;padding:8px 10px;background:#fff;color:var(--ink);font:14px Arial,sans-serif}
+.duty-form input,.duty-form select,.duty-filters input,.duty-filters select,.duty-report-tools select{width:100%;min-height:40px;border:1px solid #cbd9e8;border-radius:6px;padding:8px 10px;background:#fff;color:var(--ink);font:14px var(--font-family)}
 .duty-nav-link{display:block;width:100%;padding:12px 10px;color:inherit;border-radius:6px;font-size:13px;font-weight:600}
 .duty-nav-link:hover{background:#194f87}
 .duty-form-wide{grid-column:1/-1}
