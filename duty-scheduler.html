@@ -33,10 +33,10 @@
         <input type="hidden" name="id">
         <label>Schedule Date<input type="date" name="schedule_date" required></label>
         <label>Location<select name="location_code" required></select></label>
-        <label>Guard<select name="guard_id"><option value="">Unassigned</option></select></label>
         <label>Shift<select name="shift_type_id" required></select></label>
-        <label>Duty Start<input type="time" name="start_time" required></label>
-        <label>Duty End<input type="time" name="end_time" required></label>
+        <label>Duty Start<input type="time" name="start_time" readonly required></label>
+        <label>Duty End<input type="time" name="end_time" readonly required></label>
+        <div class="duty-form-wide" id="locationStaffPreview" aria-live="polite">Select a location to see its active staff.</div>
         <label class="duty-form-wide">Remarks<input name="remarks" maxlength="2000" placeholder="Optional notes"></label>
         <div class="duty-form-wide duty-form-actions"><button class="action primary-action" type="submit">Save schedule</button><button class="action hidden" id="cancelEdit" type="button">Cancel edit</button></div>
       </form>
@@ -49,8 +49,8 @@
         <label>Status<select id="filterStatus"><option value="">All statuses</option><option>Scheduled</option><option>Open</option><option>Closed</option><option>Absent</option><option>Replaced</option><option>Cancelled</option></select></label>
         <button type="button" class="action primary-action" id="applyFilters">Search</button>
       </div>
-      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Guard</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
-      <p class="duty-footnote">Opening or closing a duty records its operational timestamps only; it does not create attendance.</p>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Location staff</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
+      <p class="duty-footnote">A duty schedule applies the selected shift to all active Guards at that location. Opening or closing it does not create attendance.</p>
     </section>
 
     <section class="duty-panel hidden" id="tab-relievers">
@@ -62,8 +62,8 @@
         <label>Last date<input type="date" name="end_date" required></label>
         <label>Replacement Guard ID<select name="replacement_guard_id"></select></label>
         <label>Shift<select name="shift_type_id" required></select></label>
-        <label>Duty Start<input type="time" name="start_time" required></label>
-        <label>Duty End<input type="time" name="end_time" required></label>
+        <label>Duty Start<input type="time" name="start_time" readonly required></label>
+        <label>Duty End<input type="time" name="end_time" readonly required></label>
         <label class="duty-form-wide">Replacement reason<input name="replacement_reason" required maxlength="1000" placeholder="Absent, leave, unavailable, etc."></label>
         <div class="duty-form-wide"><button class="action primary-action" type="submit">Assign reliever</button></div>
       </form>
@@ -71,15 +71,16 @@
     </section>
 
     <section class="duty-panel hidden" id="tab-shifts">
-      <div class="duty-panel-title"><div><h2>Shift Management</h2><p>Times use 24-hour local time. An end time at or before start time is overnight.</p></div></div>
+      <div class="duty-panel-title"><div><h2>Shift Management</h2><p>Configure shift times for a location. Every Guard assigned to that location follows its scheduled time.</p></div></div>
       <form id="shiftForm" class="duty-form shift-admin-only">
         <input type="hidden" name="id">
+        <label>Location<select name="location_code" required></select></label>
         <label>Shift name<input name="name" required maxlength="80" placeholder="e.g. Custom Shift"></label>
         <label>Start time<input type="time" name="start_time" required></label>
         <label>End time<input type="time" name="end_time" required></label>
         <div class="duty-form-actions"><button class="action primary-action" type="submit">Save shift</button><button class="action hidden" id="cancelShiftEdit" type="button">Cancel edit</button></div>
       </form>
-      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Shift</th><th>Start</th><th>End</th><th>Duration</th><th>State</th><th>Actions</th></tr></thead><tbody id="shiftRows"></tbody></table></div>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Location</th><th>Shift</th><th>Start</th><th>End</th><th>Duration</th><th>State</th><th>Actions</th></tr></thead><tbody id="shiftRows"></tbody></table></div>
     </section>
 
     <section class="duty-panel hidden" id="tab-calendar">

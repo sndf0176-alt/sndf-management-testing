@@ -14,6 +14,7 @@
   };
   const today = localDate(new Date());
   let meta = { locations: [], staff: [], shifts: [] };
+  let locationShifts = [];
   let schedules = [];
   let calendarDate = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   let selectedReport = [];
@@ -62,32 +63,67 @@
     showMessage.timer = window.setTimeout(() => { box.style.display = 'none'; }, 6000);
   }
 
-  function optionList(rows, placeholder, label) {
+  function optionList(rows, placeholder, label, valueOf = row => row.id ?? row.staff_id ?? row.code) {
     return `<option value="">${escapeHtml(placeholder)}</option>` + rows.map(row =>
-      `<option value="${escapeHtml(row.id ?? row.staff_id ?? row.code)}">${escapeHtml(label(row))}</option>`).join('');
+      `<option value="${escapeHtml(valueOf(row))}">${escapeHtml(label(row))}</option>`).join('');
   }
 
   function fillSelects() {
     const locationOptions = optionList(meta.locations, 'Select location', row => `${row.name} (${row.code})`);
-    ['#scheduleForm [name="location_code"]', '#relieverForm [name="location_code"]'].forEach(selector => {
+    ['#scheduleForm [name="location_code"]', '#relieverForm [name="location_code"]', '#shiftForm [name="location_code"]'].forEach(selector => {
       $(selector).innerHTML = locationOptions;
     });
     $('#filterLocation').innerHTML = '<option value="">All permitted locations</option>' +
       meta.locations.map(row => `<option value="${escapeHtml(row.code)}">${escapeHtml(row.name)} (${escapeHtml(row.code)})</option>`).join('');
 
-    const guards = meta.staff.filter(row => row.role === 'guard' && Number(row.is_reliever) !== 1);
     const relievers = meta.staff.filter(row => Number(row.is_reliever) === 1);
-    $('#scheduleForm [name="guard_id"]').innerHTML = optionList(guards, 'Unassigned', row => `${row.name} (${row.staff_id})`);
     $('#relieverForm [name="reliever_id"]').innerHTML = optionList(relievers, 'Select reliever', row => `${row.name} (${row.staff_id})`);
+    const guards = meta.staff.filter(row => row.role === 'guard');
     $('#relieverForm [name="replacement_guard_id"]').innerHTML = optionList(guards, 'No replacement Guard ID', row => `${row.name} (${row.staff_id})`);
     $('#filterGuard').innerHTML = '<option value="">All staff</option>' + meta.staff.map(row =>
       `<option value="${escapeHtml(row.staff_id)}">${escapeHtml(row.name)} (${escapeHtml(row.staff_id)})</option>`).join('');
-    const activeShifts = meta.shifts.filter(row => Number(row.active) === 1);
-    const shiftOptions = optionList(activeShifts, 'Select shift', row => `${row.name} (${row.start_time}-${row.end_time})`);
-    $('#scheduleForm [name="shift_type_id"]').innerHTML = shiftOptions;
-    $('#relieverForm [name="shift_type_id"]').innerHTML = shiftOptions;
-    $('#filterShift').innerHTML = '<option value="">All shifts</option>' + meta.shifts.map(row =>
-      `<option value="${row.id}">${escapeHtml(row.name)}</option>`).join('');
+    $('#scheduleForm [name="shift_type_id"]').innerHTML = '<option value="">Select location first</option>';
+    $('#relieverForm [name="shift_type_id"]').innerHTML = '<option value="">Select location first</option>';
+    renderLocationStaffPreview($('#scheduleForm [name="location_code"]').value);
+  }
+
+  function renderShiftFilters() {
+    $('#filterShift').innerHTML = '<option value="">All shifts</option>' + locationShifts.map(row =>
+      `<option value="${row.shift_type_id}">${escapeHtml(row.name)} — ${escapeHtml(row.location_code)}</option>`).join('');
+  }
+
+  function renderLocationStaffPreview(locationCode) {
+    const guards = meta.staff.filter(row => row.role === 'guard' && row.location_code === locationCode);
+    $('#locationStaffPreview').textContent = locationCode
+      ? guards.length
+        ? `${guards.length} active Guard(s) at this location: ${guards.map(person => `${person.name} (${person.staff_id})`).join(', ')}`
+        : 'No active Guards are currently assigned to this location.'
+      : 'Select a location to see its active staff.';
+  }
+
+  function fillLocationShiftSelect(form, rows) {
+    const active = rows.filter(row => Number(row.active) === 1);
+    form.elements.shift_type_id.innerHTML = optionList(active, 'Select shift', row =>
+      `${row.name} (${row.start_time}-${row.end_time})`, row => row.shift_type_id);
+    if (active[0]) {
+      form.elements.shift_type_id.value = active[0].shift_type_id;
+      setShiftTimes(form, active[0].shift_type_id);
+    } else {
+      form.elements.start_time.value = '';
+      form.elements.end_time.value = '';
+    }
+  }
+
+  async function loadLocationShifts(locationCode, form) {
+    if (!locationCode) {
+      fillLocationShiftSelect(form, []);
+      return [];
+    }
+    const rows = await api(`/duty/shifts?location_code=${encodeURIComponent(locationCode)}`);
+    locationShifts = [...locationShifts.filter(shift => shift.location_code !== locationCode), ...rows];
+    renderShiftFilters();
+    fillLocationShiftSelect(form, rows);
+    return rows;
   }
 
   function currentFilters() {
@@ -134,7 +170,7 @@
     body.innerHTML = schedules.map(row => `<tr>
       <td>${escapeHtml(row.schedule_date)}<small>${escapeHtml(row.shift_name)}</small></td>
       <td>${escapeHtml(row.location_name)}<small>${escapeHtml(row.location_code)}</small></td>
-      <td>${escapeHtml(row.guard_name || 'Unassigned')}<small>${escapeHtml(row.guard_id || '')}</small></td>
+      <td>${escapeHtml(row.guard_name || 'No active Guards')}<small>${escapeHtml(row.assigned_guard_ids || row.guard_id || '')}</small></td>
       <td>${escapeHtml(row.reliever_name || '—')}<small>${escapeHtml(row.reliever_id || '')}</small></td>
       <td>${escapeHtml(row.start_time)}–${escapeHtml(row.end_time)}
         ${row.actual_duty_start ? `<small>Actual start: ${escapeHtml(row.actual_duty_start)}</small>` : ''}
@@ -170,16 +206,17 @@
   }
 
   function renderShifts() {
-    $('#shiftRows').innerHTML = meta.shifts.map(row => {
+    $('#shiftRows').innerHTML = locationShifts.map(row => {
       const [startHour, startMinute] = row.start_time.split(':').map(Number);
       const [endHour, endMinute] = row.end_time.split(':').map(Number);
       let duration = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
       if (duration <= 0) duration += 1440;
-      return `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.start_time)}</td><td>${escapeHtml(row.end_time)}</td>
+      return `<tr><td>${escapeHtml(row.location_name)}<small>${escapeHtml(row.location_code)}</small></td>
+        <td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.start_time)}</td><td>${escapeHtml(row.end_time)}</td>
         <td>${Math.floor(duration / 60)}h ${duration % 60}m</td><td>${Number(row.active) ? 'Active' : 'Inactive'}</td>
         <td>${isShiftAdmin ? `<button class="action" data-action="edit-shift" data-id="${row.id}">Edit</button>
           <button class="action" data-action="toggle-shift" data-id="${row.id}" data-active="${Number(row.active) ? 0 : 1}">${Number(row.active) ? 'Disable' : 'Enable'}</button>` : '—'}</td></tr>`;
-    }).join('') || '<tr><td colspan="6">No shifts configured.</td></tr>';
+    }).join('') || '<tr><td colspan="7">No shifts configured.</td></tr>';
   }
 
   function renderCalendar() {
@@ -211,12 +248,19 @@
     form.reset();
     form.elements.id.value = '';
     form.elements.schedule_date.value = today;
+    if (meta.locations[0]) {
+      form.elements.location_code.value = meta.locations[0].code;
+      renderLocationStaffPreview(meta.locations[0].code);
+      fillLocationShiftSelect(form, locationShifts.filter(shift =>
+        shift.location_code === meta.locations[0].code));
+    }
     $('#scheduleFormTitle').textContent = 'Assign a duty';
     $('#cancelEdit').classList.add('hidden');
   }
 
   function setShiftTimes(form, shiftId) {
-    const shift = meta.shifts.find(row => String(row.id) === String(shiftId));
+    const shift = locationShifts.find(row => String(row.shift_type_id) === String(shiftId) &&
+      row.location_code === form.elements.location_code.value);
     if (!shift) return;
     form.elements.start_time.value = shift.start_time;
     form.elements.end_time.value = shift.end_time;
@@ -224,17 +268,20 @@
 
   async function loadMeta() {
     meta = await api('/duty/meta');
+    locationShifts = await api('/duty/shifts');
     fillSelects();
     renderShifts();
+    renderShiftFilters();
     $('#scheduleForm [name="schedule_date"]').value = today;
     $('#relieverForm [name="start_date"]').value = today;
     $('#relieverForm [name="end_date"]').value = today;
-    const firstActiveShift = meta.shifts.find(row => Number(row.active) === 1);
-    if (firstActiveShift) {
-      $('#scheduleForm [name="shift_type_id"]').value = firstActiveShift.id;
-      $('#relieverForm [name="shift_type_id"]').value = firstActiveShift.id;
-      setShiftTimes($('#scheduleForm'), firstActiveShift.id);
-      setShiftTimes($('#relieverForm'), firstActiveShift.id);
+    if (meta.locations[0]) {
+      $('#scheduleForm [name="location_code"]').value = meta.locations[0].code;
+      $('#relieverForm [name="location_code"]').value = meta.locations[0].code;
+      $('#shiftForm [name="location_code"]').value = meta.locations[0].code;
+      renderLocationStaffPreview(meta.locations[0].code);
+      fillLocationShiftSelect($('#scheduleForm'), locationShifts.filter(row => row.location_code === meta.locations[0].code));
+      fillLocationShiftSelect($('#relieverForm'), locationShifts.filter(row => row.location_code === meta.locations[0].code));
     }
     await loadSchedules();
   }
@@ -261,6 +308,15 @@
   });
   $('#previousMonth').addEventListener('click', () => { calendarDate.setMonth(calendarDate.getMonth() - 1); loadSchedules().catch(error => showMessage(error.message, true)); });
   $('#nextMonth').addEventListener('click', () => { calendarDate.setMonth(calendarDate.getMonth() + 1); loadSchedules().catch(error => showMessage(error.message, true)); });
+  $('#scheduleForm [name="location_code"]').addEventListener('change', async event => {
+    renderLocationStaffPreview(event.target.value);
+    try { await loadLocationShifts(event.target.value, $('#scheduleForm')); }
+    catch (error) { showMessage(error.message, true); }
+  });
+  $('#relieverForm [name="location_code"]').addEventListener('change', async event => {
+    try { await loadLocationShifts(event.target.value, $('#relieverForm')); }
+    catch (error) { showMessage(error.message, true); }
+  });
   $('#scheduleForm [name="shift_type_id"]').addEventListener('change', event => setShiftTimes($('#scheduleForm'), event.target.value));
   $('#relieverForm [name="shift_type_id"]').addEventListener('change', event => setShiftTimes($('#relieverForm'), event.target.value));
 
@@ -269,7 +325,6 @@
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const id = data.id; delete data.id;
-    if (!data.guard_id) delete data.guard_id;
     try {
       const result = await api(id ? `/duty/schedules/${id}` : '/duty/schedules', {
         method: id ? 'PUT' : 'POST', body: JSON.stringify(data)
@@ -283,11 +338,15 @@
   $('#cancelEdit').addEventListener('click', resetScheduleForm);
   $('#relieverForm').addEventListener('submit', async event => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
     if (!data.replacement_guard_id) delete data.replacement_guard_id;
     try {
       const result = await api('/duty/reliever-assignments', { method: 'POST', body: JSON.stringify(data) });
-      event.currentTarget.reset();
+      const locationCode = form.elements.location_code.value;
+      form.reset();
+      form.elements.location_code.value = locationCode;
+      await loadLocationShifts(locationCode, form);
       await loadSchedules();
       showMessage([`Reliever assigned to ${result.schedule_ids.length} day(s).`, ...(result.warnings || [])].join(' '));
     } catch (error) { showMessage(error.message, true); }
@@ -295,15 +354,22 @@
 
   $('#shiftForm').addEventListener('submit', async event => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
     const id = data.id; delete data.id;
     try {
       await api(id ? `/duty/shifts/${id}` : '/duty/shifts', { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) });
-      event.currentTarget.reset();
-      event.currentTarget.elements.id.value = '';
+      const locationCode = form.elements.location_code.value;
+      form.reset();
+      form.elements.location_code.value = locationCode;
+      form.elements.id.value = '';
       $('#cancelShiftEdit').classList.add('hidden');
-      meta.shifts = await api('/duty/shifts');
-      fillSelects(); renderShifts();
+      locationShifts = await api('/duty/shifts');
+      renderShiftFilters(); renderShifts();
+      await Promise.all([
+        loadLocationShifts($('#scheduleForm').elements.location_code.value, $('#scheduleForm')),
+        loadLocationShifts($('#relieverForm').elements.location_code.value, $('#relieverForm'))
+      ]);
       showMessage('Shift saved.');
     } catch (error) { showMessage(error.message, true); }
   });
@@ -322,7 +388,8 @@
         form.elements.id.value = row.id;
         form.elements.schedule_date.value = row.schedule_date;
         form.elements.location_code.value = row.location_code;
-        form.elements.guard_id.value = row.guard_id || '';
+        renderLocationStaffPreview(row.location_code);
+        fillLocationShiftSelect(form, locationShifts.filter(shift => shift.location_code === row.location_code));
         form.elements.shift_type_id.value = row.shift_type_id;
         form.elements.start_time.value = row.start_time;
         form.elements.end_time.value = row.end_time;
@@ -369,20 +436,24 @@
   $('#shiftRows').addEventListener('click', async event => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
-    const shift = meta.shifts.find(item => String(item.id) === button.dataset.id);
+    const shift = locationShifts.find(item => String(item.id) === button.dataset.id);
     if (!shift) return;
     if (button.dataset.action === 'edit-shift') {
       const form = $('#shiftForm');
-      form.elements.id.value = shift.id; form.elements.name.value = shift.name;
+      form.elements.id.value = shift.id; form.elements.location_code.value = shift.location_code; form.elements.name.value = shift.name;
       form.elements.start_time.value = shift.start_time; form.elements.end_time.value = shift.end_time;
       $('#cancelShiftEdit').classList.remove('hidden');
     } else {
       try {
         await api(`/duty/shifts/${shift.id}`, {
           method: 'PUT',
-          body: JSON.stringify({ name: shift.name, start_time: shift.start_time, end_time: shift.end_time, active: button.dataset.active === '1' })
+          body: JSON.stringify({ location_code: shift.location_code, name: shift.name, start_time: shift.start_time, end_time: shift.end_time, active: button.dataset.active === '1' })
         });
-        meta.shifts = await api('/duty/shifts'); fillSelects(); renderShifts();
+        locationShifts = await api('/duty/shifts'); renderShiftFilters(); renderShifts();
+        await Promise.all([
+          loadLocationShifts($('#scheduleForm').elements.location_code.value, $('#scheduleForm')),
+          loadLocationShifts($('#relieverForm').elements.location_code.value, $('#relieverForm'))
+        ]);
         showMessage('Shift availability updated.');
       } catch (error) { showMessage(error.message, true); }
     }

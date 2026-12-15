@@ -58,4 +58,6 @@ The authenticated Duty Scheduler is linked from the Admin, Field Officer, Superv
 
 On startup, the server safely creates the `duty_schedules`, `reliever_assignments`, `shift_types`, `duty_status_history`, and `reliever_availability` tables and indexes. Existing staff, locations, and attendance data are not rewritten. Existing attendance records marked `Leave` are checked before assignment. Opening/closing a duty records duty timestamps only and does not create attendance.
 
+Shift times are configured per location in `location_shift_types`; the same shift name can have different times at different locations. Assigning a duty uses the selected location's shift times for all active Guards at that location, without asking for an individual Guard ID.
+
 Reliever assignments support up to 31 consecutive days per submission; each date is independently validated and stored. Duty Reports export as native Excel `.xlsx` workbooks, CSV, or PDF. Railway uses the same configured persistent SQLite data directory as the rest of the application.
