@@ -298,8 +298,12 @@
   }
 
   async function loadMeta() {
-    meta = await api('/duty/meta');
-    locationShifts = await api('/duty/shifts');
+    const [nextMeta, shifts] = await Promise.all([
+      api('/duty/meta'),
+      api('/duty/shifts')
+    ]);
+    meta = nextMeta;
+    locationShifts = shifts;
     fillSelects();
     renderShifts();
     renderShiftFilters();
@@ -327,6 +331,21 @@
       document.querySelectorAll('[id^="tab-"]').forEach(tab => tab.classList.toggle('hidden', tab.id !== `tab-${button.dataset.tab}`));
       if (button.dataset.tab === 'calendar') loadCalendarMonth();
     });
+  });
+  function selectDutySection(section) {
+    const tab = document.querySelector(`.duty-tabs button[data-tab="${CSS.escape(section)}"]`);
+    if (tab && !tab.classList.contains('active')) tab.click();
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.origin !== location.origin ||
+      event.data?.type !== 'sndf-duty-section') return;
+    const section = String(event.data.section || '');
+    if (!['schedules', 'relievers', 'shifts', 'calendar', 'reports'].includes(section)) return;
+    selectDutySection(section);
+    const url = new URL(location.href);
+    if (section === 'schedules') url.searchParams.delete('section');
+    else url.searchParams.set('section', section);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
   });
 
   $('#applyFilters').addEventListener('click', () => loadSchedules().catch(error => showMessage(error.message, true)));
@@ -531,6 +550,6 @@
   $('#exportPdf').addEventListener('click', () => exportReport('pdf'));
 
   const section = new URLSearchParams(location.search).get('section');
-  if (section) document.querySelector(`.duty-tabs button[data-tab="${CSS.escape(section)}"]`)?.click();
+  if (section) selectDutySection(section);
   loadMeta().catch(error => showMessage(error.message, true));
 })();

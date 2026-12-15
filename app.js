@@ -38,7 +38,24 @@ function openDashboardPage(path,trigger){
  }
  $('.sidebar')?.classList.remove('open');
  const source=target.pathname+target.search+target.hash;
- if(frame.dataset.source!==source){frame.dataset.source=source;frame.src=source;}
+ const currentSource=frame.dataset.source;
+ if(currentSource===source)return;
+ const section=target.pathname.endsWith('/duty-scheduler.html')
+  ? (target.searchParams.get('section')||'schedules')
+  : '';
+ if(section&&currentSource&&new URL(currentSource,location.href).pathname===target.pathname){
+  frame.dataset.source=source;
+  if(frame.dataset.loadedPath===target.pathname){
+   frame.contentWindow.postMessage({type:'sndf-duty-section',section},target.origin);
+   frame.dataset.pendingSection='';
+  }else{
+   frame.dataset.pendingSection=section;
+  }
+  return;
+ }
+ frame.dataset.source=source;
+ frame.dataset.pendingSection=section;
+ frame.src=source;
 }
 window.openDashboardPage=openDashboardPage;
 $$('[data-view]').forEach((b,i)=>{b.onclick=()=>{ $$('.view').forEach(v=>v.classList.add('hidden')); $('#'+b.dataset.view)?.classList.remove('hidden');$$('.sidebar [data-view],.sidebar [data-dashboard-page],.sidebar-nav-toggle').forEach(z=>z.classList.remove('active'));b.classList.add('active');$('.sidebar')?.classList.remove('open')} ;if(i===0)b.classList.add('active')});
@@ -53,8 +70,17 @@ shiftNavToggle?.addEventListener('click',()=>{
  shiftNavToggle.setAttribute('aria-expanded',String(expanded));
 });
 $('#dashboardPageFrame')?.addEventListener('load',event=>{
- const childDocument=event.currentTarget.contentDocument;
+ const frame=event.currentTarget,childDocument=frame.contentDocument;
  if(!childDocument)return;
+ const loadedUrl=new URL(childDocument.location.href);
+ frame.dataset.loadedPath=loadedUrl.pathname;
+ const pendingSection=frame.dataset.pendingSection;
+ if(pendingSection&&loadedUrl.pathname.endsWith('/duty-scheduler.html')){
+  if(loadedUrl.searchParams.get('section')!==pendingSection){
+   frame.contentWindow.postMessage({type:'sndf-duty-section',section:pendingSection},loadedUrl.origin);
+  }
+  frame.dataset.pendingSection='';
+ }
  let style=childDocument.getElementById('dashboard-embedded-page-style');
  if(!style){style=childDocument.createElement('style');style.id='dashboard-embedded-page-style';childDocument.head.appendChild(style);}
  style.textContent='html,body{font-family:Inter,Segoe UI,Arial,sans-serif!important}body{margin:0!important}body *{font-family:inherit!important}.appbar{display:none!important}.layout>.sidebar{display:none!important}.main{width:100%!important}';
