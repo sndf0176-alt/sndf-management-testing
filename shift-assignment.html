@@ -10,21 +10,10 @@
 </head>
 <body>
   <header class="appbar">
-    <button id="shiftMenuToggle" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
     <a class="brand" href="index.html"><img src="assets-logo.png" alt="SNDF">SNDF <small>SECURITY SERVICES</small></a>
     <a id="backDashboard" class="duty-back" href="admin.html">Dashboard</a>
   </header>
-  <div class="shift-app-layout">
-    <aside class="shift-sidebar" id="shiftSidebar">
-      <div class="side-label">STAFF DUTY</div>
-      <a id="shiftBackSidebar" href="admin.html">⌂ Dashboard</a>
-      <a href="shift-assignment.html" class="active">🕒 Shift Assignment</a>
-      <a href="duty-scheduler.html">◷ Duty Scheduler</a>
-      <a href="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
-      <a href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
-      <a href="duty-scheduler.html?section=reports">▤ Duty Reports</a>
-    </aside>
-    <main class="duty-shell shift-assignment-shell">
+  <main class="duty-shell shift-assignment-shell">
       <header class="duty-heading">
         <div>
           <span class="eyebrow">SNDF • STAFF DUTY</span>
@@ -76,8 +65,7 @@
         <h2>Active shift assignments</h2>
         <div id="activeAssignments" class="shift-assignment-list" aria-live="polite"></div>
       </section>
-    </main>
-  </div>
+  </main>
   <script src="shift-assignment-ui.js"></script>
 </body>
 </html>

@@ -19,9 +19,7 @@
 
   const dashboardFile = user.role === 'field_officer' ? 'field-officer.html' : 'admin.html';
   $('#backDashboard').href = dashboardFile;
-  $('#shiftBackSidebar').href = dashboardFile;
   $('#shiftWelcome').textContent = `${user.name || user.role} • ${user.staff_id || ''}`;
-  $('#shiftMenuToggle').addEventListener('click', () => $('#shiftSidebar').classList.toggle('open'));
 
   async function api(path, options = {}) {
     const response = await fetch(`/api${path}`, {
