@@ -16,6 +16,9 @@
   --green:#198754;
   --shadow:0 12px 30px rgba(8,40,79,.12);
 }
+.shift-assignment-shell {
+  font-size: 14px;
+}
 /* END CSS SECTION */
 * {
   box-sizing:border-box;
