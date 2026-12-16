@@ -21,13 +21,13 @@
           SECURITY SERVICES
         </small>
       </a>
-      <button class="mobile-toggle">
+      <button class="mobile-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="dashboardSidebar">
         ☰
       </button>
     </header>
     <!-- END SECTION: HEADER -->
     <div class="app-layout">
-      <aside class="sidebar">
+      <aside class="sidebar" id="dashboardSidebar">
         <div class="side-label" id="dashboardRoleLabel">
           SNDF ADMIN
         </div>
@@ -536,9 +536,16 @@
               Reliever ko location aur shift par assign karein. Assignment selected end date tak active rahegi; uske baad purani location automatically restore hogi.
             </p>
             <form id="relieverForm" class="grid-form">
-             
               <label>
-                Enter Reliever Employee ID
+                Select Reliever
+                <select id="relieverStaff" required>
+                  <option value="">
+                    Select Officer / Supervisor / Guard
+                  </option>
+                </select>
+              </label>
+              <label>
+                OR Enter Reliever Employee ID
                 <input id="relieverStaffIdInput" type="text" placeholder="Type exact Employee ID">
                  </label>
               <label>

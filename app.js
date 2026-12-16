@@ -64,7 +64,7 @@ function openDashboardPage(path,trigger){
 }
 window.openDashboardPage=openDashboardPage;
 function setDashboardSidebarOpen(open){
- const sidebar=$('#dashboardSidebar'),toggle=$('.mobile-toggle');
+ const sidebar=$('#dashboardSidebar')||$('.sidebar'),toggle=$('.mobile-toggle');
  if(!sidebar||!toggle)return;
  sidebar.classList.toggle('open',open);
  toggle.setAttribute('aria-expanded',String(open));
@@ -123,10 +123,10 @@ $('#dashboardPageFrame')?.addEventListener('load',event=>{
  }
 });
 $('.mobile-toggle')?.addEventListener('click',()=>{
- setDashboardSidebarOpen(!$('#dashboardSidebar')?.classList.contains('open'));
+ setDashboardSidebarOpen(!($('#dashboardSidebar')||$('.sidebar'))?.classList.contains('open'));
 });
 document.addEventListener('click',event=>{
- const sidebar=$('#dashboardSidebar'),toggle=$('.mobile-toggle');
+ const sidebar=$('#dashboardSidebar')||$('.sidebar'),toggle=$('.mobile-toggle');
  if(sidebar?.classList.contains('open')&&!sidebar.contains(event.target)&&!toggle?.contains(event.target))setDashboardSidebarOpen(false);
 });
 document.addEventListener('keydown',event=>{

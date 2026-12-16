@@ -21,13 +21,13 @@
           SECURITY SERVICES
         </small>
       </a>
-      <button class="mobile-toggle">
+      <button class="mobile-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="dashboardSidebar">
         ☰
       </button>
     </header>
     <!-- END SECTION: HEADER -->
     <div class="app-layout">
-      <aside class="sidebar">
+      <aside class="sidebar" id="dashboardSidebar">
         <div class="side-label">
           SNDF FIELD OFFICER
         </div>
@@ -40,11 +40,12 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-       
+        <a class="duty-nav-link" href="duty-scheduler.html">◷ Duty Scheduler</a>
         <button data-view="reliever">
           ♻ Reliever Management
         </button>
-        
+        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=reports">▤ Duty Reports</a>
         <button data-view="account">
           ◉ My Account
         </button>
@@ -464,8 +465,10 @@
             </div>
             <p class="muted-note">Aap sirf apni assigned locations par active Guard/Supervisor ko reliever assign kar sakte hain. Assignment end date ke baad unki purani location restore hogi.</p>
             <form id="relieverForm" class="grid-form">
-              
-              <label> Enter Employee ID
+              <label>Select Guard / Supervisor
+                <select id="relieverStaff" required><option value="">Select staff member</option></select>
+              </label>
+              <label>Or enter Employee ID
                 <input id="relieverStaffIdInput" type="text" placeholder="Type exact Employee ID">
               </label>
               <label>Reliever Location

@@ -21,13 +21,13 @@
           SECURITY SERVICES
         </small>
       </a>
-      <button class="mobile-toggle">
+      <button class="mobile-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="dashboardSidebar">
         ☰
       </button>
     </header>
     <!-- END SECTION: HEADER -->
     <div class="app-layout">
-      <aside class="sidebar">
+      <aside class="sidebar" id="dashboardSidebar">
         <div class="side-label">
           SNDF GUARD
         </div>
@@ -40,7 +40,8 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-       
+        <a class="duty-nav-link" href="duty-scheduler.html">◷ My Duty Schedule</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
         <button data-view="point-update">
           📸 Point Update
         </button>
