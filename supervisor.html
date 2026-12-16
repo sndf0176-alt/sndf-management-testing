@@ -40,9 +40,10 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-      
+        <a class="duty-nav-link" href="duty-scheduler.html">◷ Duty Scheduler</a>
         <a class="duty-nav-link" href="duty-scheduler.html?section=relievers">♻ Reliever Management</a>
-        
+        <a class="duty-nav-link" href="duty-scheduler.html?section=calendar">▦ Duty Calendar</a>
+        <a class="duty-nav-link" href="duty-scheduler.html?section=reports">▤ Duty Reports</a>
         <button data-view="point-update">
           📸 Point Update 
         </button>
@@ -290,6 +291,13 @@
           <h2>
             Guards Attendance
           </h2>
+          <div class="panel table-wrap">
+            <h3>My Guard List — Original Guards and Temporary RELIEVERS</h3>
+            <table>
+              <thead><tr><th>Guard</th><th>Staff ID</th><th>Permanent Location</th><th>Duty Location</th><th>Assignment</th><th>Status</th></tr></thead>
+              <tbody id="teamGuardRows"><tr><td colspan="6">Loading guard list…</td></tr></tbody>
+            </table>
+          </div>
           <div class="panel">
             <div class="download-toolbar">
               <label>

@@ -213,7 +213,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -391,6 +391,93 @@ function renderStaff(list){
  const legacy=$('#staffRows');if(legacy)legacy.innerHTML='';
 }
 // END SECTION: FUNCTION renderStaff
+
+function fillGuardAssignmentOptions(list){
+  window._guardAssignmentStaff=list;
+  const guards=list.filter(person=>person.role==='guard'&&person.status==='active');
+  const supervisors=list.filter(person=>person.role==='supervisor'&&person.status==='active');
+  const guardOptions=guards.map(person=>`<option value="${escape(person.staff_id)}">${escape(person.name)} — ${escape(person.staff_id)} (${escape(person.location_code||'—')})</option>`).join('');
+  const supervisorOptions=supervisors.map(person=>`<option value="${escape(person.staff_id)}">${escape(person.name)} — ${escape(person.staff_id)} (${escape(person.location_code||'—')})</option>`).join('');
+  ['temporaryGuardId','permanentGuardId'].forEach(id=>{
+    const select=$('#'+id);if(!select)return;const selected=select.value;
+    select.innerHTML='<option value="">Select Guard</option>'+guardOptions;
+    if(guards.some(person=>person.staff_id===selected))select.value=selected;
+  });
+  ['temporarySupervisorId','permanentSupervisorId'].forEach(id=>{
+    const select=$('#'+id);if(!select)return;const selected=select.value;
+    select.innerHTML='<option value="">Select Supervisor</option>'+supervisorOptions;
+    if(supervisors.some(person=>person.staff_id===selected))select.value=selected;
+  });
+  const locationOptions=Object.values(locationConfigs||{}).filter(item=>item&&item.active!==0)
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .map(item=>`<option value="${escape(item.code)}">${escape(item.code)} — ${escape(item.name||'')}</option>`).join('');
+  ['temporaryLocationCode','permanentLocationCode'].forEach(id=>{
+    const select=$('#'+id);if(!select)return;const selected=select.value;
+    select.innerHTML='<option value="">Select Location</option>'+locationOptions;
+    if(Object.prototype.hasOwnProperty.call(locationConfigs,selected))select.value=selected;
+  });
+  const today=localDateInputValue();
+  ['temporaryTransferDate','temporaryEffectiveDate','permanentTransferDate','permanentEffectiveDate'].forEach(id=>{
+    const input=$('#'+id);if(input&&!input.value)input.value=today;
+  });
+  updateTemporaryDutyShifts();
+}
+function updateTemporaryDutyShifts(){
+  const location=$('#temporaryLocationCode')?.value;
+  const hoursSelect=$('#temporaryDutyHours'),shiftSelect=$('#temporaryDutyShift');
+  if(!hoursSelect||!shiftSelect)return;
+  const currentShift=shiftSelect.value;
+  const locationHours=Number(locationConfigs[location]?.duty_hours)===8?8:12;
+  hoursSelect.value=String(locationHours);
+  const shifts=locationHours===8
+    ? [['Morning Shift','Morning Shift'],['Evening Shift','Evening Shift'],['Night Shift 8H','Night Shift 8H']]
+    : [['Day Shift','Day Shift'],['Night Shift','Night Shift']];
+  shiftSelect.innerHTML='<option value="">Select Duty Shift</option>'+shifts.map(([value,labelText])=>`<option value="${value}">${labelText}</option>`).join('');
+  if(shifts.some(([value])=>value===currentShift))shiftSelect.value=currentShift;
+}
+[['temporarySupervisorId','temporaryLocationCode'],['permanentSupervisorId','permanentLocationCode']].forEach(([supervisorSelect,locationSelect])=>{
+  $('#'+supervisorSelect)?.addEventListener('change',event=>{
+    const supervisor=(window._guardAssignmentStaff||[]).find(person=>person.staff_id===event.target.value);
+    const location=$('#'+locationSelect);
+    if(supervisor&&location&&[...location.options].some(option=>option.value===supervisor.location_code)){
+      location.value=supervisor.location_code;
+      if(locationSelect==='temporaryLocationCode')updateTemporaryDutyShifts();
+    }
+  });
+});
+$('#temporaryLocationCode')?.addEventListener('change',updateTemporaryDutyShifts);
+
+async function loadGuardAssignmentHistory(){
+  const body=$('#guardAssignmentHistoryRows');if(!body)return;
+  try{
+    const rows=await api('/guard-assignments');
+    body.innerHTML=rows.map(item=>`<tr>
+      <td>${escape(item.assignment_type)}</td><td>${escape(item.guard_name)}<small>${escape(item.guard_id)}</small></td>
+      <td>${escape(item.from_supervisor_name)}<small>${escape(item.from_supervisor_id)} • ${escape(item.from_location_code)}</small></td>
+      <td>${escape(item.to_supervisor_name)}<small>${escape(item.to_supervisor_id)} • ${escape(item.to_location_code)}</small></td>
+      <td>${item.duty_shift?`${escape(item.duty_shift)} • ${Number(item.duty_hours)}h`:'—'}</td>
+      <td>${escape(item.transfer_date)}</td><td>${escape(item.effective_date)}</td><td>${escape(item.end_date||'—')}</td>
+      <td>${escape(item.status)}</td><td>${escape(item.created_by_name||item.created_by)}</td>
+    </tr>`).join('')||'<tr><td colspan="10">No transfer history recorded.</td></tr>';
+  }catch(error){body.innerHTML=`<tr><td colspan="10">${escape(error.message)}</td></tr>`;}
+}
+
+function submitGuardAssignment(form,type){
+  if(!form)return;
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const data=Object.fromEntries(new FormData(form).entries());
+    const message=$('#guardAssignmentMessage');
+    try{
+      const result=await api('/guard-assignments',{method:'POST',body:JSON.stringify({...data,assignment_type:type})});
+      if(message)message.textContent=`${result.message} (${result.status})`;
+      form.reset();
+      await Promise.all([loadGuardAssignmentHistory(),refresh()]);
+    }catch(error){if(message)message.textContent=error.message;else alert(error.message);}
+  });
+}
+submitGuardAssignment($('#temporaryGuardAssignmentForm'),'TEMPORARY');
+submitGuardAssignment($('#permanentGuardTransferForm'),'PERMANENT');
 
 
 // =====================================================
@@ -1356,6 +1443,14 @@ $('#relieverForm')?.addEventListener('submit',async e=>{
 async function loadTeamAttendance(){
   if(!['supervisor','officer','field_officer'].includes(role)||!$('#teamDailyRows'))return;
   try{
+    if(role==='supervisor'&&$('#teamGuardRows')){
+      const guards=await api('/my-guards');
+      $('#teamGuardRows').innerHTML=guards.map(guard=>`<tr>
+        <td>${escape(guard.name)}</td><td>${escape(guard.staff_id)}</td>
+        <td>${escape(guard.location_code||'—')}</td><td>${escape(guard.duty_location_code||guard.location_code||'—')}</td>
+        <td>${guard.assignment_tag==='RELIEVER'?'<b>RELIEVER</b>':'Permanent'}</td><td>${escape(guard.status||'active')}</td>
+      </tr>`).join('')||'<tr><td colspan="6">No active Guards or temporary RELIEVERS assigned.</td></tr>';
+    }
     const rows=await api('/team-attendance'); window._teamAttendance=rows;
     const date=$('#teamAttendanceDate')?.value||new Date().toISOString().slice(0,10);
     const month=$('#teamAttendanceMonth')?.value||date.slice(0,7);

@@ -1,0 +1,182 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const sqlite3 = require('sqlite3').verbose();
+const bcrypt = require('bcryptjs');
+
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sndf-guard-transfer-'));
+const getAvailablePort = () => new Promise((resolve, reject) => {
+  const listener = net.createServer();
+  listener.once('error', reject);
+  listener.listen(0, '127.0.0.1', () => {
+    const port = listener.address().port;
+    listener.close(error => error ? reject(error) : resolve(port));
+  });
+});
+const dateOffset = offset => {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() + offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const today = dateOffset(0);
+const yesterday = dateOffset(-1);
+const tomorrow = dateOffset(1);
+const dbRun = (db, sql, args = []) => new Promise((resolve, reject) => {
+  db.run(sql, args, function(error) { error ? reject(error) : resolve(this); });
+});
+
+async function main() {
+  const port = await getAvailablePort();
+  const server = spawn(process.execPath, ['server.js'], {
+    cwd: __dirname,
+    env: {
+      ...process.env,
+      DB_DIR: base,
+      PORT: String(port),
+      NODE_ENV: 'development',
+      ADMIN_PASSWORD: 'Test-Admin-Password-123!'
+    },
+    stdio: 'ignore'
+  });
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) {
+          ready = true;
+          break;
+        }
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    assert.equal(ready, true, 'isolated backend starts');
+
+    const db = new sqlite3.Database(path.join(base, 'sndf.db'));
+    const password = await bcrypt.hash('test-password-123', 10);
+    await dbRun(db, `INSERT INTO locations(code,name,address,latitude,longitude,radius_meters,duty_hours)
+      VALUES('LOC-A','Location A','',0,0,1000,12),('LOC-B','Location B','',0,0,1000,12),('LOC-C','Location C','',0,0,1000,12)`);
+    for (const [role, id, location, parent] of [
+      ['supervisor', 'SUP-A', 'LOC-A', 'FO-TEST'],
+      ['supervisor', 'SUP-B', 'LOC-B', 'FO-TEST'],
+      ['supervisor', 'SUP-C', 'LOC-C', 'FO-TEST'],
+      ['guard', 'G-TEST', 'LOC-A', 'SUP-A']
+    ]) {
+      await dbRun(db, `INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,status)
+        VALUES(?,?,?,?,?,?,?,?,?)`, [role, id, id, password, role, 0, location, parent, 'active']);
+    }
+    await dbRun(db, `INSERT INTO attendance(staff_id,name,date,location,duty_location_code,shift,attendance_status)
+      VALUES('G-TEST','G-TEST',?,'legacy location',NULL,'Day Shift','Present')`, [yesterday]);
+    db.close();
+
+    async function request(route, token, method = 'GET', body) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {})
+      });
+      const data = await response.json();
+      return { status: response.status, data };
+    }
+    async function login(id, role, secret = 'test-password-123') {
+      const result = await request('/api/login', null, 'POST', { staff_id: id, role, password: secret });
+      assert.equal(result.status, 200, `login for ${id}`);
+      return result.data.token;
+    }
+
+    const admin = await login('adi123', 'master_admin', 'Test-Admin-Password-123!');
+    const supervisorA = await login('SUP-A', 'supervisor');
+    const supervisorB = await login('SUP-B', 'supervisor');
+    const supervisorC = await login('SUP-C', 'supervisor');
+    const guard = await login('G-TEST', 'guard');
+    const temporary = {
+      assignment_type: 'TEMPORARY',
+      guard_id: 'G-TEST',
+      to_supervisor_id: 'SUP-B',
+      to_location_code: 'LOC-B',
+      duty_hours: 12,
+      duty_shift: 'Day Shift',
+      transfer_date: today,
+      effective_date: today,
+      end_date: today
+    };
+    const created = await request('/api/guard-assignments', admin, 'POST', temporary);
+    assert.equal(created.status, 201);
+    const temporaryShift = await request('/api/shift-assignment/me', guard);
+    assert.equal(temporaryShift.data.assigned_shift, 'Day Shift');
+    assert.equal(temporaryShift.data.duty_hours, 12);
+
+    const staffBefore = (await request('/api/staff', admin)).data;
+    const guardBefore = staffBefore.find(person => person.staff_id === 'G-TEST');
+    assert.equal(guardBefore.parent_id, 'SUP-A');
+    assert.equal(guardBefore.location_code, 'LOC-A');
+    const [originalGuards, temporaryGuards] = await Promise.all([
+      request('/api/my-guards', supervisorA),
+      request('/api/my-guards', supervisorB)
+    ]);
+    assert.equal((await request('/api/guard-assignments', supervisorA)).status, 403);
+    assert.equal((await request('/api/guard-assignments', supervisorB, 'POST', temporary)).status, 403);
+    assert.ok(originalGuards.data.some(person => person.staff_id === 'G-TEST'));
+    assert.ok(temporaryGuards.data.some(person =>
+      person.staff_id === 'G-TEST' && person.assignment_tag === 'RELIEVER' && person.duty_location_code === 'LOC-B'));
+    assert.equal((await request('/api/guard-assignments', admin, 'POST', temporary)).status, 409);
+
+    assert.equal((await request('/api/attendance/manual', admin, 'POST', { staff_id: 'G-TEST', date: today })).status, 201);
+    const temporaryAttendance = await request('/api/team-attendance', supervisorB);
+    assert.ok(temporaryAttendance.data.some(row =>
+      row.staff_id === 'G-TEST' && row.date === today && row.staff_location_code === 'LOC-B'));
+
+    const futureTransfer = await request('/api/guard-assignments', admin, 'POST', {
+      assignment_type: 'PERMANENT',
+      guard_id: 'G-TEST',
+      to_supervisor_id: 'SUP-C',
+      to_location_code: 'LOC-C',
+      transfer_date: today,
+      effective_date: tomorrow
+    });
+    assert.equal(futureTransfer.status, 201);
+    assert.equal(futureTransfer.data.status, 'PENDING');
+    assert.equal((await request('/api/staff', admin)).data.find(person => person.staff_id === 'G-TEST').parent_id, 'SUP-A');
+
+    const dueDb = new sqlite3.Database(path.join(base, 'sndf.db'));
+    await dbRun(dueDb, `UPDATE guard_assignment_history SET effective_date=?,transfer_date=?
+      WHERE assignment_type='PERMANENT' AND guard_id='G-TEST'`, [today, today]);
+    dueDb.close();
+    const guardAfter = (await request('/api/staff', admin)).data.find(person => person.staff_id === 'G-TEST');
+    assert.equal(guardAfter.parent_id, 'SUP-C');
+    assert.equal(guardAfter.location_code, 'LOC-C');
+
+    const [oldAttendance, newAttendance, history] = await Promise.all([
+      request('/api/team-attendance', supervisorA),
+      request('/api/team-attendance', supervisorC),
+      request('/api/guard-assignments', admin)
+    ]);
+    assert.ok(oldAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === yesterday));
+    assert.ok(!oldAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === today));
+    assert.ok(newAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === today));
+    assert.ok(!newAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === yesterday));
+    assert.equal(history.data.length, 2);
+    const expireDb = new sqlite3.Database(path.join(base, 'sndf.db'));
+    await dbRun(expireDb, `UPDATE guard_assignment_history SET end_date=?
+      WHERE assignment_type='TEMPORARY' AND guard_id='G-TEST'`, [yesterday]);
+    expireDb.close();
+    const expiredTemporaryList = await request('/api/my-guards', supervisorB);
+    assert.ok(!expiredTemporaryList.data.some(person => person.staff_id === 'G-TEST'));
+    console.log('Guard assignment integration tests passed.');
+  } finally {
+    if (server.exitCode === null && server.signalCode === null) {
+      const exited = new Promise(resolve => server.once('exit', resolve));
+      server.kill();
+      await exited;
+    }
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

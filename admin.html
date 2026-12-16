@@ -426,7 +426,7 @@
               </button>
             </div>
             <p class="muted-note">
-              Name and ID ke saath 1–31 date columns.
+              Name, ID aur Location left side par; dates columns mein. Daily sheet mein selected date aur monthly sheet mein poore month ke dates.
               <b>
                 P
               </b>
@@ -434,7 +434,7 @@
               <b>
                 A
               </b>
-              = Absent. Last column mein P Count.
+              = Absent. Duty Count mein completed duty days (Half Day = 0.5), aur Shift Count mein completed shifts.
             </p>
           </div>
           <div class="panel table-wrap attendance-matrix-wrap">
@@ -1210,6 +1210,40 @@
               </button>
             </form>
             <!-- END SECTION: FORM -->
+          </div>
+          <div class="panel">
+            <h3>Dual Supervisor Visibility & Guard Transfers</h3>
+            <p class="muted-note">Temporary Duty से Guard का permanent Parent/Location नहीं बदलेगा। Permanent Transfer की future Effective Date होने पर बदलाव उस तारीख पर लागू होगा।</p>
+            <form id="temporaryGuardAssignmentForm" class="grid-form">
+              <strong>Temporary Duty</strong>
+              <select name="guard_id" id="temporaryGuardId" required><option value="">Select Guard</option></select>
+              <select name="to_supervisor_id" id="temporarySupervisorId" required><option value="">Temporary Supervisor</option></select>
+              <select name="to_location_code" id="temporaryLocationCode" required><option value="">Duty Location</option></select>
+              <select name="duty_hours" id="temporaryDutyHours" required><option value="12">12 Hours</option><option value="8">8 Hours</option></select>
+              <select name="duty_shift" id="temporaryDutyShift" required><option value="">Select Duty Shift</option></select>
+              <label>Transfer Date<input type="date" name="transfer_date" id="temporaryTransferDate" required></label>
+              <label>Effective Date<input type="date" name="effective_date" id="temporaryEffectiveDate" required></label>
+              <label>End Date<input type="date" name="end_date" id="temporaryEndDate" required></label>
+              <button class="action primary-action" type="submit">Assign Temporary Duty</button>
+            </form>
+            <hr>
+            <form id="permanentGuardTransferForm" class="grid-form">
+              <strong>Permanent Transfer</strong>
+              <select name="guard_id" id="permanentGuardId" required><option value="">Select Guard</option></select>
+              <select name="to_supervisor_id" id="permanentSupervisorId" required><option value="">New Supervisor</option></select>
+              <select name="to_location_code" id="permanentLocationCode" required><option value="">New Permanent Location</option></select>
+              <label>Transfer Date<input type="date" name="transfer_date" id="permanentTransferDate" required></label>
+              <label>Effective Date<input type="date" name="effective_date" id="permanentEffectiveDate" required></label>
+              <button class="action primary-action" type="submit">Transfer Permanently</button>
+            </form>
+            <div id="guardAssignmentMessage" class="status" role="status"></div>
+          </div>
+          <div class="panel table-wrap">
+            <h3>Complete Guard Transfer History — Admin / Master Admin</h3>
+            <table>
+              <thead><tr><th>Type</th><th>Guard</th><th>From Supervisor / Location</th><th>To Supervisor / Location</th><th>Duty</th><th>Transfer Date</th><th>Effective Date</th><th>End Date</th><th>Status</th><th>Created By</th></tr></thead>
+              <tbody id="guardAssignmentHistoryRows"><tr><td colspan="10">Loading history…</td></tr></tbody>
+            </table>
           </div>
           <div class="panel">
             <div class="filter-row">
