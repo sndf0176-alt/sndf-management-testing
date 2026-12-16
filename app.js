@@ -15,6 +15,10 @@ function label(r){return {master_admin:'Master Admin',admin:'Admin',field_office
 
 const isAdminRole=['admin','master_admin'].includes(role);
 let dashboardFrameResizeObserver=null;
+if(!isAdminRole){
+  document.querySelector('[data-view="notifications"]')?.remove();
+  $('#notifications')?.remove();
+}
 // =====================================================
 // SECTION: FUNCTION renderTopProfile
 // =====================================================
@@ -114,7 +118,8 @@ async function api(path,opt={}
 // =====================================================
 // SECTION: FUNCTION msg
 // =====================================================
-function msg(t){const x=$('#status');if(x){x.textContent=t;x.style.display='block';setTimeout(()=>x.style.display='none',2500)}}
+let statusMessageTimer;
+function msg(t,type='success'){const x=$('#status');if(x){x.textContent=t;x.classList.toggle('status-error',type==='error');x.style.display='block';clearTimeout(statusMessageTimer);statusMessageTimer=setTimeout(()=>x.style.display='none',3500)}}
 // END SECTION: FUNCTION msg
 
 function escape(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
@@ -132,6 +137,9 @@ let staff=[];
 async function loadPremiumDashboard(stats){
   try{
     const set=(id,v)=>{const x=$('#'+id);if(x)x.textContent=v??0};
+    const reportDate=stats.report_date||$('#dashboardDateFilter')?.value||localDateInputValue();
+    const presentLabel=$('#dashboardPresentLabel');
+    if(presentLabel)presentLabel.textContent=reportDate===localDateInputValue()?`Present Today (${reportDate})`:`Present on ${reportDate}`;
     set('premiumTotalGuards',stats.total_guards);
     set('premiumOnDuty',stats.on_duty);
     set('premiumAbsent',stats.absent_guards);
@@ -178,10 +186,10 @@ async function loadPremiumDashboard(stats){
 
 // =====================================================
 
-async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats')]);staff=s;
+async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -635,25 +643,25 @@ async function loadProfile(){
 // =====================================================
 // SECTION: FUNCTION loadNotices
 // =====================================================
-async function loadNotices(){const b=$('#noticeRows');if(!b)return;try{const rows=await api('/notices');const mine=rows.filter(n=>n.to_role===role||n.to_role==='all'||n.from_role===role);b.innerHTML=mine.map(n=>`<div class="notice-item"><b>${label(n.from_role)} → ${label(n.to_role)}</b><p>${escape(n.message)}</p><small>${new Date(n.created_at).toLocaleString()}</small></div>`).join('')||'<p>No notices.</p>'}catch(e){}}
+async function loadNotices(){const b=$('#noticeRows');if(!b)return;try{const rows=await api('/notices');const mine=rows.filter(n=>n.to_role===role||n.to_role==='all'||n.from_role===role);b.innerHTML=mine.map(n=>`<div class="notice-item"><b>${label(n.from_role)} → ${escape(n.to_role)}</b><p>${escape(n.message)}</p><small>${new Date(n.created_at).toLocaleString()}</small></div>`).join('')||'<p>No notices.</p>'}catch(e){b.innerHTML=`<p class="muted-note">${escape(e.message)}</p>`}}
 // END SECTION: FUNCTION loadNotices
 
 // =====================================================
 // SECTION: FUNCTION loadHelp
 // =====================================================
-async function loadHelp(){const b=$('#helpRows');if(!b)return;try{const rows=await api('/help');b.innerHTML=rows.map(n=>`<div class="notice-item"><b>${label(n.from_role)}</b><p>${escape(n.message)}</p><small>${new Date(n.created_at).toLocaleString()}</small></div>`).join('')||'<p>No help records.</p>'}catch(e){}}
+async function loadHelp(){const b=$('#helpRows');if(!b)return;try{const rows=await api('/help');b.innerHTML=rows.map(n=>`<div class="notice-item"><b>${escape(label(n.from_role))} • ID: ${escape(n.from_id||'—')}</b><p>${escape(n.message)}</p><small>${new Date(n.created_at).toLocaleString()}</small>${n.response?`<p class="help-response"><b>Admin reply:</b> ${escape(n.response)}</p>`:''}${isAdminRole?`<form class="help-reply-form" data-help-reply="${n.id}"><textarea name="response" placeholder="Reply to this message" required></textarea><button class="action success" type="submit">Reply</button></form>`:''}</div>`).join('')||'<p>No help records.</p>'}catch(e){b.innerHTML=`<p class="muted-note">${escape(e.message)}</p>`}}
 // END SECTION: FUNCTION loadHelp
 
 // =====================================================
 // SECTION: FUNCTION downloadAttendance
 // =====================================================
-function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='all'){const qs=new URLSearchParams();if(r&&r!=='all')qs.set('role',r);if(date)qs.set('date',date);if(month)qs.set('month',month);if(location&&location!=='all')qs.set('location',location);if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);if(shift&&shift!=='all')qs.set('shift',shift);const u=API_URL+'/attendance/export?'+qs.toString();fetch(u,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}}).then(async x=>{if(!x.ok){let d={};try{d=await x.json()}catch{}throw Error(d.error||'Download failed')}return x.blob()}).then(blob=>{const z=URL.createObjectURL(blob),a=document.createElement('a');a.href=z;a.download=(r||'all')+'-'+(date||month||'all')+'-attendance.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(z)}).catch(e=>alert(e.message))}
+function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='all'){const qs=new URLSearchParams();if(r&&r!=='all')qs.set('role',r);if(date)qs.set('date',date);if(month)qs.set('month',month);if(location&&location!=='all')qs.set('location',location);if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);if(shift&&shift!=='all')qs.set('shift',shift);qs.set('format','xlsx');const u=API_URL+'/attendance/export?'+qs.toString();fetch(u,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}}).then(async x=>{if(!x.ok){let d={};try{d=await x.json()}catch{}throw Error(d.error||'Download failed')}return x.blob()}).then(blob=>{const z=URL.createObjectURL(blob),a=document.createElement('a');a.href=z;a.download=(r||'all')+'-'+(date||month||'all')+'-attendance.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(z),1000)}).catch(e=>msg(e.message,'error'))}
 // END SECTION: FUNCTION downloadAttendance
 
 // =====================================================
 // SECTION: FUNCTION checkout
 // =====================================================
-async function checkout(id){try{const d=await api('/attendance/'+id+'/checkout',{method:'PUT'});msg(`${d.message}: ${d.hours_worked} hours`);refresh()}catch(e){alert(e.message)}}
+async function checkout(id){try{const d=await api('/attendance/'+id+'/checkout',{method:'PUT'});msg(`${d.message}: ${d.hours_worked} hours`);refresh()}catch(e){msg(e.message,'error')}}
 // END SECTION: FUNCTION checkout
 
 // =====================================================
@@ -795,18 +803,18 @@ $('#capturePhoto')?.addEventListener('click',async()=>{
 });
 $('#retakePhoto')?.addEventListener('click',()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');startLiveCamera();});
 $('#checkIn')?.addEventListener('click',async()=>{
-  if(!currentShift())return alert('A shift has not been assigned to your Guard ID yet. Please contact your Admin.');
-  if(!photo)return alert('Check In se pehle photo lena zaroori hai.');
+  if(!currentShift())return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.','error');
+  if(!photo)return msg('Check In se pehle photo lena zaroori hai.','error');
   if(!gpsCoords)getLiveGPS();
   try{
     const location=gpsCoords?`${gpsCoords.lat.toFixed(6)}, ${gpsCoords.lng.toFixed(6)} (±${Math.round(gpsCoords.accuracy)}m)`:'GPS unavailable';
     const d=await api('/attendance',{method:'POST',body:JSON.stringify({staff_id:user.staff_id,name:user.name,photo,location,shift:currentShift()})});
     openAttendanceId=d.id; msg('Check In saved ✓'); refresh();
-  }catch(e){alert(e.message)}
+  }catch(e){msg(e.message,'error')}
 });
 $('#checkOut')?.addEventListener('click',async()=>{
   try{const d=await api('/attendance/current/checkout',{method:'PUT'});openAttendanceId=null;msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
-  catch(e){alert(e.message)}
+  catch(e){msg(e.message,'error')}
 });
 
 // =====================================================
@@ -847,6 +855,7 @@ $$('form[data-type]').forEach(form=>form.addEventListener('submit',async e=>{
   e.preventDefault();
   const d=Object.fromEntries(new FormData(form));
   try{
+    let result;
     if(form.dataset.type==='fine'){
       const selectedReason=d.reason_select||'';
       const customReason=(d.reason_custom||'').trim();
@@ -856,14 +865,25 @@ $$('form[data-type]').forEach(form=>form.addEventListener('submit',async e=>{
       if(!Number.isFinite(d.amount)||d.amount<=0)throw Error('Enter a valid Fine Amount');
       delete d.reason_select; delete d.reason_custom;
     }
-    if(form.dataset.type==='staff')await api('/staff',{method:'POST',body:JSON.stringify(d)});
-    if(form.dataset.type==='fine')await api('/fines',{method:'POST',body:JSON.stringify(d)});
-    if(form.dataset.type==='advance')await api('/advances',{method:'POST',body:JSON.stringify(d)});
-    if(form.dataset.type==='notice')await api('/notices',{method:'POST',body:JSON.stringify(d)});
-    if(form.dataset.type==='help')await api('/help',{method:'POST',body:JSON.stringify(d)});
-    msg('Saved successfully');form.reset();refresh()
+    if(form.dataset.type==='staff')result=await api('/staff',{method:'POST',body:JSON.stringify(d)});
+    if(form.dataset.type==='fine')result=await api('/fines',{method:'POST',body:JSON.stringify(d)});
+    if(form.dataset.type==='advance')result=await api('/advances',{method:'POST',body:JSON.stringify(d)});
+    if(form.dataset.type==='notice')result=await api('/notices',{method:'POST',body:JSON.stringify(d)});
+    if(form.dataset.type==='help')result=await api('/help',{method:'POST',body:JSON.stringify(d)});
+    msg(result?.message||'Saved successfully ✓');form.reset();refresh()
   }catch(err){alert(err.message)}
 }));
+$('#helpRows')?.addEventListener('submit',async event=>{
+  const form=event.target.closest('form[data-help-reply]');
+  if(!form)return;
+  event.preventDefault();
+  const response=String(new FormData(form).get('response')||'').trim();
+  try{
+    const result=await api(`/help/${form.dataset.helpReply}/reply`,{method:'PUT',body:JSON.stringify({response})});
+    msg(result.message||'Reply sent ✓');
+    await loadHelp();
+  }catch(error){msg(error.message,'error')}
+});
 $('#pointTransferForm')?.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await api('/point-transfers',{method:'POST',body:JSON.stringify(d)});msg('Point transfer request sent to Admin');e.target.reset();loadPointTransfers();}catch(err){alert(err.message)}});
 $('#manualAttendanceForm')?.addEventListener('submit',async e=>{e.preventDefault();const d={staff_id:$('#manualAttendanceId').value.trim(),date:$('#manualAttendanceDate').value};try{const r=await api('/attendance/manual',{method:'POST',body:JSON.stringify(d)});$('#manualAttendanceMsg').textContent='✓ '+r.message;e.target.reset();refresh()}catch(err){$('#manualAttendanceMsg').textContent='❌ '+err.message}});
 $('#directPointTransferForm')?.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if(!confirm(`Change point for Staff ID ${d.staff_id} to ${d.to_location}?`))return;try{const r=await api('/point-transfers/direct',{method:'PUT',body:JSON.stringify(d)});msg(r.message||'Point changed successfully');e.target.reset();loadPointTransfers();refresh();}catch(err){alert(err.message)}});
@@ -920,7 +940,7 @@ $('#suspendForm')?.addEventListener('submit',async e=>{
 });
 $('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';downloadAttendance('',d,'',loc,duty,shift)});
 $('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';downloadAttendance('', '', m, loc,duty,shift)});
-$('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',new Date().toISOString().slice(0,10));$('#attendanceMonth')?.setAttribute('value',new Date().toISOString().slice(0,7));$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
+$('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',localDateInputValue());$('#attendanceMonth')?.setAttribute('value',localDateInputValue().slice(0,7));$('#dashboardDateFilter')?.setAttribute('value',localDateInputValue());$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));$('#dashboardDateFilter')?.addEventListener('change',async event=>{try{const stats=await api('/stats?date='+encodeURIComponent(event.target.value));$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);await loadPremiumDashboard(stats)}catch(error){msg(error.message,'error')}});window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
 $('form[data-type="staff"] select[name="role"]')?.addEventListener('change',()=>fillCreateParent(staff));
 $('#createLocation')?.addEventListener('change',()=>fillCreateParent(staff));
 $('#profileRoleFilter')?.addEventListener('change',()=>renderProfileRecords(staff));
@@ -999,10 +1019,20 @@ async function loadTaskTargets(){
   const sel=$('#taskAssignee'); if(!sel)return;
   if(!taskCreateAllowed()){ $('#taskCreateForm')?.closest('.task-create-panel')?.classList.add('hidden'); return; }
   try{
-    const rows=await api('/task-targets');
-    sel.innerHTML=rows.map(x=>`<option value="${escape(x.staff_id)}">${escape(x.name)} — ${escape(label(x.role))} (${escape(x.staff_id)})${x.location_code?' • '+escape(x.location_code):''}</option>`).join('') || '<option value="">No eligible members</option>';
-  }catch(e){sel.innerHTML='<option value="">Unable to load members</option>'}
+    window._taskTargetRows=await api('/task-targets');
+    const posts=[...new Set(window._taskTargetRows.map(member=>member.role))];
+    const postFilter=$('#taskPostFilter');
+    if(postFilter)postFilter.innerHTML='<option value="all">All eligible posts</option>'+posts.map(post=>`<option value="${escape(post)}">${escape(label(post))}</option>`).join('');
+    renderTaskTargetOptions();
+  }catch(e){sel.innerHTML='<option value="">Unable to load members</option>';msg(e.message,'error')}
 }
+function renderTaskTargetOptions(){
+  const sel=$('#taskAssignee');if(!sel)return;
+  const selectedPost=$('#taskPostFilter')?.value||'all';
+  const rows=(window._taskTargetRows||[]).filter(member=>selectedPost==='all'||member.role===selectedPost);
+  sel.innerHTML=rows.map(member=>`<option value="${escape(member.staff_id)}">${escape(member.name)} — ${escape(member.staff_id)}${member.location_code?' • '+escape(member.location_code):''}</option>`).join('')||'<option value="">No eligible members for this post</option>';
+}
+$('#taskPostFilter')?.addEventListener('change',renderTaskTargetOptions);
 // END SECTION: FUNCTION loadTaskTargets
 
 // =====================================================
@@ -1072,10 +1102,8 @@ $('#taskCreateForm')?.addEventListener('submit',async e=>{
   const fd=new FormData(form);
   const body=Object.fromEntries(fd.entries());
   const selected=[...($('#taskAssignee')?.selectedOptions||[])].map(o=>o.value).filter(Boolean);
-  const typed=String($('#taskIds')?.value||'').split(',').map(x=>x.trim()).filter(Boolean);
-  body.assigned_to=[...new Map([...selected,...typed].map(x=>[x.toLowerCase(),x])).values()];
-  delete body.task_ids;
-  if(!body.assigned_to.length){alert('कम से कम एक Member या ID चुनें/लिखें');return;}
+  body.assigned_to=[...new Map(selected.map(x=>[x.toLowerCase(),x])).values()];
+  if(!body.assigned_to.length){msg('कम से कम एक eligible member चुनें।','error');return;}
   try{
     const result=await api('/tasks',{method:'POST',body:JSON.stringify(body)});
     msg(result.message||'Task assigned ✓');
@@ -1213,7 +1241,7 @@ async function loadNotifications(){
   try{const rows=await api('/notifications'); box.innerHTML=rows.length?rows.map(n=>`<div class="panel" style="margin-bottom:10px;border-left:4px solid #1764b5"><b>${escape(n.title)}</b><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></div>`).join(''):'<p class="muted-note">No notifications.</p>';
   }catch(e){box.innerHTML='<p class="muted-note">'+escape(e.message)+'</p>'}
 }
-loadNotifications();
+if(isAdminRole)loadNotifications();
 // END SECTION: FUNCTION loadNotifications
 
 
@@ -1992,6 +2020,10 @@ if(['guard','supervisor'].includes(role)){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
   initWebPush();
   getPointGPS();loadPointStatus();setInterval(loadPointStatus,60000);
+}
+if(role==='officer'){
+  $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
+  initWebPush();
 }
 $('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser');location.href='index.html'});
 loadProfile();refresh();

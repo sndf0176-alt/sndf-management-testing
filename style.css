@@ -536,6 +536,20 @@ th {
   border-radius:5px;
   font-size:12px;
 }
+#status.status {
+  position:fixed;
+  top:16px;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:10000;
+  width:max-content;
+  max-width:min(92vw,640px);
+  box-shadow:0 8px 24px rgba(8,40,79,.2);
+}
+#status.status-error {
+  background:#fde8e8;
+  color:#9b1c1c;
+}
 /* END CSS SECTION */
 .camera-grid {
   display:grid;
@@ -3557,6 +3571,7 @@ input:focus, select:focus, textarea:focus {
 /* END CSS SECTION */
 .premium-overview-head {
   display:flex;
+  flex-wrap:wrap;
   justify-content:space-between;
   align-items:center;
   gap:16px;
@@ -3565,6 +3580,27 @@ input:focus, select:focus, textarea:focus {
 /* END CSS SECTION */
 .premium-overview-head h2 {
   margin:3px 0 0;
+}
+.dashboard-date-filter {
+  display:grid;
+  gap:4px;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:700;
+}
+.dashboard-date-filter input {
+  min-width:155px;
+  padding:7px 9px;
+}
+.help-response {
+  padding:10px;
+  border-left:3px solid #1764b5;
+  background:#f2f7fc;
+}
+.help-reply-form {
+  display:grid;
+  gap:8px;
+  margin-top:12px;
 }
 /* END CSS SECTION */
 .live-badge {

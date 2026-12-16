@@ -165,7 +165,7 @@
             </div>
             <div class="stat">
               <small>
-                Present Today
+                <span id="dashboardPresentLabel">Present Today</span>
               </small>
               <b data-stat="present">
                 0
@@ -207,6 +207,9 @@
               <span class="live-badge">
                 ● LIVE
               </span>
+              <label class="dashboard-date-filter" for="dashboardDateFilter">Attendance date
+                <input id="dashboardDateFilter" type="date">
+              </label>
             </div>
             <div class="premium-cards">
               <div class="premium-card">
@@ -419,7 +422,7 @@
                 <input id="attendanceIdSearch" type="search" placeholder="Enter Staff ID">
               </label>
               <button class="action primary-action" id="downloadAttendanceMatrix">
-                ⬇ Download Attendance Sheet
+                ⬇ Download Attendance Sheet (.xlsx)
               </button>
             </div>
             <p class="muted-note">
@@ -917,7 +920,7 @@
                 </select>
               </label>
               <button class="action primary-action" id="downloadDaily">
-                ⬇ Download Daily Attendance Sheet
+                ⬇ Download Daily Attendance Sheet (.xlsx)
               </button>
             </div>
           </div>
@@ -1766,18 +1769,20 @@
               Create / Assign Task
             </h3>
             <p class="muted-note">
-              केवल Master Admin और Admin ही Task दे सकते हैं। Task एक ID, कई IDs, या नीचे से कई members select करके एक साथ दिया जा सकता है।
+            केवल Master Admin और Admin ही Task दे सकते हैं। पहले Post चुनें, फिर उस Post के एक या अधिक members को Task assign करें।
             </p>
             <form id="taskCreateForm" class="grid-form task-create-form">
               <label>
-                Members Select करें (एक से अधिक भी)
-                <select id="taskAssignee" name="assigned_to" multiple size="6">
-                  <option value="">Loading members…</option>
+                Assign by Post
+                <select id="taskPostFilter">
+                  <option value="all">Loading eligible posts…</option>
                 </select>
               </label>
               <label>
-                ID से Task दें (एक या कई ID)
-                <input id="taskIds" name="task_ids" placeholder="ADM002, FO001, SUP003, G001">
+                Eligible Members (एक से अधिक चुन सकते हैं)
+                <select id="taskAssignee" name="assigned_to" multiple size="6">
+                  <option value="">Loading members…</option>
+                </select>
               </label>
               <label>
                 Task Title

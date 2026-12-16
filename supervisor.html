@@ -59,9 +59,6 @@
         <button data-view="fine">
           ⚠ Fine Records
         </button>
-        <button data-view="notifications">
-          🔔 Notifications
-        </button>
         <button data-view="notice">
           ⚑ Notice
         </button>
@@ -756,41 +753,11 @@
             </table>
           </div>
         </section>
-        <section id="notifications" class="view hidden">
-          <h2>🔔 Notifications</h2>
-          <div class="panel"><div id="notificationRows"><p class="muted-note">Loading notifications…</p></div></div>
-        </section>
         <section id="notice" class="view hidden">
           <h2>
             Notice Section
           </h2>
-          <div class="panel">
-            <form data-type="notice" class="grid-form">
-              <select name="to_role">
-                <option value="admin">
-                  Admin
-                </option>
-                <option value="field_officer">
-                  Field Officer
-                </option>
-                <option value="supervisor">
-                  Supervisor
-                </option>
-                <option value="guard">
-                  Guard
-                </option>
-                <option value="all">
-                  All Staff
-                </option>
-              </select>
-              <textarea name="message" placeholder="Write notice" required>
-              </textarea>
-              <button class="action">
-                Send Notice
-              </button>
-            </form>
-            <!-- END SECTION: FORM -->
-          </div>
+          <div class="panel"><p>Notices are read-only. Contact an Admin if a correction is needed.</p></div>
           <div id="noticeRows">
           </div>
         </section>
@@ -857,18 +824,14 @@
               Create / Assign Task
             </h3>
             <p class="muted-note">
-              केवल Master Admin और Admin ही Task दे सकते हैं। Task एक ID, कई IDs, या नीचे से कई members select करके एक साथ दिया जा सकता है।
+              केवल Master Admin और Admin ही Post के हिसाब से एक या अधिक members को Task दे सकते हैं।
             </p>
             <form id="taskCreateForm" class="grid-form task-create-form">
               <label>
-                Members Select करें (एक से अधिक भी)
+                Post के आधार पर Eligible Members
                 <select id="taskAssignee" name="assigned_to" multiple size="6">
                   <option value="">Loading members…</option>
                 </select>
-              </label>
-              <label>
-                ID से Task दें (एक या कई ID)
-                <input id="taskIds" name="task_ids" placeholder="ADM002, FO001, SUP003, G001">
               </label>
               <label>
                 Task Title

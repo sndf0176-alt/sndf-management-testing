@@ -246,9 +246,10 @@ db.serialize(()=>{
     reply TEXT, created_at TEXT
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS help_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, from_role TEXT, message TEXT, response TEXT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, from_role TEXT, from_id TEXT, message TEXT, response TEXT,
     created_at TEXT
   )`);
+  db.run('ALTER TABLE help_requests ADD COLUMN from_id TEXT',()=>{});
   db.run(`CREATE TABLE IF NOT EXISTS suspension_notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, staff_name TEXT, staff_role TEXT,
     reason TEXT, suspended_until TEXT, created_at TEXT
@@ -2485,7 +2486,26 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
   if(shiftFilter && shiftFilter!=='all'){where.push('a.shift=?');params.push(shiftFilter)}
   if(where.length)sql+=' WHERE '+where.join(' AND ');
   sql+=' ORDER BY a.date DESC,a.id DESC';
-  all(sql,params,{json:x=>{ const rows=x; const header='Date,Staff ID,Name,Role,Location Code,Duty Hours,Shift,Check In,Check Out,Hours,Status,Attendance Location'; const csv=[header,...rows.map(r=>[r.date,r.staff_id,r.name,r.role,r.location_code,r.duty_hours,r.shift,r.check_in,r.check_out,r.hours_worked,r.attendance_status,r.location].map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','))].join('\n'); res.setHeader('Content-Type','text/csv'); res.setHeader('Content-Disposition',`attachment; filename="${roleFilter||'all'}-${dateFilter||'all'}-attendance.csv"`); res.send(csv); }});
+  const format=String(req.query.format||'xlsx').toLowerCase();
+  if(!['xlsx','csv'].includes(format))return res.status(400).json({error:'Choose Excel (.xlsx) or CSV format'});
+  db.all(sql,params,(error,rows)=>{
+    if(error)return res.status(500).json({error:error.message});
+    const headers=['Date','Staff ID','Name','Role','Location Code','Duty Hours','Shift','Check In','Check Out','Hours','Status','Attendance Location'];
+    const values=rows.map(row=>headers.map((_,index)=>[
+      row.date,row.staff_id,row.name,row.role,row.location_code,row.duty_hours,row.shift,
+      row.check_in,row.check_out,row.hours_worked,row.attendance_status,row.location
+    ][index]));
+    const filename=`${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
+    if(format==='csv'){
+      const csv=[headers.join(','),...values.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(','))].join('\n');
+      res.setHeader('Content-Type','text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition',`attachment; filename="${filename}.csv"`);
+      return res.send('\ufeff'+csv);
+    }
+    res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition',`attachment; filename="${filename}.xlsx"`);
+    res.send(buildAttendanceWorkbook(headers,values));
+  });
 });
 
 // FINES - Admin and Field Officer can issue fines to Guard or Supervisor. Others can view.
@@ -2869,6 +2889,31 @@ function buildSalaryWorkbook(period,reportLabel,locationCode,rows,headers,values
   return makeZip(files);
 }
 
+function buildAttendanceWorkbook(headers,values){
+  const rowXml=(rowIndex,items)=>`<row r="${rowIndex}">${items.map((value,index)=>{
+    const ref=`${excelColumnName(index+1)}${rowIndex}`;
+    return typeof value==='number'&&Number.isFinite(value)
+      ?`<c r="${ref}"><v>${value}</v></c>`
+      :`<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${excelXml(value)}</t></is></c>`;
+  }).join('')}</row>`;
+  const lastColumn=excelColumnName(headers.length),lastRow=Math.max(1,values.length+1);
+  const worksheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <dimension ref="A1:${lastColumn}${lastRow}"/>
+      <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+      <sheetData>${rowXml(1,headers)}${values.map((row,index)=>rowXml(index+2,row)).join('')}</sheetData>
+      <autoFilter ref="A1:${lastColumn}${lastRow}"/>
+    </worksheet>`;
+  const files=[
+    {name:'[Content_Types].xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'},
+    {name:'_rels/.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+    {name:'xl/workbook.xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Attendance" sheetId="1" r:id="rId1"/></sheets></workbook>'},
+    {name:'xl/_rels/workbook.xml.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'},
+    {name:'xl/worksheets/sheet1.xml',contents:worksheet}
+  ];
+  return makeZip(files);
+}
+
 app.get('/api/account/payroll/report',auth,roles('admin','master_admin'),(req,res)=>{
   const period=parsePayrollPeriod(req.query.month,req.query.year);
   if(!period)return res.status(400).json({error:'A valid month and year are required'});
@@ -3051,9 +3096,17 @@ app.put('/api/point-transfers/:id/reject',auth,roles('admin','master_admin'),(re
 
 // Notice / Help.
 app.get('/api/notices',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM notices ORDER BY id DESC LIMIT 200' : "SELECT * FROM notices WHERE to_role=? OR to_role='all' OR from_role=? ORDER BY id DESC LIMIT 200"; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role,req.user.role],res); });
-app.post('/api/notices',auth,(req,res)=>{const x=req.body||{}; if(!x.to_role||!x.message)return res.status(400).json({error:'Recipient and message required'}); run('INSERT INTO notices(from_role,to_role,message,created_at) VALUES(?,?,?,?)',[req.user.role,x.to_role,x.message,new Date().toISOString()],res,()=>res.status(201).json({message:'Notice sent'}));});
-app.get('/api/help',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM help_requests ORDER BY id DESC LIMIT 200':'SELECT * FROM help_requests WHERE from_role=? ORDER BY id DESC LIMIT 200'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role],res); });
-app.post('/api/help',auth,(req,res)=>{const x=req.body||{}; if(!x.message)return res.status(400).json({error:'Help message required'}); run('INSERT INTO help_requests(from_role,message,created_at) VALUES(?,?,?)',[req.user.role,x.message,new Date().toISOString()],res,()=>res.status(201).json({message:'Help request sent'}));});
+app.post('/api/notices',auth,roles('admin','master_admin'),(req,res)=>{const x=req.body||{},message=String(x.message||'').trim(); if(!x.to_role||!message)return res.status(400).json({error:'Recipient and message required'}); run('INSERT INTO notices(from_role,to_role,message,created_at) VALUES(?,?,?,?)',[req.user.role,x.to_role,message,new Date().toISOString()],res,()=>res.status(201).json({message:'Notice sent'}));});
+app.get('/api/help',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM help_requests ORDER BY id DESC LIMIT 200':'SELECT * FROM help_requests WHERE from_id=? OR (from_id IS NULL AND from_role=?) ORDER BY id DESC LIMIT 200'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id,req.user.role],res); });
+app.post('/api/help',auth,(req,res)=>{const message=String(req.body?.message||'').trim(); if(!message)return res.status(400).json({error:'Help message required'}); run('INSERT INTO help_requests(from_role,from_id,message,created_at) VALUES(?,?,?,?)',[req.user.role,req.user.staff_id,message,new Date().toISOString()],res,()=>res.status(201).json({message:'Help request sent'}));});
+app.put('/api/help/:id/reply',auth,roles('admin','master_admin'),(req,res)=>{
+  const response=String(req.body?.response||'').trim();
+  if(!response)return res.status(400).json({error:'Reply message is required'});
+  run('UPDATE help_requests SET response=? WHERE id=?',[response,req.params.id],res,result=>{
+    if(!result.changes)return res.status(404).json({error:'Help request not found'});
+    res.json({message:'Reply sent'});
+  });
+});
 
 // REPORTS + AUDIT LOGS - Admin only.
 app.get('/api/reports/summary',auth,roles('admin','master_admin'),(req,res)=>{
@@ -3127,21 +3180,25 @@ app.post('/api/login',(req,res)=>{
 });
 
 app.get('/api/stats',auth,(req,res)=>{
-  const today=new Date().toISOString().slice(0,10);
+  const requestedDate=String(req.query.date||'').trim();
+  const today=requestedDate||getLocalDate(new Date());
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(today))return res.status(400).json({error:'A valid attendance date is required'});
+  const parsedDate=new Date(today+'T00:00:00Z');
+  if(!Number.isFinite(parsedDate.getTime())||parsedDate.toISOString().slice(0,10)!==today)return res.status(400).json({error:'A valid attendance date is required'});
   const month=today.slice(0,7);
   const sql=`SELECT
     (SELECT COUNT(*) FROM staff WHERE status='active') staff,
     (SELECT COUNT(*) FROM staff WHERE status='active' AND role='guard') total_guards,
-    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND (attendance_status='Present' OR attendance_status IS NULL)) present,
-    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND check_in IS NOT NULL AND check_out IS NULL AND (attendance_status='Present' OR attendance_status IS NULL)) on_duty,
-    (SELECT COUNT(*) FROM staff WHERE status='active' AND role='guard' AND staff_id NOT IN (SELECT DISTINCT staff_id FROM attendance WHERE date=? AND (attendance_status='Present' OR attendance_status IS NULL))) absent_guards,
+    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND (attendance_status LIKE 'Present%' OR attendance_status IS NULL)) present,
+    (SELECT COUNT(DISTINCT staff_id) FROM attendance WHERE date=? AND check_in IS NOT NULL AND check_out IS NULL AND (attendance_status LIKE 'Present%' OR attendance_status IS NULL)) on_duty,
+    (SELECT COUNT(*) FROM staff WHERE status='active' AND role='guard' AND staff_id NOT IN (SELECT DISTINCT staff_id FROM attendance WHERE date=? AND (attendance_status LIKE 'Present%' OR attendance_status IS NULL))) absent_guards,
     (SELECT COUNT(*) FROM staff WHERE is_reliever=1 AND status='active') relievers,
     (SELECT COUNT(*) FROM locations) active_sites,
     (SELECT COALESCE(SUM(salary),0) FROM staff WHERE status='active' AND role IN ('guard','supervisor','officer','field_officer')) monthly_payroll,
     (SELECT COALESCE(SUM(amount),0) FROM fines) fine_total,
     (SELECT COALESCE(SUM(salary),0) FROM staff WHERE role='guard') salary_total
   `;
-  db.get(sql,[today,today,today],(err,row)=>err?res.status(500).json({error:err.message}):res.json(row));
+  db.get(sql,[today,today,today],(err,row)=>err?res.status(500).json({error:err.message}):res.json({...row,report_date:today}));
 });
 app.get('/',(req,res)=>res.sendFile(path.join(frontendPath,'index.html')));
 
