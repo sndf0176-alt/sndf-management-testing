@@ -107,7 +107,10 @@ $('#dashboardPageFrame')?.addEventListener('load',event=>{
   dashboardFrameResizeObserver.observe(childDocument.documentElement);
  }
 });
-$('.mobile-toggle')?.addEventListener('click',()=>$('.sidebar')?.classList.toggle('open'));
+$('.mobile-toggle')?.addEventListener('click',()=>{
+ const expanded=$('#dashboardSidebar')?.classList.toggle('open')||false;
+ $('.mobile-toggle')?.setAttribute('aria-expanded',String(expanded));
+});
 if(location.hash==='#point-updates')document.querySelector('[data-view="point-updates"]')?.click();
 // =====================================================
 // SECTION: FUNCTION api

@@ -1207,6 +1207,29 @@ th {
   margin-top:6px;
   padding:12px;
 }
+.login-password-field {
+  position:relative;
+  margin-top:6px;
+}
+.login-password-field input {
+  margin-top:0;
+  padding-right:74px;
+}
+.login-password-toggle {
+  position:absolute;
+  top:50%;
+  right:5px;
+  transform:translateY(-50%);
+  min-width:60px;
+  min-height:38px;
+  padding:7px 9px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:#f3f8fd;
+  color:#155bb2;
+  font-size:12px;
+  font-weight:700;
+}
 /* END CSS SECTION */
 .login-submit {
   width:100%;
@@ -4005,5 +4028,55 @@ input:focus, select:focus, textarea:focus {
   }
   .profile-view-page{
     padding:16px 12px;
+  }
+}
+
+@media (min-width:851px) and (max-width:1024px) {
+  .stats,.stats-premium {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .grid-form {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+@media(max-width:768px) {
+  input,select,textarea {
+    min-width:0;
+    max-width:100%;
+    font-size:16px;
+  }
+  .action,.btn,.payment-done,.mobile-toggle {
+    min-height:44px;
+  }
+  .table-wrap,.duty-table-wrap {
+    max-width:100%;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+  }
+  .site-nav {
+    position:relative;
+    padding-left:max(12px,env(safe-area-inset-left));
+    padding-right:max(12px,env(safe-area-inset-right));
+  }
+}
+
+@media(max-width:375px) {
+  .login-card {
+    padding:18px 12px;
+  }
+  .login-logo img {
+    width:60px;
+    height:60px;
+  }
+  .login-card h1 {
+    font-size:24px;
+  }
+  .hero h1 {
+    font-size:30px;
+  }
+  .site-nav .brand {
+    gap:6px;
+    font-size:18px;
   }
 }

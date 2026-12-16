@@ -2,6 +2,30 @@
 // Handles JSON and non-JSON responses safely, with a useful deployment error.
 const roleSelect = document.getElementById('loginRole');
 const roleParam = new URLSearchParams(location.search).get('role');
+const mobileNavToggle = document.querySelector('.mobile-toggle');
+const siteNav = document.querySelector('.site-nav');
+const passwordInput = document.getElementById('password');
+const togglePassword = document.getElementById('togglePassword');
+
+mobileNavToggle?.addEventListener('click', () => {
+  const expanded = siteNav.classList.toggle('open');
+  mobileNavToggle.setAttribute('aria-expanded', String(expanded));
+});
+
+siteNav?.querySelectorAll('.site-links a').forEach(link => {
+  link.addEventListener('click', () => {
+    siteNav.classList.remove('open');
+    mobileNavToggle?.setAttribute('aria-expanded', 'false');
+  });
+});
+
+togglePassword?.addEventListener('click', () => {
+  const isVisible = passwordInput.type === 'text';
+  passwordInput.type = isVisible ? 'password' : 'text';
+  togglePassword.textContent = isVisible ? 'Show' : 'Hide';
+  togglePassword.setAttribute('aria-label', isVisible ? 'Show password' : 'Hide password');
+  togglePassword.setAttribute('aria-pressed', String(!isVisible));
+});
 
 if (roleSelect && ['master_admin','admin','field_officer','officer','supervisor','guard'].includes(roleParam)) {
   roleSelect.value = roleParam;
@@ -14,7 +38,6 @@ if (loginForm) {
     const msg = document.getElementById('loginMsg');
     const button = loginForm.querySelector('button[type="submit"]');
     const staffInput = document.getElementById('staff_id');
-    const passwordInput = document.getElementById('password');
 
     msg.textContent = 'Checking login...';
     msg.className = 'login-msg';
