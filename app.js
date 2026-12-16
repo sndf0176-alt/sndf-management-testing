@@ -301,15 +301,15 @@ function renderAttendance(rows){
  if(head&&body){
    const map=new Map();
    filtered.forEach(a=>{
-     if(!map.has(a.staff_id))map.set(a.staff_id,{name:a.name,staff_id:a.staff_id,days:{},p:0,shifts:0});
+     if(!map.has(a.staff_id))map.set(a.staff_id,{name:a.name,staff_id:a.staff_id,location:a.staff_location_code||a.location_code||a.location||'—',days:{},p:0,shifts:0});
      const x=map.get(a.staff_id);
      const day=Number(String(a.date).slice(-2));
      if(!x.days[day])x.days[day]=[];
      x.days[day].push({shift:a.shift||'Shift',hours:a.hours_worked||0,status:a.attendance_status||''});
      if(a.check_out){x.p+=a.attendance_status?.startsWith('Half Day')?0.5:1;x.shifts++;}
    });
-   head.innerHTML='<tr><th>Name</th><th>ID</th>'+Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')+'<th>Duty Count</th><th>Shift Count</th></tr>';
-   body.innerHTML=[...map.values()].map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td>'+Array.from({length:days},(_,i)=>{const d=i+1,items=x.days[d]||[];if(!items.length)return '<td class="absent-cell">A</td>';const count=items.length;const labels=items.map(v=>String(v.shift).replace(' Shift','')).join(' + ');return `<td class="present-cell duplicate-attendance-cell" title="${escape(labels)}">${count>1?'P × '+count:'P'}${count>1?`<small class="shift-count-note">${escape(labels)}</small>`:''}</td>`}).join('')+`<td><b>${x.p}</b></td><td><b>${x.shifts}</b></td></tr>`).join('')||'<tr><td colspan="42">No attendance found for selected month/role.</td></tr>';
+   head.innerHTML='<tr><th>Name</th><th>ID</th><th>Location</th>'+Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')+'<th>Duty Count</th><th>Shift Count</th></tr>';
+   body.innerHTML=[...map.values()].map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const d=i+1,items=x.days[d]||[];if(!items.length)return '<td class="absent-cell">A</td>';const count=items.length;const labels=items.map(v=>String(v.shift).replace(' Shift','')).join(' + ');return `<td class="present-cell duplicate-attendance-cell" title="${escape(labels)}">${count>1?'P × '+count:'P'}${count>1?`<small class="shift-count-note">${escape(labels)}</small>`:''}</td>`}).join('')+`<td><b>${x.p}</b></td><td><b>${x.shifts}</b></td></tr>`).join('')||`<tr><td colspan="${days+5}">No attendance found for selected month/role.</td></tr>`;
  }
 
  // Detailed saved attendance records, including submitted live photo.
@@ -687,8 +687,8 @@ function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='a
  if(location&&location!=='all')qs.set('location',location);
  if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);
  if(shift&&shift!=='all')qs.set('shift',shift);
- if(layout==='matrix')qs.set('layout','matrix');
- if(layout==='matrix'&&staffId)qs.set('staff_id',staffId);
+ if(layout==='matrix'||layout==='daily')qs.set('layout',layout);
+ if(layout!=='records'&&staffId)qs.set('staff_id',staffId);
  qs.set('format','xlsx');
  const url=API_URL+'/attendance/export?'+qs.toString();
  fetch(url,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
@@ -699,7 +699,11 @@ function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='a
   .then(blob=>{
    const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');
    link.href=objectUrl;
-   link.download=layout==='matrix'?`attendance-matrix-${month}.xlsx`:`${r||'all'}-${date||month||'all'}-attendance.xlsx`;
+   link.download=layout==='matrix'
+    ? `attendance-matrix-${month}.xlsx`
+    : layout==='daily'
+     ? `attendance-daily-${date}.xlsx`
+     : `${r||'all'}-${date||month||'all'}-attendance.xlsx`;
    document.body.appendChild(link);
    link.click();
    link.remove();
@@ -989,7 +993,7 @@ $('#suspendForm')?.addEventListener('submit',async e=>{
     msg(`ID ${target.staff_id} suspended`);e.target.reset();refresh();
   }catch(err){alert(err.message)}
 });
-$('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';downloadAttendance('',d,'',loc,duty,shift)});
+$('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';const staffId=($('#dailyIdSearch')?.value||'').trim();downloadAttendance('',d,'',loc,duty,shift,'daily',staffId)});
 $('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const selectedRole=$('#attendanceRoleFilter')?.value||'all';const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';const staffId=($('#attendanceIdSearch')?.value||'').trim();downloadAttendance(selectedRole,'',m,loc,duty,shift,'matrix',staffId)});
 $('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',localDateInputValue());$('#attendanceMonth')?.setAttribute('value',localDateInputValue().slice(0,7));$('#dashboardDateFilter')?.setAttribute('value',localDateInputValue());$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));$('#dashboardDateFilter')?.addEventListener('change',async event=>{try{const stats=await api('/stats?date='+encodeURIComponent(event.target.value));$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);await loadPremiumDashboard(stats)}catch(error){msg(error.message,'error')}});window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
 $('form[data-type="staff"] select[name="role"]')?.addEventListener('change',()=>fillCreateParent(staff));

@@ -22,7 +22,7 @@ const {
   parseTimeMinutes
 } = require('./point-monitoring-time');
 const {ensureDutySchema, installDutyRoutes} = require('./duty-scheduler-api');
-const {buildAttendanceMatrix} = require('./attendance-export');
+const {buildAttendanceMatrix,buildDailyAttendanceSheet} = require('./attendance-export');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -2475,15 +2475,16 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
   const dateFilter=req.query.date||'';
   const monthFilter=req.query.month||'';
   const layout=String(req.query.layout||'records');
-  if(!['records','matrix'].includes(layout))return res.status(400).json({error:'Choose an attendance records or matrix export'});
+  if(!['records','matrix','daily'].includes(layout))return res.status(400).json({error:'Choose an attendance records, daily, or monthly matrix export'});
   if(layout==='matrix'&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthFilter))return res.status(400).json({error:'A valid month is required for the attendance matrix'});
+  if(layout==='daily'&&!/^\d{4}-\d{2}-\d{2}$/.test(dateFilter))return res.status(400).json({error:'A valid date is required for the daily attendance sheet'});
   let sql=`SELECT a.date,a.staff_id,a.name,s.role,s.location_code,a.duty_hours,a.shift,a.check_in,a.check_out,a.hours_worked,a.attendance_status,a.location FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id`;
   const params=[]; const where=[];
   if(roleFilter){where.push('s.role=?');params.push(roleFilter)}
   if(dateFilter){where.push('a.date=?');params.push(dateFilter)}
   if(monthFilter && /^\d{4}-\d{2}$/.test(monthFilter)){where.push('substr(a.date,1,7)=?');params.push(monthFilter)}
   const staffIdFilter=String(req.query.staff_id||'').trim();
-  if(layout==='matrix'&&staffIdFilter){where.push('instr(lower(a.staff_id),lower(?))>0');params.push(staffIdFilter)}
+  if(layout!=='records'&&staffIdFilter){where.push('instr(lower(a.staff_id),lower(?))>0');params.push(staffIdFilter)}
   const locationFilter=String(req.query.location||'').trim();
   if(locationFilter){where.push('(LOWER(COALESCE(s.location_code,\'\'))=LOWER(?) OR LOWER(COALESCE(a.location,\'\')) LIKE LOWER(?))');params.push(locationFilter,'%'+locationFilter+'%')}
   const dutyFilter=String(req.query.duty_hours||'').trim();
@@ -2507,10 +2508,18 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
       }catch(matrixError){
         return res.status(400).json({error:matrixError.message});
       }
+    }else if(layout==='daily'){
+      try{
+        ({headers,values}=buildDailyAttendanceSheet(rows,dateFilter));
+      }catch(sheetError){
+        return res.status(400).json({error:sheetError.message});
+      }
     }
     const filename=layout==='matrix'
       ? `attendance-matrix-${monthFilter}`
-      : `${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
+      : layout==='daily'
+        ? `attendance-daily-${dateFilter}`
+        : `${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
     if(format==='csv'){
       const csv=[headers.join(','),...values.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(','))].join('\n');
       res.setHeader('Content-Type','text/csv; charset=utf-8');
