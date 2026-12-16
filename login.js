@@ -1,7 +1,5 @@
 // SNDF MANAGEMENT | Login handler
 // Handles JSON and non-JSON responses safely, with a useful deployment error.
-const roleSelect = document.getElementById('loginRole');
-const roleParam = new URLSearchParams(location.search).get('role');
 const mobileNavToggle = document.querySelector('.mobile-toggle');
 const siteNav = document.querySelector('.site-nav');
 const passwordInput = document.getElementById('password');
@@ -19,17 +17,13 @@ siteNav?.querySelectorAll('.site-links a').forEach(link => {
   });
 });
 
-togglePassword?.addEventListener('click', () => {
+if (togglePassword && passwordInput) togglePassword.addEventListener('click', () => {
   const isVisible = passwordInput.type === 'text';
   passwordInput.type = isVisible ? 'password' : 'text';
   togglePassword.textContent = isVisible ? 'Show' : 'Hide';
   togglePassword.setAttribute('aria-label', isVisible ? 'Show password' : 'Hide password');
   togglePassword.setAttribute('aria-pressed', String(!isVisible));
 });
-
-if (roleSelect && ['master_admin','admin','field_officer','officer','supervisor','guard'].includes(roleParam)) {
-  roleSelect.value = roleParam;
-}
 
 const loginForm = document.getElementById('loginForm');
 if (loginForm) {
@@ -38,6 +32,14 @@ if (loginForm) {
     const msg = document.getElementById('loginMsg');
     const button = loginForm.querySelector('button[type="submit"]');
     const staffInput = document.getElementById('staff_id');
+
+    if (!msg || !staffInput || !passwordInput) {
+      if (msg) {
+        msg.textContent = 'Login form is incomplete. Refresh the page or update login.html and login.js together.';
+        msg.className = 'login-msg error';
+      }
+      return;
+    }
 
     msg.textContent = 'Checking login...';
     msg.className = 'login-msg';
@@ -49,8 +51,7 @@ if (loginForm) {
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
           staff_id: staffInput.value.trim(),
-          password: passwordInput.value,
-          role: roleSelect.value
+          password: passwordInput.value
         })
       });
 

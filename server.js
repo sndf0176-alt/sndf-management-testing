@@ -105,7 +105,7 @@ app.use(express.urlencoded({extended:true}));
 app.use(express.static(frontendPath, {
   setHeaders(res, filePath) {
     const file = path.basename(filePath).toLowerCase();
-    if (['location-management.html', 'login.js'].includes(file)) {
+    if (['location-management.html', 'index.html', 'login.html', 'login.js'].includes(file)) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
