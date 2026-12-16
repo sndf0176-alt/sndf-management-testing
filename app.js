@@ -41,7 +41,7 @@ function openDashboardPage(path,trigger){
   group.classList.remove('open');
   group.querySelector('.sidebar-nav-toggle')?.setAttribute('aria-expanded','false');
  }
- $('.sidebar')?.classList.remove('open');
+ setDashboardSidebarOpen(false);
  const source=target.pathname+target.search+target.hash;
  const currentSource=frame.dataset.source;
  if(currentSource===source)return;
@@ -63,7 +63,22 @@ function openDashboardPage(path,trigger){
  frame.src=source;
 }
 window.openDashboardPage=openDashboardPage;
-$$('[data-view]').forEach((b,i)=>{b.onclick=()=>{ $$('.view').forEach(v=>v.classList.add('hidden')); $('#'+b.dataset.view)?.classList.remove('hidden');$$('.sidebar [data-view],.sidebar [data-dashboard-page],.sidebar-nav-toggle').forEach(z=>z.classList.remove('active'));b.classList.add('active');$('.sidebar')?.classList.remove('open')} ;if(i===0)b.classList.add('active')});
+function setDashboardSidebarOpen(open){
+ const sidebar=$('#dashboardSidebar'),toggle=$('.mobile-toggle');
+ if(!sidebar||!toggle)return;
+ sidebar.classList.toggle('open',open);
+ toggle.setAttribute('aria-expanded',String(open));
+}
+$$('[data-view]').forEach((b,i)=>{
+ b.onclick=()=>{
+  $$('.view').forEach(v=>v.classList.add('hidden'));
+  $('#'+b.dataset.view)?.classList.remove('hidden');
+  $$('.sidebar [data-view],.sidebar [data-dashboard-page],.sidebar-nav-toggle').forEach(z=>z.classList.remove('active'));
+  b.classList.add('active');
+  setDashboardSidebarOpen(false);
+ };
+ if(i===0)b.classList.add('active');
+});
 $$('[data-dashboard-page]').forEach(link=>link.addEventListener('click',event=>{event.preventDefault();openDashboardPage(link.dataset.dashboardPage,link)}));
 const shiftNavGroup=$('#shiftNavGroup'),shiftNavToggle=$('#shiftNavToggle');
 shiftNavGroup?.addEventListener('mouseenter',()=>shiftNavToggle?.setAttribute('aria-expanded','true'));
@@ -108,8 +123,14 @@ $('#dashboardPageFrame')?.addEventListener('load',event=>{
  }
 });
 $('.mobile-toggle')?.addEventListener('click',()=>{
- const expanded=$('#dashboardSidebar')?.classList.toggle('open')||false;
- $('.mobile-toggle')?.setAttribute('aria-expanded',String(expanded));
+ setDashboardSidebarOpen(!$('#dashboardSidebar')?.classList.contains('open'));
+});
+document.addEventListener('click',event=>{
+ const sidebar=$('#dashboardSidebar'),toggle=$('.mobile-toggle');
+ if(sidebar?.classList.contains('open')&&!sidebar.contains(event.target)&&!toggle?.contains(event.target))setDashboardSidebarOpen(false);
+});
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape')setDashboardSidebarOpen(false);
 });
 if(location.hash==='#point-updates')document.querySelector('[data-view="point-updates"]')?.click();
 // =====================================================
