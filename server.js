@@ -22,6 +22,7 @@ const {
   parseTimeMinutes
 } = require('./point-monitoring-time');
 const {ensureDutySchema, installDutyRoutes} = require('./duty-scheduler-api');
+const {buildAttendanceMatrix} = require('./attendance-export');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -2473,11 +2474,16 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
   const roleFilter=allowed.includes(wanted)?wanted:null;
   const dateFilter=req.query.date||'';
   const monthFilter=req.query.month||'';
-  let sql=`SELECT a.date,a.staff_id,a.name,s.role,s.location_code,a.shift,a.check_in,a.check_out,a.hours_worked,a.attendance_status,a.location FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id`;
+  const layout=String(req.query.layout||'records');
+  if(!['records','matrix'].includes(layout))return res.status(400).json({error:'Choose an attendance records or matrix export'});
+  if(layout==='matrix'&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthFilter))return res.status(400).json({error:'A valid month is required for the attendance matrix'});
+  let sql=`SELECT a.date,a.staff_id,a.name,s.role,s.location_code,a.duty_hours,a.shift,a.check_in,a.check_out,a.hours_worked,a.attendance_status,a.location FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id`;
   const params=[]; const where=[];
   if(roleFilter){where.push('s.role=?');params.push(roleFilter)}
   if(dateFilter){where.push('a.date=?');params.push(dateFilter)}
   if(monthFilter && /^\d{4}-\d{2}$/.test(monthFilter)){where.push('substr(a.date,1,7)=?');params.push(monthFilter)}
+  const staffIdFilter=String(req.query.staff_id||'').trim();
+  if(layout==='matrix'&&staffIdFilter){where.push('instr(lower(a.staff_id),lower(?))>0');params.push(staffIdFilter)}
   const locationFilter=String(req.query.location||'').trim();
   if(locationFilter){where.push('(LOWER(COALESCE(s.location_code,\'\'))=LOWER(?) OR LOWER(COALESCE(a.location,\'\')) LIKE LOWER(?))');params.push(locationFilter,'%'+locationFilter+'%')}
   const dutyFilter=String(req.query.duty_hours||'').trim();
@@ -2490,12 +2496,21 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
   if(!['xlsx','csv'].includes(format))return res.status(400).json({error:'Choose Excel (.xlsx) or CSV format'});
   db.all(sql,params,(error,rows)=>{
     if(error)return res.status(500).json({error:error.message});
-    const headers=['Date','Staff ID','Name','Role','Location Code','Duty Hours','Shift','Check In','Check Out','Hours','Status','Attendance Location'];
-    const values=rows.map(row=>headers.map((_,index)=>[
+    let headers=['Date','Staff ID','Name','Role','Location Code','Duty Hours','Shift','Check In','Check Out','Hours','Status','Attendance Location'];
+    let values=rows.map(row=>[
       row.date,row.staff_id,row.name,row.role,row.location_code,row.duty_hours,row.shift,
       row.check_in,row.check_out,row.hours_worked,row.attendance_status,row.location
-    ][index]));
-    const filename=`${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
+    ]);
+    if(layout==='matrix'){
+      try{
+        ({headers,values}=buildAttendanceMatrix(rows,monthFilter));
+      }catch(matrixError){
+        return res.status(400).json({error:matrixError.message});
+      }
+    }
+    const filename=layout==='matrix'
+      ? `attendance-matrix-${monthFilter}`
+      : `${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
     if(format==='csv'){
       const csv=[headers.join(','),...values.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(','))].join('\n');
       res.setHeader('Content-Type','text/csv; charset=utf-8');
@@ -3142,12 +3157,19 @@ app.get('/api/audit-logs/export',auth,roles('admin','master_admin'),(req,res)=>{
 });
 app.get('/api/reports/payroll/export',auth,roles('admin','master_admin'),(req,res)=>{
   const month=/^\\d{4}-\\d{2}$/.test(String(req.query.month||''))?String(req.query.month):new Date().toISOString().slice(0,7);
-  all(`SELECT s.staff_id,s.name,s.role,s.location_code,s.salary,
-    COALESCE((SELECT SUM(amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0) fine,
-    COALESCE((SELECT SUM(amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0) advance,
-    COALESCE((SELECT SUM(amount) FROM payments p WHERE p.staff_id=s.staff_id
-      AND COALESCE(NULLIF(p.payroll_period,''),substr(p.paid_at,1,7))=?),0) paid
-    FROM staff s WHERE s.role IN ('field_officer','officer','supervisor','guard') ORDER BY s.role,s.staff_id`,[month,month,month],res);
+  getPayrollRows(month,(error,rows)=>{
+    if(error)return res.status(500).json({error:error.message});
+    const headers=['Staff Name','Staff ID','Designation','Location Code','Salary Month','Salary','Fine','Advance','Net Payable','Paid','Remaining','Payment Status'];
+    const csvCell=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
+    const csvRows=rows.map(row=>[
+      row.name,row.staff_id,row.post||row.role,row.location_code,month,row.salary,row.fine,row.advance,
+      row.net_payable,row.paid,row.remaining,row.payment_status
+    ]);
+    const csv=[headers,...csvRows].map(row=>row.map(csvCell).join(',')).join('\r\n');
+    res.setHeader('Content-Type','text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition',`attachment; filename="sndf-payroll-${month}.csv"`);
+    res.send('\ufeff'+csv);
+  });
 });
 
 // Login supports all six configured staff roles.

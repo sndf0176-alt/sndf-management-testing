@@ -552,7 +552,7 @@ function downloadPaymentSheet(type){
   content=[cols,...data].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
   mime='text/csv;charset=utf-8;';filename='SNDF_Payment_Sheet.csv';
  }
- const blob=new Blob(['\ufeff'+content],{type:mime}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+ const blob=new Blob(['\ufeff'+content],{type:mime}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function openSalarySlipSearch(){const p=$('#salarySlipSearchPanel');if(p){p.hidden=false;p.scrollIntoView({behavior:'smooth',block:'start'});}renderSalarySlipSearch();}
 function closeSalarySlipSearch(){const p=$('#salarySlipSearchPanel');if(p)p.hidden=true;}
@@ -679,7 +679,34 @@ async function loadHelp(){const b=$('#helpRows');if(!b)return;try{const rows=awa
 // =====================================================
 // SECTION: FUNCTION downloadAttendance
 // =====================================================
-function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='all'){const qs=new URLSearchParams();if(r&&r!=='all')qs.set('role',r);if(date)qs.set('date',date);if(month)qs.set('month',month);if(location&&location!=='all')qs.set('location',location);if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);if(shift&&shift!=='all')qs.set('shift',shift);qs.set('format','xlsx');const u=API_URL+'/attendance/export?'+qs.toString();fetch(u,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}}).then(async x=>{if(!x.ok){let d={};try{d=await x.json()}catch{}throw Error(d.error||'Download failed')}return x.blob()}).then(blob=>{const z=URL.createObjectURL(blob),a=document.createElement('a');a.href=z;a.download=(r||'all')+'-'+(date||month||'all')+'-attendance.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(z),1000)}).catch(e=>msg(e.message,'error'))}
+function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='all',layout='records',staffId=''){
+ const qs=new URLSearchParams();
+ if(r&&r!=='all')qs.set('role',r);
+ if(date)qs.set('date',date);
+ if(month)qs.set('month',month);
+ if(location&&location!=='all')qs.set('location',location);
+ if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);
+ if(shift&&shift!=='all')qs.set('shift',shift);
+ if(layout==='matrix')qs.set('layout','matrix');
+ if(layout==='matrix'&&staffId)qs.set('staff_id',staffId);
+ qs.set('format','xlsx');
+ const url=API_URL+'/attendance/export?'+qs.toString();
+ fetch(url,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
+  .then(async response=>{
+   if(!response.ok){let data={};try{data=await response.json()}catch{}throw Error(data.error||'Download failed')}
+   return response.blob();
+  })
+  .then(blob=>{
+   const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');
+   link.href=objectUrl;
+   link.download=layout==='matrix'?`attendance-matrix-${month}.xlsx`:`${r||'all'}-${date||month||'all'}-attendance.xlsx`;
+   document.body.appendChild(link);
+   link.click();
+   link.remove();
+   setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+  })
+  .catch(error=>msg(error.message,'error'));
+}
 // END SECTION: FUNCTION downloadAttendance
 
 // =====================================================
@@ -864,7 +891,7 @@ async function loadReports(){
 // SECTION: FUNCTION downloadUrl
 // =====================================================
 function downloadUrl(path,filename){
-  fetch(API_URL+path,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}}).then(async r=>{if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error||'Download failed')}return r.blob()}).then(blob=>{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u)}).catch(e=>alert(e.message));
+  fetch(API_URL+path,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}}).then(async r=>{if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error||'Download failed')}return r.blob()}).then(blob=>{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}).catch(e=>alert(e.message));
 }
 // END SECTION: FUNCTION downloadUrl
 
@@ -963,7 +990,7 @@ $('#suspendForm')?.addEventListener('submit',async e=>{
   }catch(err){alert(err.message)}
 });
 $('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';downloadAttendance('',d,'',loc,duty,shift)});
-$('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';downloadAttendance('', '', m, loc,duty,shift)});
+$('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const selectedRole=$('#attendanceRoleFilter')?.value||'all';const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';const staffId=($('#attendanceIdSearch')?.value||'').trim();downloadAttendance(selectedRole,'',m,loc,duty,shift,'matrix',staffId)});
 $('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',localDateInputValue());$('#attendanceMonth')?.setAttribute('value',localDateInputValue().slice(0,7));$('#dashboardDateFilter')?.setAttribute('value',localDateInputValue());$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));$('#dashboardDateFilter')?.addEventListener('change',async event=>{try{const stats=await api('/stats?date='+encodeURIComponent(event.target.value));$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);await loadPremiumDashboard(stats)}catch(error){msg(error.message,'error')}});window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
 $('form[data-type="staff"] select[name="role"]')?.addEventListener('change',()=>fillCreateParent(staff));
 $('#createLocation')?.addEventListener('change',()=>fillCreateParent(staff));
@@ -976,7 +1003,7 @@ $('#downloadProfileUpdateSheet')?.addEventListener('click',()=>{
   if(r!=='all')qs.set('role',r); if(l!=='all')qs.set('location',l);
   fetch(API_URL+'/profile-update-sheet?'+qs.toString(),{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
     .then(async x=>{if(!x.ok){let d={};try{d=await x.json()}catch{}throw Error(d.error||'Download failed')}return x.blob()})
-    .then(blob=>{const z=URL.createObjectURL(blob),a=document.createElement('a');a.href=z;a.download='profile-update-sheet-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(z);msg('Profile Update Sheet downloaded ✓')})
+    .then(blob=>{const z=URL.createObjectURL(blob),a=document.createElement('a');a.href=z;a.download='profile-update-sheet-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(z),1000);msg('Profile Update Sheet downloaded ✓')})
     .catch(e=>alert(e.message));
 });
 
