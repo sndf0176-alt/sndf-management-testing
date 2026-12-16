@@ -477,7 +477,7 @@
               <b>
                 Active attendance shift:
               </b>
-              Submit the hourly live photo and location during your active shift. Use the Demo Test panel to test alarms without changing real attendance or payroll.
+              Submit the scheduled live photo and location during your active shift. Admin/Master Admin controls guard photo-update settings. Use Demo Test only to test alarms without changing real attendance or payroll.
             </p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
@@ -506,7 +506,7 @@
                 ✓ Submit Point Update
               </button>
               <button type="button" class="action" id="enablePointNotifications">
-                🔔 Enable Phone Notifications
+                🔔 Allow Device Notifications
               </button>
             </div>
           </div>
@@ -524,11 +524,8 @@
               Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
             </p>
             <div class="point-alarm-actions">
-              <button type="button" class="action danger" onclick="stopPointAlarm();document.getElementById('point-update')?.classList.remove('hidden');document.getElementById('point-update')?.scrollIntoView({behavior:'smooth'})">
+              <button type="button" class="action danger" onclick="openPointUpdateFromAlarm()">
                 📷 Update Now
-              </button>
-              <button type="button" class="action" onclick="playPointAlarmBeep()">
-                🔔 Test Alarm
               </button>
             </div>
           </div>
@@ -748,13 +745,11 @@
 
         <section id="point-monitoring" class="view hidden">
           <h2>Assigned Guard Point Monitoring</h2>
-          <div class="panel"><button class="action" type="button" id="enableTeamPointNotifications">Enable Sound & Browser Notifications</button>
-            <span id="teamPointNotificationStatus" class="muted-note"></span></div>
           <div class="point-monitor-summary" id="teamPointSummary"></div>
           <div id="teamPointAlarmBanner" class="point-monitor-alarm hidden" role="alert"></div>
           <div class="panel table-wrap">
-            <table><thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Last Update</th><th>Next Due</th><th>Status</th></tr></thead>
-              <tbody id="teamPointRows"><tr><td colspan="6">Loading assigned guard status…</td></tr></tbody>
+            <table><thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Shift</th><th>Last Update</th><th>Next Due</th><th>Status</th></tr></thead>
+              <tbody id="teamPointRows"><tr><td colspan="7">Loading assigned guard status…</td></tr></tbody>
             </table>
           </div>
         </section>

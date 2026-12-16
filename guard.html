@@ -284,7 +284,7 @@
               <b>
                 Active attendance shift:
               </b>
-              Night Shift में configured Location के अनुसार हर 60 मिनट पर live photo और location submit करें। OFF setting होने पर यह requirement और इसका alarm नहीं चलेगा। Demo Test panel production attendance/payroll को नहीं बदलता।
+              Admin/Master Admin द्वारा आपकी Location और Shift पर Photo Update ON होने पर configured interval (default 60 minutes) पर live photo और GPS submit करें। Photo upload होने तक alarm जारी रहेगा। Demo Test panel production attendance/payroll को नहीं बदलता।
             </p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
@@ -313,7 +313,7 @@
                 ✓ Submit Point Update
               </button>
               <button type="button" class="action" id="enablePointNotifications">
-                🔔 Enable Phone Notifications
+                🔔 Allow Device Notifications
               </button>
             </div>
           </div>
@@ -340,11 +340,8 @@
               Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
             </p>
             <div class="point-alarm-actions">
-              <button type="button" class="action danger" onclick="stopPointAlarm();document.getElementById('point-update')?.classList.remove('hidden');document.getElementById('point-update')?.scrollIntoView({behavior:'smooth'})">
+              <button type="button" class="action danger" onclick="openPointUpdateFromAlarm()">
                 📷 Update Now
-              </button>
-              <button type="button" class="action" onclick="playPointAlarmBeep()">
-                🔔 Test Alarm
               </button>
             </div>
           </div>

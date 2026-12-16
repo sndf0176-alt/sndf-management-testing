@@ -426,6 +426,16 @@ function getNightHourlyPhotoEnabled(locationCode,callback){
     [locationCode||''],(error,row)=>callback(error,row?Number(row.enabled)===1:true));
 }
 
+function getPointShiftPhotoEnabled(locationCode,shift,callback){
+  get('SELECT enabled FROM point_update_shift_settings WHERE location_code=? AND shift=?',
+    [locationCode||'',shift||''],(error,setting)=>{
+      if(error)return callback(error);
+      if(setting)return callback(null,Number(setting.enabled)===1);
+      if(isNightDutyShift(shift))return getNightHourlyPhotoEnabled(locationCode,callback);
+      callback(null,true);
+    });
+}
+
 function isNightDutyShift(shift){
   return ['Night Shift','Night Shift 8H'].includes(String(shift||''));
 }
@@ -669,7 +679,7 @@ function processOpenPointAlerts(settings,now,done){
       }
       pointStatusForStaff(alert.staff_id,(statusError,status)=>{
         if(statusError){console.error('Point alert status check failed:',statusError.message);return next();}
-        if(status?.night_requirement_enabled===false){
+        if(status?.photo_update_enabled===false||status?.night_requirement_enabled===false){
           db.run(`UPDATE point_update_alerts SET status='DISABLED',completed_at=?,updated_at=?
             WHERE id=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
           [now.toISOString(),now.toISOString(),alert.id],disableError=>{
@@ -1903,6 +1913,7 @@ function pointStatusForStaff(staffId, cb, suppliedSettings=null){
         if(locationError)return cb(locationError);
         cb(null,{
           required:true,attendance_id:att.id,shift:att.shift,location_code:att.location_code||'',
+          photo_update_enabled:activeSettings.photo_update_enabled??true,
           night_requirement_enabled:activeSettings.night_requirement_enabled??null,
           location_name:location?.location_name||'',last_at:last?.captured_at||null,
           check_in_at:att.check_in_at||att.check_in||null,due_at:dueAt.toISOString(),
@@ -1917,15 +1928,20 @@ function pointStatusForStaff(staffId, cb, suppliedSettings=null){
       });
     });
     };
-    if(att.role==='guard'&&isNightDutyShift(att.shift)){
-      return getNightHourlyPhotoEnabled(att.location_code,(settingError,enabled)=>{
+    if(att.role==='guard'){
+      return getPointShiftPhotoEnabled(att.location_code,att.shift,(settingError,enabled)=>{
         if(settingError)return cb(settingError);
         if(!enabled)return cb(null,{
-          required:false,night_requirement_enabled:false,shift:att.shift,
+          required:false,photo_update_enabled:false,night_requirement_enabled:false,shift:att.shift,
           attendance_id:att.id,location_code:att.location_code||'',
-          shift_active:!att.check_out,reason:'Night hourly photo updates are disabled for this location.'
+          shift_active:!att.check_out,reason:'Photo updates are disabled for this location and shift.'
         });
-        calculateStatus({...settings,interval_minutes:60,night_requirement_enabled:true});
+        calculateStatus({
+          ...settings,
+          interval_minutes:isNightDutyShift(att.shift)?60:settings.interval_minutes,
+          photo_update_enabled:true,
+          night_requirement_enabled:isNightDutyShift(att.shift)?true:null
+        });
       });
     }
     calculateStatus(settings);
@@ -1952,7 +1968,9 @@ app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
   }
   pointStatusForStaff(req.user.staff_id,(e,status)=>{
     if(e)return res.status(500).json({error:e.message});
-    if(status?.night_requirement_enabled===false)return res.status(403).json({error:'Night Hourly Photo Update is disabled for this Location.'});
+    if(status?.photo_update_enabled===false||status?.night_requirement_enabled===false){
+      return res.status(403).json({error:`Photo Update is OFF for ${status.location_code||'this Location'} • ${status.shift||'current shift'}.`});
+    }
     if(!status.required||!status.shift_active)return res.status(403).json({error:'Hourly Point Update can only be submitted during your active attendance shift.'});
     if(!status.due)return res.status(409).json({error:`Next Point Update is due at ${new Date(status.due_at).toLocaleTimeString()}.`});
     checkGeofence(status.location_code,location,(ge,geo)=>{
@@ -1977,10 +1995,10 @@ app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
             });
         });
       };
-      if(status.night_requirement_enabled===true){
-        return getNightHourlyPhotoEnabled(status.location_code,(settingError,enabled)=>{
+      if(req.user.role==='guard'&&status.photo_update_enabled===true){
+        return getPointShiftPhotoEnabled(status.location_code,status.shift,(settingError,enabled)=>{
           if(settingError)return res.status(500).json({error:settingError.message});
-          if(!enabled)return res.status(403).json({error:'Night Hourly Photo Update was disabled for this Location before the photo could be saved.'});
+          if(!enabled)return res.status(403).json({error:'Photo Update was disabled for this Location and Shift before the photo could be saved.'});
           savePointUpdate();
         });
       }
@@ -1994,7 +2012,7 @@ app.get('/api/point-updates',auth,roles('admin','master_admin'),(req,res)=>{
   if(['guard','supervisor'].includes(role)){where.push('p.role=?');params.push(role)}
   if(location!=='all'&&location){where.push('p.location_code=?');params.push(location)}
   if(date){where.push('substr(p.captured_at,1,10)=?');params.push(date)}
-  let sql=`SELECT p.* FROM point_updates p`;
+  let sql=`SELECT p.*,l.name AS location_name FROM point_updates p LEFT JOIN locations l ON l.code=p.location_code`;
   if(where.length)sql+=' WHERE '+where.join(' AND ');
   sql+=' ORDER BY p.captured_at DESC,p.id DESC LIMIT 1000';
   all(sql,params,res);
@@ -2070,6 +2088,119 @@ app.put('/api/point-monitoring/night-hourly/settings/:location_code',auth,roles(
   });
 });
 
+app.get('/api/point-monitoring/shift-photo/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  db.all(`SELECT choices.location_code,choices.location_name,choices.active,choices.duty_hours,choices.shift,
+      COALESCE(photo.enabled,
+        CASE WHEN choices.shift IN ('Night Shift','Night Shift 8H')
+          THEN COALESCE(legacy.enabled,1) ELSE 1 END) AS enabled,
+      COALESCE(photo.updated_by,legacy.updated_by) AS updated_by,
+      COALESCE(photo.updated_at,legacy.updated_at) AS updated_at,
+      COALESCE(photo_user.name,legacy_user.name) AS updated_by_name
+    FROM (
+      SELECT l.code AS location_code,l.name AS location_name,l.active,l.duty_hours,'Morning Shift' AS shift
+        FROM locations l WHERE l.duty_hours=8
+      UNION ALL
+      SELECT l.code,l.name,l.active,l.duty_hours,'Evening Shift'
+        FROM locations l WHERE l.duty_hours=8
+      UNION ALL
+      SELECT l.code,l.name,l.active,l.duty_hours,'Night Shift 8H'
+        FROM locations l WHERE l.duty_hours=8
+      UNION ALL
+      SELECT l.code,l.name,l.active,l.duty_hours,'Day Shift'
+        FROM locations l WHERE l.duty_hours<>8
+      UNION ALL
+      SELECT l.code,l.name,l.active,l.duty_hours,'Night Shift'
+        FROM locations l WHERE l.duty_hours<>8
+    ) choices
+    LEFT JOIN point_update_shift_settings photo
+      ON photo.location_code=choices.location_code AND photo.shift=choices.shift
+    LEFT JOIN night_hourly_photo_settings legacy ON legacy.location_code=choices.location_code
+    LEFT JOIN staff photo_user ON photo_user.staff_id=photo.updated_by
+    LEFT JOIN staff legacy_user ON legacy_user.staff_id=legacy.updated_by
+    ORDER BY choices.location_name,choices.location_code,choices.shift`,[],(error,rows)=>
+      error?res.status(500).json({error:error.message}):res.json(rows));
+});
+
+app.get('/api/point-monitoring/shift-photo/history',auth,roles('admin','master_admin'),(req,res)=>{
+  db.all(`SELECT h.id,h.location_code,h.shift,h.previous_enabled,h.enabled,h.changed_by,h.changed_at,
+      l.name AS location_name,s.name AS changed_by_name
+    FROM point_update_shift_setting_history h
+    LEFT JOIN locations l ON l.code=h.location_code
+    LEFT JOIN staff s ON s.staff_id=h.changed_by
+    UNION ALL
+    SELECT h.id,h.location_code,'Night Shift' AS shift,h.previous_enabled,h.enabled,h.changed_by,h.changed_at,
+      l.name AS location_name,s.name AS changed_by_name
+    FROM night_hourly_photo_setting_history h
+    LEFT JOIN locations l ON l.code=h.location_code
+    LEFT JOIN staff s ON s.staff_id=h.changed_by
+    ORDER BY changed_at DESC LIMIT 100`,[],(error,rows)=>
+      error?res.status(500).json({error:error.message}):res.json(rows));
+});
+
+app.put('/api/point-monitoring/shift-photo/settings/:location_code/:shift',auth,roles('admin','master_admin'),(req,res)=>{
+  const locationCode=String(req.params.location_code||'').trim();
+  const shift=String(req.params.shift||'').trim();
+  const input=req.body||{};
+  if(input.enabled!==true&&input.enabled!==false&&input.enabled!==0&&input.enabled!==1){
+    return res.status(400).json({error:'enabled must be a boolean or 0/1'});
+  }
+  const enabled=input.enabled===true||input.enabled===1?1:0;
+  get('SELECT code,duty_hours FROM locations WHERE code=?',[locationCode],(locationError,location)=>{
+    if(locationError)return res.status(500).json({error:locationError.message});
+    if(!location)return res.status(404).json({error:'Location not found'});
+    if(!shiftForDutyHours(location.duty_hours).includes(shift)){
+      return res.status(400).json({error:'Select a shift that matches this Location duty type'});
+    }
+    get('SELECT enabled FROM point_update_shift_settings WHERE location_code=? AND shift=?',
+      [locationCode,shift],(settingError,setting)=>{
+        if(settingError)return res.status(500).json({error:settingError.message});
+        const checkLegacy=callback=>{
+          if(setting)return callback(null,Number(setting.enabled)===1);
+          if(isNightDutyShift(shift))return getNightHourlyPhotoEnabled(locationCode,callback);
+          callback(null,true);
+        };
+        checkLegacy((currentError,wasEnabled)=>{
+          if(currentError)return res.status(500).json({error:currentError.message});
+          if(Number(wasEnabled)===enabled)return res.json({location_code:locationCode,shift,enabled,changed:false});
+          const changedAt=new Date().toISOString();
+          db.run('BEGIN IMMEDIATE',beginError=>{
+            if(beginError)return res.status(500).json({error:beginError.message});
+            db.run(`INSERT INTO point_update_shift_settings(location_code,shift,enabled,updated_by,updated_at)
+              VALUES(?,?,?,?,?) ON CONFLICT(location_code,shift) DO UPDATE SET
+              enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+            [locationCode,shift,enabled,req.user.staff_id,changedAt],writeError=>{
+              if(writeError)return db.run('ROLLBACK',()=>res.status(500).json({error:writeError.message}));
+              db.run(`INSERT INTO point_update_shift_setting_history
+                (location_code,shift,previous_enabled,enabled,changed_by,changed_at)
+                VALUES(?,?,?,?,?,?)`,
+              [locationCode,shift,wasEnabled?1:0,enabled,req.user.staff_id,changedAt],historyError=>{
+                if(historyError)return db.run('ROLLBACK',()=>res.status(500).json({error:historyError.message}));
+                const alertSql=enabled
+                  ? `UPDATE point_update_alerts SET status='ACTIVE',completed_at=NULL,updated_at=?
+                     WHERE location_code=? AND status='DISABLED' AND attendance_id IN
+                     (SELECT id FROM attendance WHERE check_out IS NULL AND shift=?)`
+                  : `UPDATE point_update_alerts SET status='DISABLED',completed_at=?,updated_at=?
+                     WHERE location_code=? AND status IN ('ACTIVE','ACKNOWLEDGED') AND attendance_id IN
+                     (SELECT id FROM attendance WHERE check_out IS NULL AND shift=?)`;
+                const alertParams=enabled?[changedAt,locationCode,shift]:[changedAt,changedAt,locationCode,shift];
+                db.run(alertSql,alertParams,alertError=>{
+                  if(alertError)return db.run('ROLLBACK',()=>res.status(500).json({error:alertError.message}));
+                  db.run('COMMIT',commitError=>{
+                    if(commitError)return res.status(500).json({error:commitError.message});
+                    audit(req.user,'POINT_SHIFT_PHOTO_SETTING_CHANGED',locationCode,
+                      `${shift}: ${wasEnabled?'ON':'OFF'} -> ${enabled?'ON':'OFF'}`);
+                    res.json({location_code:locationCode,shift,enabled,changed:true,
+                      updated_by:req.user.staff_id,updated_at:changedAt});
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+  });
+});
+
 app.put('/api/point-monitoring/settings',auth,roles('admin','master_admin'),(req,res)=>{
   const input=req.body||{};
   const hasShiftWindow=input.shift_start!==undefined||input.shift_end!==undefined;
@@ -2135,22 +2266,24 @@ app.get('/api/point-monitoring/dashboard',auth,roles('admin','master_admin'),(re
         if(filters.staff_id)visible=visible.filter(row=>row.staff_id.toLowerCase().includes(String(filters.staff_id).toLowerCase()));
         if(filters.field_officer&&filters.field_officer!=='all')visible=visible.filter(row=>row.field_officer_id===filters.field_officer);
         if(filters.supervisor&&filters.supervisor!=='all')visible=visible.filter(row=>row.supervisor_id===filters.supervisor);
-        if(filters.shift&&filters.shift!=='all'&&filters.shift!=='Night Shift')visible=[];
+        if(filters.shift&&filters.shift!=='all')visible=visible.filter(row=>row.shift===filters.shift);
         const today=getLocalDate(new Date(),settings.time_zone);
         const date=String(filters.date||today);
-        db.all(`SELECT a.*,s.name AS staff_name FROM point_update_alerts a
+        db.all(`SELECT a.*,s.name AS staff_name,attendance.shift AS shift FROM point_update_alerts a
           LEFT JOIN staff s ON s.staff_id=a.staff_id
+          LEFT JOIN attendance ON attendance.id=a.attendance_id
           WHERE a.status IN ('ACTIVE','ACKNOWLEDGED','COMPLETED','EXPIRED')
           ORDER BY a.missed_at DESC LIMIT 1000`,[],(alertError,alerts)=>{
           if(alertError)return res.status(500).json({error:alertError.message});
           const filteredAlerts=alerts.filter(alert=>
             getLocalDate(alert.missed_at,settings.time_zone)===date&&
             (!filters.location||filters.location==='all'||alert.location_code===filters.location)&&
+            (!filters.shift||filters.shift==='all'||alert.shift===filters.shift)&&
             (!filters.staff_id||alert.staff_id.toLowerCase().includes(String(filters.staff_id).toLowerCase()))
           );
           const liveAlerts=filteredAlerts.filter(alert=>['ACTIVE','ACKNOWLEDGED'].includes(alert.status));
           const updatedToday=new Set();
-          db.all('SELECT staff_id,captured_at FROM point_updates WHERE shift=? ORDER BY captured_at DESC', ['Night Shift'],(updateError,updates)=>{
+          db.all('SELECT staff_id,captured_at,shift FROM point_updates ORDER BY captured_at DESC',[],(updateError,updates)=>{
             if(updateError)return res.status(500).json({error:updateError.message});
             updates.forEach(update=>{if(getLocalDate(update.captured_at,settings.time_zone)===date)updatedToday.add(update.staff_id);});
             const rows=visible.map(row=>{
@@ -2167,7 +2300,7 @@ app.get('/api/point-monitoring/dashboard',auth,roles('admin','master_admin'),(re
               updates_pending:rows.filter(row=>row.monitoring_status==='PENDING').length,
               missed_updates:rows.filter(row=>row.monitoring_status==='MISSED'||row.monitoring_status==='ACKNOWLEDGED').length
             };
-            const lastUpdate=updates.find(update=>visible.some(row=>row.staff_id===update.staff_id));
+            const lastUpdate=updates.find(update=>visible.some(row=>row.staff_id===update.staff_id&&row.shift===update.shift));
             const lastAlert=liveAlerts[0];
             const latestUpdate=lastUpdate?.captured_at||null;
             const nextDue=rows.filter(row=>row.due_at).sort((a,b)=>a.due_at.localeCompare(b.due_at))[0]?.due_at||null;
@@ -2182,27 +2315,13 @@ app.get('/api/point-monitoring/dashboard',auth,roles('admin','master_admin'),(re
 });
 
 app.post('/api/point-monitoring/alerts/:id/acknowledge',auth,(req,res)=>{
-  if(!['admin','master_admin','field_officer','officer'].includes(req.user.role)){
-    return res.status(403).json({error:'Only Admin, Master Admin or assigned Field Officer can acknowledge alerts'});
+  if(!['admin','master_admin'].includes(req.user.role)){
+    return res.status(403).json({error:'Only Admin or Master Admin can acknowledge alerts'});
   }
   get(`SELECT a.*,s.name AS staff_name FROM point_update_alerts a
     LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.id=?`,[req.params.id],(error,alert)=>{
     if(error)return res.status(500).json({error:error.message});
     if(!alert)return res.status(404).json({error:'Missed Point Update alert not found'});
-    if(['field_officer','officer'].includes(req.user.role)){
-      get(`SELECT 1 AS allowed WHERE EXISTS (
-        SELECT 1 FROM location_assignments WHERE staff_id=? AND location_code=?
-      ) OR EXISTS (
-        SELECT 1 FROM staff g WHERE g.staff_id=? AND (
-          g.parent_id=? OR g.reliever_parent_id=?
-        )
-      )`,[req.user.staff_id,alert.location_code,alert.staff_id,req.user.staff_id,req.user.staff_id],(permissionError,permission)=>{
-        if(permissionError)return res.status(500).json({error:permissionError.message});
-        if(!permission)return res.status(403).json({error:'This alert is not assigned to your locations'});
-        acknowledgePointAlert(req,res,alert);
-      });
-      return;
-    }
     acknowledgePointAlert(req,res,alert);
   });
 });
@@ -2280,8 +2399,10 @@ app.get('/api/point-monitoring/alerts',auth,roles('admin','master_admin','field_
         : '1=1';
   const params=role==='guard'?[staffId]:role==='supervisor'?[staffId,staffId]:['field_officer','officer'].includes(role)?[staffId,staffId,staffId]:[];
   db.all(`SELECT a.id,a.staff_id,COALESCE(s.name,a.staff_id) AS staff_name,a.location_code,a.location_name,
+      attendance.shift,
       a.due_at,a.missed_at,a.created_at,a.status,a.priority,a.last_update_at
     FROM point_update_alerts a LEFT JOIN staff s ON s.staff_id=a.staff_id
+    LEFT JOIN attendance ON attendance.id=a.attendance_id
     WHERE ${scope} AND a.status IN ('ACTIVE','ACKNOWLEDGED')
     ORDER BY a.missed_at DESC LIMIT 200`,params,(error,production)=>{
     if(error)return res.status(500).json({error:error.message});
@@ -2311,8 +2432,10 @@ app.get('/api/point-monitoring/team',auth,roles('field_officer','officer','super
   const params=isSupervisor?[req.user.staff_id,req.user.staff_id]:[req.user.staff_id];
   getPointMonitoringSettings((settingsError,settings)=>{
     if(settingsError)return res.status(500).json({error:settingsError.message});
-    db.all(`SELECT g.staff_id,g.name,g.location_code,g.parent_id,g.reliever_parent_id
-      FROM staff g WHERE g.status='active' AND ${scope} ORDER BY g.location_code,g.name`,params,(guardError,guards)=>{
+    db.all(`SELECT g.staff_id,g.name,g.location_code,g.assigned_shift,g.parent_id,g.reliever_parent_id,
+        l.name AS location_name
+      FROM staff g LEFT JOIN locations l ON l.code=g.location_code
+      WHERE g.status='active' AND ${scope} ORDER BY g.location_code,g.name`,params,(guardError,guards)=>{
       if(guardError)return res.status(500).json({error:guardError.message});
       const rows=[];
       let index=0;
@@ -2324,9 +2447,11 @@ app.get('/api/point-monitoring/team',auth,roles('field_officer','officer','super
           const current=status?.required&&status.shift_active;
           rows.push({
             ...guard,
+            shift:status?.shift||guard.assigned_shift||'',
+            location_name:status?.location_name||guard.location_name||'',
             last_update_at:status?.last_at||null,
             due_at:current?status.due_at:null,
-            monitoring_status:status?.night_requirement_enabled===false?'DISABLED':
+            monitoring_status:status?.photo_update_enabled===false||status?.night_requirement_enabled===false?'DISABLED':
               !current?'OFF_DUTY':status.missed?'MISSED':status.due?'PENDING':'COMPLETED'
           });
           next();
@@ -3807,6 +3932,23 @@ function ensurePointMonitoringSchema(done){
     `CREATE TABLE IF NOT EXISTS night_hourly_photo_setting_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       location_code TEXT NOT NULL,
+      previous_enabled INTEGER NOT NULL CHECK(previous_enabled IN (0,1)),
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      changed_by TEXT NOT NULL,
+      changed_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_update_shift_settings (
+      location_code TEXT NOT NULL,
+      shift TEXT NOT NULL,
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      updated_by TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(location_code,shift)
+    )`,
+    `CREATE TABLE IF NOT EXISTS point_update_shift_setting_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      location_code TEXT NOT NULL,
+      shift TEXT NOT NULL,
       previous_enabled INTEGER NOT NULL CHECK(previous_enabled IN (0,1)),
       enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
       changed_by TEXT NOT NULL,

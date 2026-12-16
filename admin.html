@@ -756,7 +756,7 @@
             </p>
           </div>
           <div id="pointMonitorAlarmBanner" class="point-monitor-alarm hidden" role="alert">
-            <b>🚨 MISSED NIGHT DUTY POINT UPDATE</b>
+            <b>🚨 MISSED POINT UPDATE</b>
             <span id="pointMonitorAlarmText">An active guard update is overdue.</span>
           </div>
           <div id="pointMonitoringSummary" class="point-monitor-summary"></div>
@@ -774,18 +774,19 @@
             </form>
           </div>
           <div class="panel">
-            <h3>Night Duty Hourly Photo Update Control</h3>
-            <p class="muted-note">हर Location के लिए अलग control। ON पर Night Shift और Night Shift 8H में हर 60 मिनट पर photo update अनिवार्य है। OFF करने पर नई requirement और active alarm बंद होंगे; पुराने photos/history सुरक्षित रहेंगे। Morning/Day Shift प्रभावित नहीं होंगे।</p>
+            <h3>Photo Update & Alarm Control</h3>
+            <p class="muted-note">Location और shift चुनकर photo update/alarm ON या OFF करें। ON होने पर guard को configured interval (default 60 minutes) पर live photo और GPS देना होगा; alarm photo submit होने तक जारी रहेगा।</p>
             <form id="nightHourlyPhotoSettingsForm" class="download-toolbar">
               <label>Location<select id="nightHourlyPhotoLocation" required><option value="">Loading Locations…</option></select></label>
-              <label><input id="nightHourlyPhotoEnabled" type="checkbox" checked> Night Hourly Photo Updates ON</label>
-              <button class="action primary-action" type="submit">Save Location Setting</button>
+              <label>Shift<select id="nightHourlyPhotoShift" required><option value="">Select shift</option></select></label>
+              <label><input id="nightHourlyPhotoEnabled" type="checkbox" checked> Photo Update & Alarm ON</label>
+              <button class="action primary-action" type="submit">Save Setting</button>
               <span id="nightHourlyPhotoUpdated" class="muted-note" aria-live="polite"></span>
             </form>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Changed At</th><th>Location</th><th>Previous</th><th>New Setting</th><th>Changed By</th></tr></thead>
-                <tbody id="nightHourlyPhotoHistoryRows"><tr><td colspan="5">Loading setting history…</td></tr></tbody>
+                <thead><tr><th>Changed At</th><th>Location</th><th>Shift</th><th>Previous</th><th>New Setting</th><th>Changed By</th></tr></thead>
+                <tbody id="nightHourlyPhotoHistoryRows"><tr><td colspan="6">Loading setting history…</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -817,15 +818,15 @@
           <div class="panel table-wrap">
             <h3>Active Guards & Update Status</h3>
             <table>
-              <thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Field Officer</th><th>Supervisor</th><th>Last Update</th><th>Next Due</th><th>Status</th></tr></thead>
-              <tbody id="pointMonitorGuardRows"><tr><td colspan="8">Loading monitoring status…</td></tr></tbody>
+              <thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Shift</th><th>Field Officer</th><th>Supervisor</th><th>Last Update</th><th>Next Due</th><th>Status</th></tr></thead>
+              <tbody id="pointMonitorGuardRows"><tr><td colspan="9">Loading monitoring status…</td></tr></tbody>
             </table>
           </div>
           <div class="panel table-wrap">
             <h3>Missed Updates & Acknowledgements</h3>
             <table>
-              <thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Due</th><th>Missed</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody id="pointMonitorAlertRows"><tr><td colspan="8">Loading alerts…</td></tr></tbody>
+              <thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Shift</th><th>Due</th><th>Missed</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody id="pointMonitorAlertRows"><tr><td colspan="9">Loading alerts…</td></tr></tbody>
             </table>
           </div>
           <div class="panel table-wrap">
@@ -851,9 +852,7 @@
                   <th>
                     ID
                   </th>
-                  <th>
-                    Location Code
-                  </th>
+                  <th>Location</th>
                   <th>
                     Live Location
                   </th>
@@ -1228,21 +1227,8 @@
             <!-- END SECTION: FORM -->
           </div>
           <div class="panel">
-            <h3>Dual Supervisor Visibility & Guard Transfers</h3>
-            <p class="muted-note">Temporary Duty से Guard का permanent Parent/Location नहीं बदलेगा। Permanent Transfer की future Effective Date होने पर बदलाव उस तारीख पर लागू होगा।</p>
-            <form id="temporaryGuardAssignmentForm" class="grid-form">
-              <strong>Temporary Duty</strong>
-              <select name="guard_id" id="temporaryGuardId" required><option value="">Select Guard</option></select>
-              <select name="to_supervisor_id" id="temporarySupervisorId" required><option value="">Temporary Supervisor</option></select>
-              <select name="to_location_code" id="temporaryLocationCode" required><option value="">Duty Location</option></select>
-              <select name="duty_hours" id="temporaryDutyHours" required><option value="12">12 Hours</option><option value="8">8 Hours</option></select>
-              <select name="duty_shift" id="temporaryDutyShift" required><option value="">Select Duty Shift</option></select>
-              <label>Transfer Date<input type="date" name="transfer_date" id="temporaryTransferDate" required></label>
-              <label>Effective Date<input type="date" name="effective_date" id="temporaryEffectiveDate" required></label>
-              <label>End Date<input type="date" name="end_date" id="temporaryEndDate" required></label>
-              <button class="action primary-action" type="submit">Assign Temporary Duty</button>
-            </form>
-            <hr>
+            <h3>Permanent Guard Transfer</h3>
+            <p class="muted-note">Permanent transfer future Effective Date par apply hoga.</p>
             <form id="permanentGuardTransferForm" class="grid-form">
               <strong>Permanent Transfer</strong>
               <select name="guard_id" id="permanentGuardId" required><option value="">Select Guard</option></select>
@@ -1251,8 +1237,8 @@
               <label>Transfer Date<input type="date" name="transfer_date" id="permanentTransferDate" required></label>
               <label>Effective Date<input type="date" name="effective_date" id="permanentEffectiveDate" required></label>
               <button class="action primary-action" type="submit">Transfer Permanently</button>
+              <div data-assignment-message class="status" role="status"></div>
             </form>
-            <div id="guardAssignmentMessage" class="status" role="status"></div>
           </div>
           <div class="panel table-wrap">
             <h3>Complete Guard Transfer History — Admin / Master Admin</h3>
@@ -1553,6 +1539,22 @@
           <h2>
             Point Transfer Requests
           </h2>
+          <details class="panel">
+            <summary><strong>Temporary Duty</strong></summary>
+            <p class="muted-note">Temporary assignment permanent point/parent ko change nahi karti.</p>
+            <form id="temporaryGuardAssignmentForm" class="grid-form">
+              <select name="guard_id" id="temporaryGuardId" required><option value="">Select Guard</option></select>
+              <select name="to_supervisor_id" id="temporarySupervisorId" required><option value="">Temporary Supervisor</option></select>
+              <select name="to_location_code" id="temporaryLocationCode" required><option value="">Duty Location</option></select>
+              <select name="duty_hours" id="temporaryDutyHours" required><option value="12">12 Hours</option><option value="8">8 Hours</option></select>
+              <select name="duty_shift" id="temporaryDutyShift" required><option value="">Select Duty Shift</option></select>
+              <label>Transfer Date<input type="date" name="transfer_date" id="temporaryTransferDate" required></label>
+              <label>Effective Date<input type="date" name="effective_date" id="temporaryEffectiveDate" required></label>
+              <label>End Date<input type="date" name="end_date" id="temporaryEndDate" required></label>
+              <button class="action primary-action" type="submit">Assign Temporary Duty</button>
+              <div data-assignment-message class="status" role="status"></div>
+            </form>
+          </details>
           <div class="panel">
             <p class="muted-note">
               Pending point transfer requests yahan show hongi. Admin/Master Admin request approve/reject kar sakte hain, ya bina request ke Staff ID dal kar direct point change kar sakte hain.
