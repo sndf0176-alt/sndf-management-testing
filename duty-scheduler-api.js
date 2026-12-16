@@ -2,7 +2,7 @@ const sqlite3 = require('sqlite3').verbose();
 
 const VALID_STATUSES = ['Scheduled', 'Open', 'Closed', 'Absent', 'Replaced', 'Cancelled'];
 const MANAGERS = ['master_admin', 'admin', 'field_officer'];
-const DUTY_ROLES = [...MANAGERS, 'supervisor', 'guard', 'officer'];
+const DUTY_ROLES = [...MANAGERS, 'officer'];
 const STANDARD_SHIFTS = [
   { dutyHours: 8, name: 'Morning Shift', start: '06:00', end: '14:00' },
   { dutyHours: 8, name: 'Evening Shift', start: '14:00', end: '22:00' },
@@ -288,7 +288,6 @@ async function seedLocationShiftDefaults(database, locationCode) {
 function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml }) {
   const manager = roles(...MANAGERS);
   const shiftManager = roles('master_admin', 'admin');
-  const managerAndSupervisor = roles(...MANAGERS, 'supervisor');
 
   async function inTransaction(work) {
     const connection = new sqlite3.Database(dbPath);
@@ -803,7 +802,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
     }
   });
 
-  app.post('/api/duty/schedules', auth, managerAndSupervisor, async (req, res) => {
+  app.post('/api/duty/schedules', auth, manager, async (req, res) => {
     if (!MANAGERS.includes(req.user.role)) return res.status(403).json({ error: 'Supervisors cannot create schedules' });
     const data = req.body || {};
     if (data.guard_id) return res.status(400).json({ error: 'Duty schedules are assigned by location; do not select an individual Guard ID' });
@@ -886,7 +885,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
     }
   });
 
-  app.put('/api/duty/schedules/:id', auth, managerAndSupervisor, async (req, res) => {
+  app.put('/api/duty/schedules/:id', auth, manager, async (req, res) => {
     if (!MANAGERS.includes(req.user.role)) return res.status(403).json({ error: 'Supervisors cannot edit schedules' });
     try {
       const saved = await inTransaction(async transactionDb => {
@@ -1170,7 +1169,7 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
     }
   });
 
-  app.get('/api/duty/reports/export', auth, roles('master_admin', 'admin', 'field_officer', 'supervisor'), async (req, res) => {
+  app.get('/api/duty/reports/export', auth, roles(...MANAGERS), async (req, res) => {
     try {
       const format = String(req.query.format || 'xlsx');
       if (!['xlsx', 'csv', 'pdf'].includes(format)) return res.status(400).json({ error: 'Choose Excel, CSV or PDF format' });

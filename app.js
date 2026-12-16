@@ -213,7 +213,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadNightHourlyPhotoSettings();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -1528,7 +1528,7 @@ function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoW
 // SECTION: FUNCTION submitPointUpdate
 // =====================================================
 async function submitPointUpdate(){
-  try{const st=await api('/point-updates/status');if(!st.required)return alert('Point Update is available during an active attendance shift.');if(!st.shift_active)return alert('An active attendance shift is required to submit a production Point Update.');if(!st.due)return alert(`Next update is due at ${new Date(st.due_at).toLocaleTimeString()}.`);if(!pointPhoto)capturePointPhoto();if(!pointPhoto)throw Error('Take the live photo first');await getPointGPS();if(!pointGPS)throw Error('Live GPS location is required');const d=await api('/point-updates',{method:'POST',body:JSON.stringify({photo:pointPhoto,location:pointGPS})});msg('Hourly Point Update submitted ✓');stopPointAlarm();pointPhoto='';const img=$('#pointCaptured');if(img)img.src='';loadPointStatus();}catch(e){alert(e.message)}}
+  try{const st=await api('/point-updates/status');if(st.night_requirement_enabled===false)return alert('Night Hourly Photo Update is OFF for this Location.');if(!st.required)return alert('Point Update is available during an active attendance shift.');if(!st.shift_active)return alert('An active attendance shift is required to submit a production Point Update.');if(!st.due)return alert(`Next update is due at ${new Date(st.due_at).toLocaleTimeString()}.`);if(!pointPhoto)capturePointPhoto();if(!pointPhoto)throw Error('Take the live photo first');await getPointGPS();if(!pointGPS)throw Error('Live GPS location is required');const d=await api('/point-updates',{method:'POST',body:JSON.stringify({photo:pointPhoto,location:pointGPS})});msg('Hourly Point Update submitted ✓');stopPointAlarm();pointPhoto='';const img=$('#pointCaptured');if(img)img.src='';loadPointStatus();}catch(e){alert(e.message)}}
 // END SECTION: FUNCTION submitPointUpdate
 
 // =====================================================
@@ -1538,7 +1538,13 @@ async function loadPointStatus(){
   if(!['guard','supervisor'].includes(role)||!$('#pointStatus'))return;
   try{
     const st=await api('/point-updates/status');
-    const statusText=!st.required?'Point Update is available during an active attendance shift.':
+    const disabledByLocation=st.night_requirement_enabled===false;
+    ['openPointCameraButton','capturePointPhotoButton','submitPointUpdateButton'].forEach(id=>{
+      const button=$('#'+id);if(button)button.disabled=disabledByLocation;
+    });
+    const statusText=disabledByLocation
+      ? `Night Hourly Photo Update is OFF for ${st.location_code||'this Location'}. No hourly upload or alarm is required.`
+      : !st.required?'Point Update is available during an active attendance shift.':
       !st.shift_active?`No active attendance shift. ${st.last_at?`Last successful update: ${new Date(st.last_at).toLocaleString()}.`:''}`:
       st.due?`⚠ Point Update DUE NOW — grace period ${st.grace_minutes} min. Last successful update: ${st.last_at?new Date(st.last_at).toLocaleTimeString():'Shift started'}.`:
       `Next Point Update due: ${new Date(st.due_at).toLocaleTimeString()} • Last successful update: ${st.last_at?new Date(st.last_at).toLocaleTimeString():'Shift started'}`;
@@ -1802,6 +1808,61 @@ function localDateInputValue(date=new Date()){
 function formatPointTime(value){
   return value?escape(new Date(value).toLocaleString()):'—';
 }
+
+async function loadNightHourlyPhotoSettings(){
+  const form=$('#nightHourlyPhotoSettingsForm');
+  if(!isAdminRole||!form)return;
+  const locationSelect=$('#nightHourlyPhotoLocation');
+  try{
+    const [settings,history]=await Promise.all([
+      api('/point-monitoring/night-hourly/settings'),
+      api('/point-monitoring/night-hourly/history')
+    ]);
+    const selected=locationSelect?.value||'';
+    if(locationSelect){
+      locationSelect.innerHTML=settings.map(item=>
+        `<option value="${escape(item.location_code)}">${escape(item.location_name||item.location_code)} — ${escape(item.location_code)}${Number(item.active)===0?' (Inactive)':''}</option>`
+      ).join('')||'<option value="">No Locations</option>';
+      if(settings.some(item=>item.location_code===selected))locationSelect.value=selected;
+    }
+    const chosen=settings.find(item=>item.location_code===locationSelect?.value);
+    if(chosen){
+      $('#nightHourlyPhotoEnabled').checked=Number(chosen.enabled)===1;
+      $('#nightHourlyPhotoUpdated').textContent=chosen.updated_at
+        ? `Last changed ${new Date(chosen.updated_at).toLocaleString()} by ${chosen.updated_by_name||chosen.updated_by||'—'}`
+        : 'Default: ON';
+    }
+    const historyBody=$('#nightHourlyPhotoHistoryRows');
+    if(historyBody)historyBody.innerHTML=history.map(item=>`<tr>
+      <td>${escape(new Date(item.changed_at).toLocaleString())}</td>
+      <td>${escape(item.location_name||item.location_code)}<small>${escape(item.location_code)}</small></td>
+      <td>${Number(item.previous_enabled)===1?'ON':'OFF'}</td>
+      <td><b>${Number(item.enabled)===1?'ON':'OFF'}</b></td>
+      <td>${escape(item.changed_by_name||item.changed_by)}</td>
+    </tr>`).join('')||'<tr><td colspan="5">No ON/OFF changes recorded.</td></tr>';
+  }catch(error){
+    const historyBody=$('#nightHourlyPhotoHistoryRows');
+    if(historyBody)historyBody.innerHTML=`<tr><td colspan="5">${escape(error.message)}</td></tr>`;
+  }
+}
+
+$('#nightHourlyPhotoSettingsForm')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const locationCode=$('#nightHourlyPhotoLocation')?.value||'';
+  const status=$('#nightHourlyPhotoUpdated');
+  if(!locationCode)return;
+  try{
+    const saved=await api('/point-monitoring/night-hourly/settings/'+encodeURIComponent(locationCode),{
+      method:'PUT',body:JSON.stringify({enabled:$('#nightHourlyPhotoEnabled').checked})
+    });
+    status.textContent=saved.changed
+      ? `Saved ${saved.enabled?'ON':'OFF'} for ${saved.location_code}.`
+      : `No change: ${saved.enabled?'ON':'OFF'} for ${saved.location_code}.`;
+    await Promise.all([loadNightHourlyPhotoSettings(),loadPointMonitoringDashboard()]);
+  }catch(error){if(status)status.textContent=error.message;}
+});
+
+$('#nightHourlyPhotoLocation')?.addEventListener('change',loadNightHourlyPhotoSettings);
 
 function loadPointMonitorSettings(settings){
   const form=$('#pointMonitoringSettingsForm');

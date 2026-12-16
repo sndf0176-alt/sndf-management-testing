@@ -13,20 +13,24 @@
     return adjusted.toISOString().slice(0, 10);
   };
   const today = localDate(new Date());
+  const dashboardFile = {
+    master_admin: 'admin.html', admin: 'admin.html', field_officer: 'field-officer.html',
+    officer: 'officer.html', supervisor: 'supervisor.html', guard: 'guard.html'
+  }[role];
   let meta = { locations: [], staff: [], shifts: [] };
   let locationShifts = [];
   let schedules = [];
   let calendarDate = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   let selectedReport = [];
 
-  if (!user || !['master_admin', 'admin', 'field_officer', 'officer', 'supervisor', 'guard'].includes(role)) {
+  if (!user) {
     location.replace('login.html');
     return;
   }
-  const dashboardFile = {
-    master_admin: 'admin.html', admin: 'admin.html', field_officer: 'field-officer.html',
-    officer: 'officer.html', supervisor: 'supervisor.html', guard: 'guard.html'
-  }[role];
+  if (!['master_admin', 'admin', 'field_officer', 'officer'].includes(role)) {
+    location.replace(dashboardFile || 'login.html');
+    return;
+  }
   $('#backDashboard').href = dashboardFile;
   $('#dutyWelcome').textContent = `${user.name || role} • ${user.staff_id || ''}`;
   document.querySelectorAll('.manager-only').forEach(element => {
@@ -470,9 +474,13 @@
       }
       const blob = await response.blob();
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
       link.download = format === 'pdf' ? 'duty-report.pdf' : (format === 'xlsx' ? 'duty-report.xlsx' : 'duty-report.csv');
-      link.click(); URL.revokeObjectURL(link.href);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch (error) { showMessage(error.message, true); }
   }
   $('#exportExcel').addEventListener('click', () => exportReport('xlsx'));

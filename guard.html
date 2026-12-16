@@ -40,7 +40,6 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-       
         <button data-view="point-update">
           📸 Point Update
         </button>
@@ -284,7 +283,7 @@
               <b>
                 Active attendance shift:
               </b>
-              Submit the hourly live photo and location during your active shift. Use the Demo Test panel to test alarms without changing real attendance or payroll.
+              Night Shift में configured Location के अनुसार हर 60 मिनट पर live photo और location submit करें। OFF setting होने पर यह requirement और इसका alarm नहीं चलेगा। Demo Test panel production attendance/payroll को नहीं बदलता।
             </p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
@@ -303,13 +302,13 @@
               Checking Point Update status…
             </p>
             <div class="attendance-actions">
-              <button type="button" class="action" onclick="openPointCamera()">
+              <button type="button" class="action" id="openPointCameraButton" onclick="openPointCamera()">
                 Open Camera
               </button>
-              <button type="button" class="action primary-action" onclick="capturePointPhoto()">
+              <button type="button" class="action primary-action" id="capturePointPhotoButton" onclick="capturePointPhoto()">
                 📷 Capture Photo
               </button>
-              <button type="button" class="action success" onclick="submitPointUpdate()">
+              <button type="button" class="action success" id="submitPointUpdateButton" onclick="submitPointUpdate()">
                 ✓ Submit Point Update
               </button>
               <button type="button" class="action" id="enablePointNotifications">

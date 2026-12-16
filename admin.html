@@ -774,6 +774,22 @@
             </form>
           </div>
           <div class="panel">
+            <h3>Night Duty Hourly Photo Update Control</h3>
+            <p class="muted-note">हर Location के लिए अलग control। ON पर Night Shift और Night Shift 8H में हर 60 मिनट पर photo update अनिवार्य है। OFF करने पर नई requirement और active alarm बंद होंगे; पुराने photos/history सुरक्षित रहेंगे। Morning/Day Shift प्रभावित नहीं होंगे।</p>
+            <form id="nightHourlyPhotoSettingsForm" class="download-toolbar">
+              <label>Location<select id="nightHourlyPhotoLocation" required><option value="">Loading Locations…</option></select></label>
+              <label><input id="nightHourlyPhotoEnabled" type="checkbox" checked> Night Hourly Photo Updates ON</label>
+              <button class="action primary-action" type="submit">Save Location Setting</button>
+              <span id="nightHourlyPhotoUpdated" class="muted-note" aria-live="polite"></span>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Changed At</th><th>Location</th><th>Previous</th><th>New Setting</th><th>Changed By</th></tr></thead>
+                <tbody id="nightHourlyPhotoHistoryRows"><tr><td colspan="5">Loading setting history…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
             <h3>Isolated Alarm Demo Test Mode</h3>
             <p class="muted-note">Demo cycles and submissions are stored separately. They do not change attendance, payroll, or production point updates.</p>
             <form id="pointDemoSettingsForm" class="download-toolbar">

@@ -62,3 +62,11 @@ On startup, the server safely creates the `duty_schedules`, `regular_duty_assign
 Shift times are configured per location in `location_shift_types`; the same shift name can have different times at different locations. Each location receives only its compatible standard shifts (8-hour: Morning, Evening, Night 8H; 12-hour: Day, Night), including when a location is added after startup. Admins and Field Officers can use the focused Shift Assignment page to select a location, enter a Guard ID, and choose a shift. New Guards have no assigned shift by default; attendance is blocked until an Admin or Field Officer assigns one. A regular Guard assignment starts today and repeats daily until stopped; the selected ongoing assignment is used by the existing attendance shift lookup. Daily schedule records are generated as those dates are viewed or reported; stopping an assignment cancels its future scheduled duties. Reliever assignments remain limited by their selected start and end dates.
 
 Reliever assignments support up to 31 consecutive days per submission; each date is independently validated and stored. Duty Reports export as native Excel `.xlsx` workbooks, CSV, or PDF. Railway uses the same configured persistent SQLite data directory as the rest of the application.
+
+## Guard transfers
+
+Temporary Duty and Permanent Transfer use dated assignment history, supervisor-scoped attendance, and an attendance duty-location snapshot. Admin and Master Admin can manage assignments and view the full history from **Create / Manage Members**. See [GUARD_DUAL_SUPERVISOR_TRANSFERS.md](./GUARD_DUAL_SUPERVISOR_TRANSFERS.md) for the data and API behavior.
+
+## Night hourly photo control
+
+Admin and Master Admin can enable/disable mandatory hourly photo updates per location in **Point Update → Night Duty Hourly Photo Update Control**. Settings default to ON and persist across restarts. When enabled, Guards on `Night Shift` or `Night Shift 8H` use a fixed 60-minute interval; disabled locations stop creating or notifying on active production alarms. Other shifts retain the existing global point-monitoring interval and flow. Changes are recorded in `night_hourly_photo_setting_history`; existing point-update photos are retained.
