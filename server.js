@@ -3653,14 +3653,17 @@ app.get('/api/reports/payroll/export',auth,roles('admin','master_admin'),(req,re
 // Login supports all six configured staff roles.
 app.post('/api/login',(req,res)=>{
   const {staff_id,password,role}=req.body||{};
-  if(!staff_id||!password||!['master_admin','admin','field_officer','officer','supervisor','guard'].includes(role))return res.status(400).json({error:'Select a valid login role, Staff ID and password'});
+  const validRoles=['master_admin','admin','field_officer','officer','supervisor','guard'];
+  if(!staff_id||!password||(role!==undefined&&!validRoles.includes(role)))return res.status(400).json({error:'Enter a valid Staff ID and password'});
 
   // ============================= LOGIN =============================
   // Passwords are stored as bcrypt hashes. Verify the entered password
-  // after finding the account by Staff ID and role.
-  get('SELECT id,role,name,staff_id,password,post,salary,location_code,parent_id,status,suspended_until,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE staff_id=? AND role=?',[staff_id,role],async (err,user)=>{
+  // after finding the account by Staff ID; older clients may still supply a role.
+  const roleFilter=role===undefined?'':' AND role=?';
+  const loginParams=role===undefined?[String(staff_id).trim()]:[String(staff_id).trim(),role];
+  get(`SELECT id,role,name,staff_id,password,post,salary,location_code,parent_id,status,suspended_until,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE staff_id=?${roleFilter}`,loginParams,async (err,user)=>{
     if(err)return res.status(500).json({error:err.message});
-    if(!user)return res.status(401).json({error:'Wrong Staff ID, password or role'});
+    if(!user)return res.status(401).json({error:'Wrong Staff ID or password'});
 
     let passwordOk=false;
     try { passwordOk=await bcrypt.compare(String(password),String(user.password)); } catch(e) { passwordOk=false; }
@@ -3670,10 +3673,10 @@ app.post('/api/login',(req,res)=>{
       passwordOk=true;
       try { const hashed=await bcrypt.hash(String(password),12); db.run('UPDATE staff SET password=? WHERE id=?',[hashed,user.id],()=>{}); } catch(e) {}
     }
-    if(!passwordOk)return res.status(401).json({error:'Wrong Staff ID, password or role'});
+    if(!passwordOk)return res.status(401).json({error:'Wrong Staff ID or password'});
     delete user.password;
     if(user.status==='suspended'&&user.suspended_until&&new Date(user.suspended_until)>new Date())return res.status(403).json({error:`Account suspended until ${new Date(user.suspended_until).toLocaleString()}`});
-    const redirect={master_admin:'admin.html',admin:'admin.html',field_officer:'field-officer.html',officer:'officer.html',supervisor:'supervisor.html',guard:'guard.html'}[role];
+    const redirect={master_admin:'admin.html',admin:'admin.html',field_officer:'field-officer.html',officer:'officer.html',supervisor:'supervisor.html',guard:'guard.html'}[user.role];
     audit({staff_id:user.staff_id,role:user.role},'LOGIN_SUCCESS',user.staff_id,'Successful login');
     res.json({message:'Login successful',redirect,user,token:signAuthToken(user)});
   });

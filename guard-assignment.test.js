@@ -55,6 +55,11 @@ async function main() {
     }
     assert.equal(ready, true, 'isolated backend starts');
 
+    const homeResponse = await fetch(`http://127.0.0.1:${port}/`);
+    const homeHtml = await homeResponse.text();
+    assert.equal(homeResponse.ok, true, 'home page loads');
+    assert.match(homeHtml, /window\.location\.replace\('login\.html'\)/, 'home page opens staff login directly');
+
     const db = new sqlite3.Database(path.join(base, 'sndf.db'));
     const password = await bcrypt.hash('test-password-123', 10);
     await dbRun(db, `INSERT INTO locations(code,name,address,latitude,longitude,radius_meters,duty_hours)
@@ -88,6 +93,12 @@ async function main() {
     }
 
     const admin = await login('adi123', 'master_admin', 'Test-Admin-Password-123!');
+    const rolelessLogin = await request('/api/login', null, 'POST', {
+      staff_id: 'G-TEST',
+      password: 'test-password-123'
+    });
+    assert.equal(rolelessLogin.status, 200, 'login succeeds without selecting a role');
+    assert.equal(rolelessLogin.data.redirect, 'guard.html', 'dashboard is chosen from the account role');
     const supervisorA = await login('SUP-A', 'supervisor');
     const supervisorB = await login('SUP-B', 'supervisor');
     const supervisorC = await login('SUP-C', 'supervisor');
