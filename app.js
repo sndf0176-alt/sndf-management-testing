@@ -360,7 +360,7 @@ function renderFines(rows){const b=$('#fineRows');if(!b)return;b.innerHTML=rows.
 // =====================================================
 function renderAccount(a){
  const b=$('#accountSummary');if(b&&a)b.textContent='Contact '+(a.staff?.contact_number||'—')+' • Salary ₹'+(a.staff?.salary||0)+' • Fine ₹'+(a.fine||0)+' • Advance ₹'+(a.advance||0)+' • Remaining ₹'+(a.total_remaining||0);
- const box=$('#accountBox');if(box&&a){box.innerHTML=`<div class="account-summary-card"><small>Monthly Salary</small><b>₹${Number(a.staff?.salary||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Fine</small><b>₹${Number(a.fine||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Advance</small><b>₹${Number(a.advance||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Paid</small><b>₹${Number(a.paid||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Remaining</small><b>₹${Number(a.total_remaining||0).toLocaleString('en-IN')}</b></div><button class="action primary-action" onclick="printMySalarySlip()">VIEW / PRINT PAYMENT SLIP</button>`;}
+ const box=$('#accountBox');if(box&&a){box.innerHTML=`<div class="account-summary-card"><small>Monthly Salary</small><b>₹${Number(a.staff?.salary||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Fine</small><b>₹${Number(a.fine||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Advance</small><b>₹${Number(a.advance||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Paid</small><b>₹${Number(a.paid||0).toLocaleString('en-IN')}</b></div><div class="account-summary-card"><small>Remaining</small><b>₹${Number(a.total_remaining||0).toLocaleString('en-IN')}</b></div>`;}
 }
 // END SECTION: FUNCTION renderAccount
 
@@ -2260,4 +2260,3 @@ $('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser'
 async function loadMyAssignedLocations(){const box=$('#myLocationCards');if(!box)return;try{const locs=await api('/my-locations');box.innerHTML=locs.length?locs.map(l=>`<div class="panel"><h3>📍 ${escape(l.code)} — ${escape(l.name)}</h3><p>${escape(l.address||'')}</p><b>${Number(l.duty_hours)===8?8:12} Hours Duty</b></div>`).join(''):'<p class="muted-note">No locations assigned yet.</p>'}catch(e){box.innerHTML='<p>'+escape(e.message)+'</p>'}}
 loadMyAssignedLocations();
 
-function printMySalarySlip(){openDashboardPage('payslips.html?mode=self');}
