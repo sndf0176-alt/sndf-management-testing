@@ -620,9 +620,9 @@
           <div class="panel">
             <p class="muted-note">
               <b>
-                Night Shift is compulsory:
+                Active shift photo update:
               </b>
-              हर 1 घंटे में live photo + live location submit करें. Day Shift में यह mandatory नहीं है.
+              Admin/Master Admin द्वारा आपकी Location और Shift के लिए Photo Update ON होने पर live photo + live location submit करें.
             </p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
@@ -651,7 +651,7 @@
                 ✓ Submit Point Update
               </button>
               <button type="button" class="action" id="enablePointNotifications">
-                🔔 Enable Phone Notifications
+                🔔 Allow Device Notifications
               </button>
             </div>
           </div>
@@ -669,11 +669,8 @@
               Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
             </p>
             <div class="point-alarm-actions">
-              <button type="button" class="action danger" onclick="stopPointAlarm();document.getElementById('point-update')?.classList.remove('hidden');document.getElementById('point-update')?.scrollIntoView({behavior:'smooth'})">
+              <button type="button" class="action danger" onclick="openPointUpdateFromAlarm()">
                 📷 Update Now
-              </button>
-              <button type="button" class="action" onclick="playPointAlarmBeep()">
-                🔔 Test Alarm
               </button>
             </div>
           </div>

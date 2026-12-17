@@ -27,9 +27,9 @@
 - Amount is automatically selected from the chosen reason.
 
 ## Hourly Point Update
-- Guard and Supervisor only.
-- Night Shift: mandatory live photo + GPS point update every 60 minutes.
-- Day Shift: not mandatory.
-- Admin dashboard has Point Update section with Location Code and Role filters.
-- Records show photo, date, time, role, name, ID, location code, GPS location, shift and status.
+- Admin/Master Admin can turn photo updates and alarms ON/OFF for a selected Location and its supported shift.
+- Enabled Guard shifts require a live photo + GPS at the configured interval (60 minutes by default); the alarm remains active until the photo is submitted.
+- Field Officers, Officers and Supervisors can monitor assigned Guards but cannot change photo-update settings or acknowledge alarms.
+- Admin dashboard shows Location name, shift, photo history, and monitoring status.
 - Browser/mobile notification is triggered when an hourly update becomes due. For phone notifications in production, use HTTPS and allow notifications on the phone/browser.
+- Temporary Duty assignment is available inside the Point Transfer section.

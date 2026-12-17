@@ -119,10 +119,23 @@ async function main() {
 
     const adminToken = await login('adi123', 'master_admin', 'Test-Admin-Password-123!');
     const guardToken = await login('NG-1', 'guard');
+    const supervisorToken = await login('SUP-1', 'supervisor');
     const initial = await request('/api/point-monitoring/night-hourly/settings', adminToken);
     assert.equal(initial.status, 200);
     assert.deepEqual(initial.data.map(item => item.enabled), [1, 1]);
     assert.equal((await request('/api/point-monitoring/night-hourly/settings', guardToken)).status, 403);
+    const shiftSettings = await request('/api/point-monitoring/shift-photo/settings', adminToken);
+    assert.equal(shiftSettings.status, 200);
+    assert.equal(shiftSettings.data.find(item => item.location_code === 'NIGHT-A' && item.shift === 'Day Shift').enabled, 1);
+    assert.equal(shiftSettings.data.find(item => item.location_code === 'NIGHT-A' && item.shift === 'Night Shift').enabled, 1);
+    assert.equal((await request('/api/point-monitoring/shift-photo/settings', supervisorToken)).status, 403);
+    assert.equal((await request('/api/point-monitoring/shift-photo/settings/NIGHT-A/Day%20Shift', guardToken, 'PUT', {
+      enabled: false
+    })).status, 403);
+    assert.equal((await request('/api/point-monitoring/alerts/1/acknowledge', supervisorToken, 'POST', {})).status, 403);
+    assert.equal((await request('/api/point-monitoring/shift-photo/settings/NIGHT-A/Morning%20Shift', adminToken, 'PUT', {
+      enabled: false
+    })).status, 400);
 
     const globalSettings = await request('/api/point-monitoring/settings', adminToken);
     assert.equal(globalSettings.status, 200);
@@ -140,6 +153,21 @@ async function main() {
     const dayStatus = await request('/api/point-updates/status', dayGuardToken);
     assert.equal(dayStatus.data.required, true);
     assert.equal(dayStatus.data.interval_minutes, 45);
+    const dayOff = await request('/api/point-monitoring/shift-photo/settings/NIGHT-A/Day%20Shift', adminToken, 'PUT', {
+      enabled: false
+    });
+    assert.equal(dayOff.status, 200);
+    assert.equal(dayOff.data.shift, 'Day Shift');
+    assert.equal((await request('/api/point-updates/status', dayGuardToken)).data.photo_update_enabled, false);
+    assert.equal((await request('/api/point-updates/status', guardToken)).data.photo_update_enabled, true);
+    const dayOn = await request('/api/point-monitoring/shift-photo/settings/NIGHT-A/Day%20Shift', adminToken, 'PUT', {
+      enabled: true
+    });
+    assert.equal(dayOn.status, 200);
+    assert.equal((await request('/api/point-updates/status', dayGuardToken)).data.photo_update_enabled, true);
+    const shiftHistory = await request('/api/point-monitoring/shift-photo/history', adminToken);
+    assert.equal(shiftHistory.status, 200);
+    assert.equal(shiftHistory.data.filter(item => item.shift === 'Day Shift').length, 2);
     const eightHourNightToken = await login('N8-1', 'guard');
     const eightHourNightStatus = await request('/api/point-updates/status', eightHourNightToken);
     assert.equal(eightHourNightStatus.data.required, true);
@@ -186,7 +214,7 @@ async function main() {
     assert.equal(alertOn.status, 'ACTIVE');
     assert.equal(historyCount.count, 2);
     inspectAfterEnable.close();
-    console.log('Night hourly photo control integration tests passed.');
+    console.log('Point update shift controls integration tests passed.');
   } finally {
     if (server) await stopServer(server);
     fs.rmSync(dataDir, { recursive: true, force: true });

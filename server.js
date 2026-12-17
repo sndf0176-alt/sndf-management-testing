@@ -23,6 +23,7 @@ const {
 } = require('./point-monitoring-time');
 const {ensureDutySchema, installDutyRoutes} = require('./duty-scheduler-api');
 const {buildAttendanceMatrix,buildDailyAttendanceSheet} = require('./attendance-export');
+const {buildAlarmOccurrences,timeToMinutes} = require('./alarm-scheduler');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -361,6 +362,22 @@ let WEB_PUSH_PUBLIC_KEY='';
 try{WEB_PUSH_PUBLIC_KEY=loadWebPushKeys(); console.log('Web Push notifications ready.');}
 catch(e){console.error('Web Push setup failed:',e.message);}
 
+const PUSH_SUBSCRIPTION_KEY=crypto.createHash('sha256').update(AUTH_TOKEN_SECRET).digest();
+function encryptPushSecret(value){
+  const iv=crypto.randomBytes(12);
+  const cipher=crypto.createCipheriv('aes-256-gcm',PUSH_SUBSCRIPTION_KEY,iv);
+  const encrypted=Buffer.concat([cipher.update(String(value),'utf8'),cipher.final()]);
+  return `enc:v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+function decryptPushSecret(value){
+  const parts=String(value||'').split(':');
+  if(parts.length!==5||parts[0]!=='enc'||parts[1]!=='v1')return String(value||'');
+  const decipher=crypto.createDecipheriv('aes-256-gcm',PUSH_SUBSCRIPTION_KEY,Buffer.from(parts[2],'base64url'));
+  decipher.setAuthTag(Buffer.from(parts[3],'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(parts[4],'base64url')),decipher.final()]).toString('utf8');
+}
+
 app.get('/api/push/public-key',(req,res)=>{
   if(!WEB_PUSH_PUBLIC_KEY) return res.status(503).json({error:'Web Push is not configured'});
   res.json({publicKey:WEB_PUSH_PUBLIC_KEY});
@@ -373,7 +390,7 @@ app.post('/api/push/subscribe',auth,(req,res)=>{
   db.run(`INSERT INTO push_subscriptions(staff_id,endpoint,p256dh,auth,user_agent,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?)
           ON CONFLICT(endpoint) DO UPDATE SET staff_id=excluded.staff_id,p256dh=excluded.p256dh,auth=excluded.auth,user_agent=excluded.user_agent,updated_at=excluded.updated_at`,
-    [req.user.staff_id,String(sub.endpoint),String(sub.keys.p256dh),String(sub.keys.auth),String(req.get('user-agent')||''),now,now],function(err){
+    [req.user.staff_id,String(sub.endpoint),encryptPushSecret(sub.keys.p256dh),encryptPushSecret(sub.keys.auth),String(req.get('user-agent')||''),now,now],function(err){
       if(err)return res.status(500).json({error:err.message});
       audit(req.user,'PUSH_SUBSCRIBED',req.user.staff_id,'Web Push enabled');
       res.json({ok:true,id:this.lastID});
@@ -382,8 +399,9 @@ app.post('/api/push/subscribe',auth,(req,res)=>{
 
 app.delete('/api/push/subscribe',auth,(req,res)=>{
   const endpoint=String(req.body?.endpoint||'').trim();
-  if(endpoint) db.run('DELETE FROM push_subscriptions WHERE staff_id=? AND endpoint=?',[req.user.staff_id,endpoint],()=>res.json({ok:true}));
-  else db.run('DELETE FROM push_subscriptions WHERE staff_id=?',[req.user.staff_id],()=>res.json({ok:true}));
+  const sql=endpoint?'DELETE FROM push_subscriptions WHERE staff_id=? AND endpoint=?':'DELETE FROM push_subscriptions WHERE staff_id=?';
+  const params=endpoint?[req.user.staff_id,endpoint]:[req.user.staff_id];
+  db.run(sql,params,error=>error?res.status(500).json({error:error.message}):res.json({ok:true}));
 });
 
 // =====================================================
@@ -398,16 +416,29 @@ function sendPushToStaff(staffId,payload,done=()=>{}
 ){
   db.all('SELECT * FROM push_subscriptions WHERE staff_id=?',[staffId],(e,subs)=>{
     if(e)return done(e); if(!subs.length)return done(null,0);
-    let remaining=subs.length, sent=0;
+    let remaining=subs.length, sent=0, failed=0;
     subs.forEach(sub=>{
-      const subscription={endpoint:sub.endpoint,keys:{p256dh:sub.p256dh,auth:sub.auth}};
-      webpush.sendNotification(subscription,JSON.stringify(payload),{TTL:300}).then(()=>{
+      const subscription={endpoint:sub.endpoint,keys:{p256dh:decryptPushSecret(sub.p256dh),auth:decryptPushSecret(sub.auth)}};
+      webpush.sendNotification(subscription,JSON.stringify(payload),{TTL:Number(payload.ttl||300)}).then(()=>{
         sent++; if(--remaining===0)done(null,sent);
       }).catch(err=>{
+        failed++;
         if(err.statusCode===404 || err.statusCode===410) db.run('DELETE FROM push_subscriptions WHERE id=?',[sub.id],()=>{});
-        if(--remaining===0)done(null,sent);
+        if(--remaining===0)done(null,sent,failed);
       });
     });
+  });
+}
+
+function sendScheduledAlarmCancellation(staffId,taskId){
+  sendPushToStaff(staffId,{
+    title:'SNDF Alarm Stopped',
+    body:'An administrator stopped this scheduled alarm.',
+    tag:`sndf-alarm-task-${taskId}`,
+    type:'scheduled-alarm-stop',
+    ttl:300
+  },error=>{
+    if(error)console.error(`Alarm task ${taskId} cancellation push failed:`,error.message);
   });
 }
 
@@ -791,6 +822,189 @@ function scanPointPushDue(){
 
 // END SECTION: FUNCTION scanPointPushDue
 
+
+function addLocalCalendarDays(dateValue,days){
+  const date=new Date(`${dateValue}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate()+days);
+  return date.toISOString().slice(0,10);
+}
+
+function findAlarmRecipients(schedule,date,callback){
+  const dutyLocation=`COALESCE(
+    (SELECT h.to_location_code FROM guard_assignment_history h WHERE h.guard_id=s.staff_id
+      AND h.assignment_type='TEMPORARY' AND h.status IN ('ACTIVE','PENDING')
+      AND h.effective_date<=? AND h.end_date>=? ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
+    (SELECT a.location_code FROM regular_duty_assignments a WHERE a.guard_id=s.staff_id
+      AND a.active=1 AND a.start_date<=? ORDER BY a.start_date DESC,a.id DESC LIMIT 1),
+    s.location_code)`;
+  const dutyShift=`COALESCE(
+    (SELECT h.duty_shift FROM guard_assignment_history h WHERE h.guard_id=s.staff_id
+      AND h.assignment_type='TEMPORARY' AND h.status IN ('ACTIVE','PENDING')
+      AND h.effective_date<=? AND h.end_date>=? ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
+    (SELECT st.name FROM regular_duty_assignments a JOIN shift_types st ON st.id=a.shift_type_id
+      WHERE a.guard_id=s.staff_id AND a.active=1 AND a.start_date<=?
+      ORDER BY a.start_date DESC,a.id DESC LIMIT 1),
+    CASE WHEN s.is_reliever=1 AND (s.reliever_until IS NULL OR s.reliever_until>=?)
+      THEN s.reliever_shift END,s.assigned_shift)`;
+  const params=[date,date,date,schedule.location_code,date,date,date,date,schedule.shift];
+  db.all(`SELECT s.staff_id,s.role FROM staff s
+    WHERE s.status='active' AND s.role IN ('guard','supervisor')
+      AND ${dutyLocation}=? AND ${dutyShift}=?`,params,(error,rows)=>callback(error,rows||[]));
+}
+
+function createScheduledAlarmTasks(settings,fromDate,toDate,now,lastScanAt,callback){
+  const start=new Date(`${fromDate}T00:00:00Z`);
+  const end=new Date(`${toDate}T00:00:00Z`);
+  const work=[];
+  for(let day=new Date(start);day<=end;day.setUTCDate(day.getUTCDate()+1)){
+    const date=day.toISOString().slice(0,10);
+    for(const setting of settings){
+      for(const occurrence of buildAlarmOccurrences(date,setting)){
+        if(lastScanAt&&new Date(occurrence.scheduled_at)<=new Date(lastScanAt))continue;
+        if(new Date(occurrence.scheduled_at)>new Date(now.getTime()+24*60*60*1000))continue;
+        work.push({setting,occurrence});
+      }
+    }
+  }
+  let index=0;
+  const next=()=>{
+    if(index>=work.length)return callback(null);
+    const {setting,occurrence}=work[index++];
+    findAlarmRecipients(setting,occurrence.date,(recipientError,recipients)=>{
+      if(recipientError)return callback(recipientError);
+      let recipientIndex=0;
+      const addRecipient=()=>{
+        if(recipientIndex>=recipients.length)return next();
+        const recipient=recipients[recipientIndex++];
+        const nowIso=now.toISOString();
+        db.run(`INSERT OR IGNORE INTO alarm_tasks
+          (schedule_id,generation,staff_id,location_code,shift,scheduled_at,status,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,'PENDING',?,?)`,
+        [setting.id,setting.generation,recipient.staff_id,setting.location_code,setting.shift,occurrence.scheduled_at,nowIso,nowIso],
+        insertError=>insertError?callback(insertError):addRecipient());
+      };
+      addRecipient();
+    });
+  };
+  next();
+}
+
+function dispatchDueAlarmTasks(now,callback){
+  db.all(`SELECT t.*,s.name AS staff_name,s.role AS staff_role,c.reminder_minutes,
+      c.photo_reminder,c.point_update_reminder
+    FROM alarm_tasks t JOIN staff s ON s.staff_id=t.staff_id
+    JOIN alarm_schedule_settings c ON c.id=t.schedule_id
+    WHERE t.completed_at IS NULL AND t.status IN ('PENDING','TRIGGERED','MISSED')
+      AND c.enabled=1 AND t.scheduled_at<=?
+    ORDER BY t.scheduled_at,t.id`,[now.toISOString()],(queryError,tasks)=>{
+    if(queryError)return callback(queryError);
+    let index=0;
+    const next=()=>{
+      if(index>=tasks.length)return callback(null);
+      const task=tasks[index++];
+      const lastSent=task.last_notified_at?new Date(task.last_notified_at).getTime():0;
+      const reminderMs=Math.max(1,Number(task.reminder_minutes)||15)*60000;
+      const missed=now.getTime()-new Date(task.scheduled_at).getTime()>=30*60000;
+      const nextStatus=missed?'MISSED':'TRIGGERED';
+      if(lastSent&&now.getTime()-lastSent<reminderMs){
+        if(task.status!==nextStatus){
+          db.run(`UPDATE alarm_tasks SET status=?,updated_at=? WHERE id=? AND completed_at IS NULL`,
+            [nextStatus,now.toISOString(),task.id],updateError=>{
+              if(updateError)console.error(`Alarm task ${task.id} status update failed:`,updateError.message);
+              next();
+            });
+        }else next();
+        return;
+      }
+      const notifiedAt=now.toISOString();
+      db.run(`UPDATE alarm_tasks SET status=?,triggered_at=COALESCE(triggered_at,?),last_notified_at=?,
+        notification_attempts=notification_attempts+1,updated_at=?
+        WHERE id=? AND completed_at IS NULL AND status IN ('PENDING','TRIGGERED','MISSED')
+          AND last_notified_at IS ?`,
+      [nextStatus,notifiedAt,notifiedAt,notifiedAt,task.id,task.last_notified_at],function(updateError){
+        if(updateError){console.error(`Alarm task ${task.id} notification scheduling failed:`,updateError.message);return next();}
+        if(!this.changes)return next();
+        const localTime=getLocalTime(new Date(task.scheduled_at),'Asia/Kolkata');
+        const reminderItems=[];
+        if(Number(task.photo_reminder)===1)reminderItems.push('live photo');
+        if(Number(task.point_update_reminder)===1)reminderItems.push('point update');
+        if(!reminderItems.length)reminderItems.push('live photo and point update');
+        const page=task.staff_role==='supervisor'?'/supervisor.html#point-update':'/guard.html#point-update';
+        sendPushToStaff(task.staff_id,{
+          title:missed?'SNDF Alarm Missed — Update Required':'SNDF Scheduled Alarm',
+          body:`${task.location_code} • ${task.shift} • ${localTime}. Submit ${reminderItems.join(' and ')} with live location.`,
+          tag:`sndf-alarm-task-${task.id}`,
+          type:'scheduled-alarm',
+          url:page,
+          task_id:task.id,
+          vibrate:[500,250,500,250,1000],
+          ttl:86400
+        },(pushError,sent,failed)=>{
+          if(pushError)console.error(`Alarm task ${task.id} push failed:`,pushError.message);
+          else if(failed)console.error(`Alarm task ${task.id} push delivery failed for ${failed} device(s)`);
+          else if(!sent)console.warn(`Alarm task ${task.id} has no active push subscription for ${task.staff_id}`);
+          next();
+        });
+      });
+    };
+    next();
+  });
+}
+
+let alarmSchedulerRunning=false;
+function scanScheduledAlarms(){
+  if(alarmSchedulerRunning)return;
+  alarmSchedulerRunning=true;
+  const now=new Date();
+  const nowIso=now.toISOString();
+  const token=`alarm:${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`;
+  const leaseUntil=new Date(now.getTime()+60000).toISOString();
+  db.run(`UPDATE alarm_scheduler_lock SET owner=?,lease_until=?
+    WHERE id=1 AND (owner IS NULL OR lease_until<=?)`,
+  [token,leaseUntil,nowIso],function(lockError){
+    if(lockError||!this.changes){
+      alarmSchedulerRunning=false;
+      if(lockError)console.error('Alarm scheduler lock failed:',lockError.message);
+      return;
+    }
+    let finished=false;
+    const renewTimer=setInterval(()=>{
+      db.run(`UPDATE alarm_scheduler_lock SET lease_until=? WHERE id=1 AND owner=?`,
+        [new Date(Date.now()+60000).toISOString(),token],renewError=>{
+          if(renewError)console.error('Alarm scheduler lease renewal failed:',renewError.message);
+        });
+    },20000);
+    const finish=error=>{
+      if(finished)return;
+      finished=true;
+      if(error)console.error('Scheduled alarm scan failed:',error.message);
+      clearInterval(renewTimer);
+      db.run(`UPDATE alarm_scheduler_lock SET owner=NULL,lease_until=NULL WHERE id=1 AND owner=?`,
+        [token],releaseError=>{
+          if(releaseError)console.error('Alarm scheduler lock release failed:',releaseError.message);
+          alarmSchedulerRunning=false;
+        });
+    };
+    db.get('SELECT last_scan_at FROM alarm_scheduler_state WHERE id=1',[],(stateError,state)=>{
+      if(stateError)return finish(stateError);
+      const today=getLocalDate(now,'Asia/Kolkata');
+      const fromDate=state?.last_scan_at
+        ? getLocalDate(new Date(state.last_scan_at),'Asia/Kolkata')
+        : today;
+      const throughDate=addLocalCalendarDays(today,1);
+      db.all(`SELECT * FROM alarm_schedule_settings WHERE enabled=1 ORDER BY location_code,shift`,[],(settingsError,settings)=>{
+        if(settingsError)return finish(settingsError);
+        createScheduledAlarmTasks(settings,fromDate,throughDate,now,state?.last_scan_at||'',insertError=>{
+          if(insertError)return finish(insertError);
+          db.run(`UPDATE alarm_scheduler_state SET last_scan_at=? WHERE id=1`,[nowIso],cursorError=>{
+            if(cursorError)return finish(cursorError);
+            dispatchDueAlarmTasks(now,finish);
+          });
+        });
+      });
+    });
+  });
+}
 
 // Authentication for protected APIs. Frontend sends x-staff-id + x-role after login.
 // =====================================================
@@ -3909,6 +4123,42 @@ function ensureLocationAssignmentSchema(done){
   });
 }
 
+function ensureTableColumns(table,definitions,done){
+  db.all(`PRAGMA table_info(${table})`,[],(error,columns)=>{
+    if(error)return done(error);
+    const existing=new Set((columns||[]).map(column=>column.name));
+    const missing=definitions.filter(([name])=>!existing.has(name));
+    let index=0;
+    const addNext=()=>{
+      if(index>=missing.length)return done(null);
+      const [name,type]=missing[index++];
+      db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`,alterError=>
+        alterError?done(alterError):addNext());
+    };
+    addNext();
+  });
+}
+
+function ensureAlarmTaskSchema(done){
+  ensureTableColumns('alarm_schedule_settings',[['generation','INTEGER NOT NULL DEFAULT 1']],scheduleError=>{
+    if(scheduleError)return done(scheduleError);
+    ensureTableColumns('alarm_tasks',[
+      ['generation','INTEGER NOT NULL DEFAULT 1'],
+      ['client_captured_at','TEXT']
+    ],taskError=>{
+      if(taskError)return done(taskError);
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_alarm_tasks_schedule_staff_time
+        ON alarm_tasks(schedule_id,generation,staff_id,scheduled_at)`,indexError=>{
+        if(indexError)return done(indexError);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_alarm_tasks_status_time ON alarm_tasks(status,scheduled_at)`,statusIndexError=>{
+          if(statusIndexError)return done(statusIndexError);
+          db.run(`CREATE INDEX IF NOT EXISTS idx_alarm_tasks_staff_status ON alarm_tasks(staff_id,status,scheduled_at)`,done);
+        });
+      });
+    });
+  });
+}
+
 function ensurePointMonitoringSchema(done){
   const statements=[
     `CREATE TABLE IF NOT EXISTS point_monitoring_settings (
@@ -4038,6 +4288,54 @@ function ensurePointMonitoringSchema(done){
       id INTEGER PRIMARY KEY CHECK(id=1),
       owner TEXT,
       lease_until TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS alarm_schedule_settings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      location_code TEXT NOT NULL,
+      shift TEXT NOT NULL,
+      generation INTEGER NOT NULL DEFAULT 1,
+      alarm_start_time TEXT NOT NULL,
+      alarm_end_time TEXT NOT NULL,
+      first_alarm_time TEXT NOT NULL,
+      repeat_minutes INTEGER NOT NULL,
+      reminder_minutes INTEGER NOT NULL DEFAULT 15,
+      photo_reminder INTEGER NOT NULL DEFAULT 1 CHECK(photo_reminder IN (0,1)),
+      point_update_reminder INTEGER NOT NULL DEFAULT 1 CHECK(point_update_reminder IN (0,1)),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      updated_by TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(location_code,shift)
+    )`,
+    `CREATE TABLE IF NOT EXISTS alarm_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      schedule_id INTEGER NOT NULL,
+      generation INTEGER NOT NULL DEFAULT 1,
+      staff_id TEXT NOT NULL,
+      location_code TEXT NOT NULL,
+      shift TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      triggered_at TEXT,
+      completed_at TEXT,
+      photo TEXT,
+      gps_coordinates TEXT,
+      point_update_text TEXT,
+      client_captured_at TEXT,
+      captured_at TEXT,
+      last_notified_at TEXT,
+      notification_attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(schedule_id,generation,staff_id,scheduled_at)
+    )`,
+    `CREATE TABLE IF NOT EXISTS alarm_scheduler_state (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      last_scan_at TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS alarm_scheduler_lock (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      owner TEXT,
+      lease_until TEXT
     )`
   ];
   const runNext=(index)=>{
@@ -4045,6 +4343,8 @@ function ensurePointMonitoringSchema(done){
       db.run(`INSERT OR IGNORE INTO night_hourly_photo_settings(location_code,enabled,updated_at)
         SELECT code,1,'' FROM locations`,defaultSettingsError=>{
         if(defaultSettingsError)return done(defaultSettingsError);
+      ensureAlarmTaskSchema(alarmSchemaError=>{
+        if(alarmSchemaError)return done(alarmSchemaError);
       db.all('PRAGMA table_info(point_updates)',[],(columnError,columns)=>{
         if(columnError)return done(columnError);
         const hasDueAt=(columns||[]).some(column=>column.name==='due_at');
@@ -4065,7 +4365,13 @@ function ensurePointMonitoringSchema(done){
                         VALUES(1,0,2,1,10,0,?)`,[new Date().toISOString()],demoSettingsError=>{
                         if(demoSettingsError)return done(demoSettingsError);
                         db.run(`INSERT OR IGNORE INTO point_monitoring_scheduler_lock(id,owner,lease_until)
-                          VALUES(1,NULL,NULL)`,done);
+                          VALUES(1,NULL,NULL)`,lockError=>{
+                          if(lockError)return done(lockError);
+                          db.run(`INSERT OR IGNORE INTO alarm_scheduler_state(id,last_scan_at) VALUES(1,NULL)`,stateError=>{
+                            if(stateError)return done(stateError);
+                            db.run(`INSERT OR IGNORE INTO alarm_scheduler_lock(id,owner,lease_until) VALUES(1,NULL,NULL)`,done);
+                          });
+                        });
                       });
                     });
                 });
@@ -4076,6 +4382,7 @@ function ensurePointMonitoringSchema(done){
         db.run('ALTER TABLE point_updates ADD COLUMN due_at TEXT',alterError=>{
           if(alterError)return done(alterError);
           createIndexes();
+        });
         });
       });
       });
@@ -4145,6 +4452,201 @@ app.get('/api/locations', auth, (req, res) => {
   });
 });
 
+app.get('/api/alarm-management/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  db.all(`SELECT l.code AS location_code,l.name AS location_name,l.duty_hours,c.id,c.shift,
+      c.alarm_start_time,c.alarm_end_time,c.first_alarm_time,c.repeat_minutes,c.reminder_minutes,
+      c.photo_reminder,c.point_update_reminder,COALESCE(c.enabled,0) AS enabled,c.updated_at,
+      u.name AS updated_by_name
+    FROM locations l
+    LEFT JOIN (
+      SELECT code AS location_code,duty_hours,'Morning Shift' AS shift FROM locations WHERE duty_hours=8
+      UNION ALL SELECT code,duty_hours,'Evening Shift' FROM locations WHERE duty_hours=8
+      UNION ALL SELECT code,duty_hours,'Night Shift 8H' FROM locations WHERE duty_hours=8
+      UNION ALL SELECT code,duty_hours,'Day Shift' FROM locations WHERE duty_hours<>8
+      UNION ALL SELECT code,duty_hours,'Night Shift' FROM locations WHERE duty_hours<>8
+    ) choices ON choices.location_code=l.code
+    LEFT JOIN alarm_schedule_settings c ON c.location_code=l.code AND c.shift=choices.shift
+    LEFT JOIN staff u ON u.staff_id=c.updated_by
+    WHERE choices.shift IS NOT NULL AND l.active=1
+    ORDER BY l.name,l.code,choices.shift`,[],(error,rows)=>error?res.status(500).json({error:error.message}):res.json(rows));
+});
+
+app.put('/api/alarm-management/settings',auth,roles('admin','master_admin'),(req,res)=>{
+  const input=req.body||{};
+  const locationCode=String(input.location_code||'').trim();
+  const shift=String(input.shift||'').trim();
+  const start=String(input.alarm_start_time||'');
+  const end=String(input.alarm_end_time||'');
+  const first=String(input.first_alarm_time||'');
+  const repeat=Number(input.repeat_minutes);
+  const reminder=Number(input.reminder_minutes||15);
+  const enabled=input.enabled===true||input.enabled===1?1:input.enabled===false||input.enabled===0?0:null;
+  const photoReminder=input.photo_reminder===false||input.photo_reminder===0?0:input.photo_reminder===true||input.photo_reminder===1?1:null;
+  const pointReminder=input.point_update_reminder===false||input.point_update_reminder===0?0:input.point_update_reminder===true||input.point_update_reminder===1?1:null;
+  if(!locationCode||!shift||timeToMinutes(start)===null||timeToMinutes(end)===null||
+    timeToMinutes(first)===null||!Number.isInteger(repeat)||repeat<1||repeat>720||
+    !Number.isInteger(reminder)||reminder<1||reminder>240||enabled===null||
+    photoReminder===null||pointReminder===null){
+    return res.status(400).json({error:'Choose a location and shift, valid alarm times, interval (1–720 minutes), reminder interval (1–240 minutes), and alarm/reminder settings.'});
+  }
+  const occurrence=buildAlarmOccurrences(getLocalDate(new Date(),'Asia/Kolkata'),{
+    alarm_start_time:start,alarm_end_time:end,first_alarm_time:first,repeat_minutes:repeat
+  });
+  if(!occurrence.length)return res.status(400).json({error:'First alarm time must fall between start and end. Start and end cannot be the same.'});
+  get('SELECT code,duty_hours,active FROM locations WHERE code=?',[locationCode],(locationError,location)=>{
+    if(locationError)return res.status(500).json({error:locationError.message});
+    if(!location||Number(location.active)!==1)return res.status(404).json({error:'Select an active location'});
+    if(!shiftForDutyHours(location.duty_hours).includes(shift)){
+      return res.status(400).json({error:'Select a shift that matches the location duty type'});
+    }
+    const updatedAt=new Date().toISOString();
+    db.run(`INSERT INTO alarm_schedule_settings
+      (location_code,shift,generation,alarm_start_time,alarm_end_time,first_alarm_time,repeat_minutes,reminder_minutes,
+       photo_reminder,point_update_reminder,enabled,updated_by,updated_at)
+      VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(location_code,shift) DO UPDATE SET
+       generation=alarm_schedule_settings.generation+1,
+       alarm_start_time=excluded.alarm_start_time,alarm_end_time=excluded.alarm_end_time,
+       first_alarm_time=excluded.first_alarm_time,repeat_minutes=excluded.repeat_minutes,
+       reminder_minutes=excluded.reminder_minutes,photo_reminder=excluded.photo_reminder,
+       point_update_reminder=excluded.point_update_reminder,enabled=excluded.enabled,
+       updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+    [locationCode,shift,start,end,first,repeat,reminder,photoReminder,pointReminder,enabled,req.user.staff_id,updatedAt],function(writeError){
+      if(writeError)return res.status(500).json({error:writeError.message});
+      const finish=()=>{
+        audit(req.user,'ALARM_SCHEDULE_SAVED',locationCode,
+          `${shift}; enabled=${enabled}; ${start}-${end}; first=${first}; repeat=${repeat}m`);
+        res.json({message:'Alarm schedule saved',location_code:locationCode,shift,enabled,updated_at:updatedAt});
+      };
+      db.run(`UPDATE alarm_tasks SET status='STOPPED',updated_at=?
+        WHERE location_code=? AND shift=? AND status='PENDING' AND scheduled_at>?`,
+      [updatedAt,locationCode,shift,updatedAt],stopError=>{
+        if(stopError)return res.status(500).json({error:stopError.message});
+        if(!enabled){
+          db.run(`UPDATE alarm_tasks SET status='STOPPED',updated_at=?
+            WHERE location_code=? AND shift=? AND status IN ('PENDING','TRIGGERED','MISSED') AND completed_at IS NULL`,
+          [updatedAt,locationCode,shift],activeStopError=>{
+            if(activeStopError)return res.status(500).json({error:activeStopError.message});
+            db.all(`SELECT id,staff_id FROM alarm_tasks WHERE location_code=? AND shift=?
+              AND status='STOPPED' AND updated_at=?`,[locationCode,shift,updatedAt],(stoppedError,stoppedTasks)=>{
+              if(stoppedError)return res.status(500).json({error:stoppedError.message});
+              (stoppedTasks||[]).forEach(task=>sendScheduledAlarmCancellation(task.staff_id,task.id));
+              finish();
+            });
+          });
+        }else finish();
+      });
+    });
+  });
+});
+
+app.get('/api/alarm-management/overview',auth,roles('admin','master_admin','field_officer','officer','supervisor'),(req,res)=>{
+  let scope='1=1',params=[];
+  if(['field_officer','officer'].includes(req.user.role)){
+    scope='t.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)';
+    params=[req.user.staff_id];
+  }else if(req.user.role==='supervisor'){
+    scope=`(t.staff_id=? OR t.staff_id IN
+      (SELECT staff_id FROM staff WHERE role='guard' AND (parent_id=? OR reliever_parent_id=?)))`;
+    params=[req.user.staff_id,req.user.staff_id,req.user.staff_id];
+  }
+  const now=new Date().toISOString();
+  db.get(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN t.status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+      SUM(CASE WHEN t.status IN ('PENDING','TRIGGERED') THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN t.status='MISSED' THEN 1 ELSE 0 END) AS missed,
+      MIN(CASE WHEN t.status='PENDING' AND t.scheduled_at>? THEN t.scheduled_at END) AS next_alarm_at
+    FROM alarm_tasks t WHERE ${scope}`,[now,...params],(summaryError,summary)=>{
+    if(summaryError)return res.status(500).json({error:summaryError.message});
+    db.all(`SELECT t.location_code,t.shift,
+        SUM(CASE WHEN t.status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN t.status IN ('PENDING','TRIGGERED') THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN t.status='MISSED' THEN 1 ELSE 0 END) AS missed
+      FROM alarm_tasks t WHERE ${scope} GROUP BY t.location_code,t.shift ORDER BY t.location_code,t.shift`,
+    params,(locationError,byLocation)=>{
+      if(locationError)return res.status(500).json({error:locationError.message});
+      db.all(`SELECT t.id,t.schedule_id,t.generation,t.staff_id,t.location_code,t.shift,t.scheduled_at,t.status,
+          t.triggered_at,t.completed_at,t.captured_at,t.last_notified_at,t.notification_attempts,t.updated_at,
+          s.name AS staff_name,s.role AS staff_role,c.enabled AS schedule_enabled
+        FROM alarm_tasks t JOIN staff s ON s.staff_id=t.staff_id
+        JOIN alarm_schedule_settings c ON c.id=t.schedule_id
+        WHERE ${scope} ORDER BY t.scheduled_at DESC LIMIT 1000`,params,(tasksError,tasks)=>{
+        if(tasksError)return res.status(500).json({error:tasksError.message});
+        res.json({summary:summary||{},by_location:byLocation,tasks});
+      });
+    });
+  });
+});
+
+app.get('/api/alarm-tasks/mine',auth,roles('guard','supervisor'),(req,res)=>{
+  all(`SELECT t.*,s.name AS staff_name FROM alarm_tasks t
+    JOIN staff s ON s.staff_id=t.staff_id
+    WHERE t.staff_id=? AND t.status IN ('PENDING','TRIGGERED','MISSED')
+    ORDER BY t.scheduled_at DESC LIMIT 50`,[req.user.staff_id],res);
+});
+
+app.post('/api/alarm-tasks/:id/complete',auth,roles('guard','supervisor'),(req,res)=>{
+  const taskId=Number(req.params.id);
+  const photo=String(req.body?.photo||'');
+  const gps=String(req.body?.gps_coordinates||'');
+  const updateText=String(req.body?.point_update_text||'').trim();
+  const clientCapturedAt=String(req.body?.client_captured_at||'');
+  if(!Number.isInteger(taskId)||taskId<1)return res.status(400).json({error:'Invalid alarm task ID'});
+  const photoBuffer=profileImageBuffer(photo);
+  if(!photoBuffer||photoBuffer.length>8*1024*1024){
+    return res.status(400).json({error:'A valid captured photo is required (maximum 8 MB)'});
+  }
+  if(!updateText||updateText.length>1000)return res.status(400).json({error:'Point update is required (maximum 1000 characters)'});
+  if(!/^-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?$/.test(gps)){
+    return res.status(400).json({error:'Current GPS coordinates are required'});
+  }
+  if(clientCapturedAt&&!Number.isFinite(Date.parse(clientCapturedAt))){
+    return res.status(400).json({error:'Invalid photo capture time'});
+  }
+  get(`SELECT t.*,s.role AS staff_role FROM alarm_tasks t
+    JOIN staff s ON s.staff_id=t.staff_id WHERE t.id=?`,[taskId],(taskError,task)=>{
+    if(taskError)return res.status(500).json({error:taskError.message});
+    if(!task)return res.status(404).json({error:'Alarm task not found'});
+    if(task.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can complete only your own alarm task'});
+    if(!['PENDING','TRIGGERED','MISSED'].includes(task.status))return res.status(409).json({error:`Alarm task is ${task.status.toLowerCase()}`});
+    if(!task.triggered_at)return res.status(409).json({error:'This alarm has not triggered yet'});
+    checkGeofence(task.location_code,gps,(geoError,geo)=>{
+      if(geoError)return res.status(500).json({error:geoError.message});
+      if(geo.configured&&!geo.allowed)return res.status(403).json({error:geo.error||'You are outside the assigned location geofence'});
+      const completedAt=new Date().toISOString();
+      db.run(`UPDATE alarm_tasks SET status='COMPLETED',photo=?,gps_coordinates=?,point_update_text=?,
+        client_captured_at=?,captured_at=?,completed_at=?,updated_at=?
+        WHERE id=? AND staff_id=? AND completed_at IS NULL AND status IN ('PENDING','TRIGGERED','MISSED')`,
+      [photo,gps,updateText,clientCapturedAt||completedAt,completedAt,completedAt,completedAt,taskId,req.user.staff_id],function(updateError){
+        if(updateError)return res.status(500).json({error:updateError.message});
+        if(!this.changes)return res.status(409).json({error:'Alarm task was already completed or stopped'});
+        audit(req.user,'ALARM_TASK_COMPLETED',String(taskId),`${task.location_code}; ${task.shift}`);
+        res.json({message:'Alarm task completed',completed_at:completedAt});
+      });
+    });
+  });
+});
+
+app.post('/api/alarm-management/tasks/:id/stop',auth,roles('admin','master_admin'),(req,res)=>{
+  const taskId=Number(req.params.id);
+  if(!Number.isInteger(taskId)||taskId<1)return res.status(400).json({error:'Invalid alarm task ID'});
+  const stoppedAt=new Date().toISOString();
+  get(`SELECT staff_id FROM alarm_tasks WHERE id=? AND completed_at IS NULL
+    AND status IN ('PENDING','TRIGGERED','MISSED')`,[taskId],(lookupError,task)=>{
+    if(lookupError)return res.status(500).json({error:lookupError.message});
+    if(!task)return res.status(404).json({error:'Active alarm task not found'});
+    db.run(`UPDATE alarm_tasks SET status='STOPPED',updated_at=?
+      WHERE id=? AND completed_at IS NULL AND status IN ('PENDING','TRIGGERED','MISSED')`,
+    [stoppedAt,taskId],function(error){
+      if(error)return res.status(500).json({error:error.message});
+      if(!this.changes)return res.status(404).json({error:'Active alarm task not found'});
+      sendScheduledAlarmCancellation(task.staff_id,taskId);
+      audit(req.user,'ALARM_TASK_STOPPED',String(taskId),'Stopped by administrator');
+      res.json({message:'Alarm stopped by administrator'});
+    });
+  });
+});
+
 app.post('/api/locations', adminOnly, (req, res) => {
   const { code, name, address = '', latitude, longitude, radius_meters = 200, duty_shift = '12_hour' } = req.body || {};
   const lat = Number(latitude), lng = Number(longitude), radius = Number(radius_meters);
@@ -4192,6 +4694,8 @@ app.delete('/api/locations/:id', adminOnly, (req, res) => {
 function startPointMonitoringScheduler(){
   setInterval(scanPointPushDue,30000);
   setTimeout(scanPointPushDue,5000);
+  setInterval(scanScheduledAlarms,15000);
+  setTimeout(scanScheduledAlarms,5000);
   setInterval(scanAttendanceAutoCheckout,10000);
   setTimeout(scanAttendanceAutoCheckout,5000);
   const expireRelievers=()=>expireRelieverAssignments(error=>{

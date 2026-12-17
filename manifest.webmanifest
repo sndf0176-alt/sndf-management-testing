@@ -1,0 +1,17 @@
+{
+  "name": "SNDF Security Management",
+  "short_name": "SNDF",
+  "start_url": "/login.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#123b63",
+  "icons": [
+    {
+      "src": "/assets-logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

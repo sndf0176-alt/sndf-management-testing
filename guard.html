@@ -7,6 +7,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="manifest" href="/manifest.webmanifest">
     <title>
       SNDF Dashboard
     </title>
@@ -111,6 +112,11 @@
                 </span>
               </div>
             </div>
+          </div>
+          <div class="panel">
+            <h3>📱 Mobile Alarm Notifications</h3>
+            <p id="alarmHomePushStatus" class="muted-note">Enable notifications to receive assigned-shift alarm alerts.</p>
+            <button type="button" class="action primary-action" id="enableAlarmPushFromHome">Enable Alarm Notifications</button>
           </div>
           <div class="panel live-attendance-panel">
             <h3>
@@ -289,6 +295,12 @@
             Hourly Point Update
           </h2>
           <div class="panel">
+            <div class="alarm-task-panel">
+              <h3>Scheduled Alarm Tasks</h3>
+              <p class="muted-note">For each pending alarm, capture a live photo and location, then submit the point update. The alarm clears only after the server confirms completion.</p>
+              <div id="myAlarmTasks"><p class="muted-note">Loading scheduled alarms…</p></div>
+            </div>
+            <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <p class="muted-note">
               <b>
                 Active attendance shift:
@@ -322,7 +334,7 @@
                 ✓ Submit Point Update
               </button>
               <button type="button" class="action" id="enablePointNotifications">
-                🔔 Allow Device Notifications
+                🔔 Enable Alarm Notifications
               </button>
             </div>
           </div>

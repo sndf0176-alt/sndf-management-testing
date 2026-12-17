@@ -132,7 +132,10 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape')setDashboardSidebarOpen(false);
 });
-if(location.hash==='#point-updates')document.querySelector('[data-view="point-updates"]')?.click();
+const initialSection=location.hash.slice(1);
+if(['point-updates','point-update','alarm-management'].includes(initialSection)){
+  document.querySelector(`[data-view="${initialSection}"]`)?.click();
+}
 // =====================================================
 // SECTION: FUNCTION api
 // =====================================================
@@ -213,7 +216,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadNightHourlyPhotoSettings();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadNightHourlyPhotoSettings();loadAlarmManagement();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -1632,6 +1635,142 @@ async function submitPointUpdate(){
   try{const st=await api('/point-updates/status');if(st.photo_update_enabled===false||st.night_requirement_enabled===false)return alert(`Photo Update is OFF for ${st.location_name||st.location_code||'this Location'} • ${st.shift||'current shift'}.`);if(!st.required)return alert('Point Update is available during an active attendance shift.');if(!st.shift_active)return alert('An active attendance shift is required to submit a production Point Update.');if(!st.due)return alert(`Next update is due at ${new Date(st.due_at).toLocaleTimeString()}.`);if(!pointPhoto)capturePointPhoto();if(!pointPhoto)throw Error('Take the live photo first');await getPointGPS();if(!pointGPS)throw Error('Live GPS location is required');await api('/point-updates',{method:'POST',body:JSON.stringify({photo:pointPhoto,location:pointGPS})});msg('Hourly Point Update submitted ✓');stopPointAlarm();pointPhoto='';const img=$('#pointCaptured');if(img)img.src='';loadPointStatus();}catch(e){alert(e.message)}}
 // END SECTION: FUNCTION submitPointUpdate
 
+let scheduledAlarmAudio=null;
+let lastVibratedAlarmKey='';
+function openAlarmSyncDatabase(){
+  return new Promise((resolve,reject)=>{
+    if(!('indexedDB'in window))return reject(Error('Offline alarm sync is not supported in this browser.'));
+    const request=indexedDB.open('sndf-alarm-sync',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('pending',{keyPath:'task_id'});
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error||Error('Could not open offline alarm storage.'));
+  });
+}
+
+async function getQueuedAlarmTasks(){
+  const db=await openAlarmSyncDatabase();
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction('pending','readonly');
+    const request=transaction.objectStore('pending').getAll();
+    request.onsuccess=()=>resolve(request.result||[]);
+    request.onerror=()=>reject(request.error||Error('Could not read offline alarm submissions.'));
+    transaction.oncomplete=()=>db.close();
+    transaction.onerror=()=>{db.close();reject(transaction.error||Error('Could not read offline alarm submissions.'));};
+  });
+}
+
+async function saveQueuedAlarmTask(payload){
+  const db=await openAlarmSyncDatabase();
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction('pending','readwrite');
+    transaction.objectStore('pending').put({...payload,task_id:Number(payload.task_id),queued_at:new Date().toISOString()});
+    transaction.oncomplete=()=>{db.close();resolve();};
+    transaction.onerror=()=>{db.close();reject(transaction.error||Error('Could not save this alarm for offline sync.'));};
+  });
+}
+
+async function removeQueuedAlarmTask(taskId){
+  const db=await openAlarmSyncDatabase();
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction('pending','readwrite');
+    transaction.objectStore('pending').delete(Number(taskId));
+    transaction.oncomplete=()=>{db.close();resolve();};
+    transaction.onerror=()=>{db.close();reject(transaction.error||Error('Could not clear the synced alarm submission.'));};
+  });
+}
+
+async function syncQueuedAlarmTasks(){
+  if(!navigator.onLine||!['guard','supervisor'].includes(role))return;
+  try{
+    const queued=await getQueuedAlarmTasks();
+    for(const item of queued){
+      await api(`/alarm-tasks/${item.task_id}/complete`,{method:'POST',body:JSON.stringify(item.payload)});
+      await removeQueuedAlarmTask(item.task_id);
+      msg(`Offline alarm task ${item.task_id} synced ✓`);
+    }
+    if(queued.length)await loadMyAlarmTasks();
+  }catch(error){
+    console.warn('Pending alarm submission sync will retry:',error.message);
+    const warning=$('#alarmPushPermissionWarning');
+    if(warning)warning.textContent=`A saved alarm submission is still waiting to sync: ${error.message}`;
+  }
+}
+
+function updatePushPermissionWarning(){
+  const warning=$('#alarmPushPermissionWarning');
+  const homeStatus=$('#alarmHomePushStatus');
+  let message='';
+  if(!('serviceWorker'in navigator)||!('PushManager'in window)){
+    message='This browser cannot receive background Web Push. Keep the dashboard open or use a supported Android browser/PWA.';
+  }else if('Notification'in window&&Notification.permission==='denied'){
+    message='Notifications are blocked for this site. Allow them in browser settings, then enable alarm notifications here.';
+  }else if(!window._pushEnabled){
+    message='Enable notifications to receive alarms while the dashboard is in the background.';
+  }else{
+    message='Alarm notifications are enabled on this device.';
+  }
+  if(warning)warning.textContent=message;
+  if(homeStatus)homeStatus.textContent=message;
+}
+
+async function loadMyAlarmTasks(){
+  const panel=$('#myAlarmTasks');
+  if(!panel||!['guard','supervisor'].includes(role))return;
+  try{
+    const [tasks,queued]=await Promise.all([api('/alarm-tasks/mine'),getQueuedAlarmTasks().catch(()=>[])]);
+    const queuedIds=new Set(queued.map(item=>Number(item.task_id)));
+    const active=tasks.filter(task=>['PENDING','TRIGGERED','MISSED'].includes(task.status));
+    panel.innerHTML=active.map(task=>`<div class="alarm-task-card ${task.status==='MISSED'?'alarm-task-missed':''}">
+      <b>${task.status==='MISSED'?'MISSED ALARM':'ALARM TASK'} — ${escape(task.location_code)} • ${escape(task.shift)}</b>
+      <p>Scheduled: ${formatPointTime(task.scheduled_at)}. ${queuedIds.has(Number(task.id))?'Saved on this device; waiting for internet sync.':'Submit a live photo, GPS location, and point update to complete.'}</p>
+      <label>Point update<textarea maxlength="1000" data-alarm-note="${task.id}" placeholder="Describe the current point status"></textarea></label>
+      <button type="button" class="action success" data-alarm-complete="${task.id}" ${queuedIds.has(Number(task.id))?'disabled':''}>${queuedIds.has(Number(task.id))?'Waiting for internet':'📷 Submit Photo & Point Update'}</button>
+    </div>`).join('')||'<p class="muted-note">No pending alarm tasks.</p>';
+    const activeKey=active.map(task=>task.id).join(',');
+    if(active.length&&window._scheduledAlarmAudioEnabled){
+      if(!scheduledAlarmAudio){scheduledAlarmAudio=new Audio('/purge_siren.mp3');scheduledAlarmAudio.loop=true;scheduledAlarmAudio.volume=1;}
+      if(scheduledAlarmAudio.paused)scheduledAlarmAudio.play().catch(error=>console.warn('Scheduled alarm audio is unavailable:',error.message));
+      if(activeKey!==lastVibratedAlarmKey&&navigator.vibrate)navigator.vibrate([500,250,500,250,1000]);
+    }else if(scheduledAlarmAudio&&!active.length){
+      scheduledAlarmAudio.pause();scheduledAlarmAudio.currentTime=0;
+    }
+    lastVibratedAlarmKey=activeKey;
+    updatePushPermissionWarning();
+  }catch(error){
+    panel.innerHTML=`<p class="muted-note">${escape(error.message)}</p>`;
+  }
+}
+
+async function completeAlarmTask(taskId,button){
+  const card=button.closest('.alarm-task-card');
+  const note=card?.querySelector(`[data-alarm-note="${taskId}"]`)?.value.trim()||'';
+  try{
+    if(!note)throw Error('Enter the point update before submitting.');
+    if(!pointPhoto)capturePointPhoto();
+    if(!pointPhoto)throw Error('Capture a live photo first.');
+    const gps=await getPointGPS();
+    button.disabled=true;
+    const payload={photo:pointPhoto,gps_coordinates:gps,point_update_text:note,client_captured_at:new Date().toISOString()};
+    try{
+      const result=await api(`/alarm-tasks/${taskId}/complete`,{method:'POST',body:JSON.stringify(payload)});
+      msg(result.message);
+    }catch(error){
+      if(navigator.onLine&&!(error instanceof TypeError))throw error;
+      await saveQueuedAlarmTask({task_id:taskId,payload});
+      msg('Internet unavailable. Alarm submission is saved on this device and will sync when connection returns.');
+    }
+    pointPhoto='';
+    const preview=$('#pointCaptured');if(preview)preview.src='';
+    await loadMyAlarmTasks();
+  }catch(error){alert(error.message);button.disabled=false;}
+}
+
+$('#myAlarmTasks')?.addEventListener('click',event=>{
+  const button=event.target.closest('[data-alarm-complete]');
+  if(button)completeAlarmTask(Number(button.dataset.alarmComplete),button);
+});
+window.addEventListener('online',syncQueuedAlarmTasks);
+
 // =====================================================
 // SECTION: FUNCTION loadPointStatus
 // =====================================================
@@ -1674,6 +1813,10 @@ let pointAlarmPromptDismissed=false;
 
 async function enablePointAlarm(){
   pointAlarmEnabled=true;
+  window._scheduledAlarmAudioEnabled=true;
+  const permissionRequest='Notification'in window
+    ? (Notification.permission==='granted'?Promise.resolve('granted'):Notification.requestPermission())
+    : Promise.resolve('unsupported');
 
   try{
     if(!pointAlarmAudio){
@@ -1685,20 +1828,29 @@ async function enablePointAlarm(){
     await pointAlarmAudio.play();
     pointAlarmAudio.pause();
     pointAlarmAudio.currentTime=0;
+    if(!scheduledAlarmAudio){
+      scheduledAlarmAudio=new Audio('/purge_siren.mp3');
+      scheduledAlarmAudio.loop=true;
+      scheduledAlarmAudio.volume=1;
+    }
+    await scheduledAlarmAudio.play();
+    scheduledAlarmAudio.pause();
+    scheduledAlarmAudio.currentTime=0;
 
   }catch(e){
     console.log('Siren permission error:',e);
   }
 
-  if('Notification' in window && Notification.permission==='default'){
-    await Notification.requestPermission();
-  }
-
   try{
+    const permission=await permissionRequest;
+    if(permission!=='granted')throw Error('Notification permission was not granted.');
     await enableWebPush();
   }catch(e){
     console.log('Web Push:',e.message);
+    const warning=$('#alarmPushPermissionWarning');
+    if(warning)warning.textContent=e.message;
   }
+  updatePushPermissionWarning();
 
   const b=$('#enablePointNotifications');
 
@@ -1708,7 +1860,7 @@ async function enablePointAlarm(){
     b.classList.add('alarm-enabled');
   }
 
-  msg('Point Update Siren Alarm Enabled ✓');
+  msg(window._pushEnabled?'Alarm sound and push notifications enabled':'Alarm sound enabled; background notifications are unavailable on this device');
 }
 
 
@@ -1773,6 +1925,7 @@ async function initWebPush(){
       await api('/push/subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
       window._pushEnabled=true;
       const b=$('#enablePointNotifications');if(b)b.textContent='🔔 Push + Alarm Available';
+      updatePushPermissionWarning();
     }
   }catch(e){console.log('Web Push init:',e.message)}
 }
@@ -1991,6 +2144,131 @@ $('#nightHourlyPhotoSettingsForm')?.addEventListener('submit',async event=>{
 
 $('#nightHourlyPhotoLocation')?.addEventListener('change',loadNightHourlyPhotoSettings);
 $('#nightHourlyPhotoShift')?.addEventListener('change',loadNightHourlyPhotoSettings);
+
+let alarmManagementRows=[];
+function fillAlarmScheduleShifts(){
+  const locationCode=$('#alarmScheduleLocation')?.value||'';
+  const select=$('#alarmScheduleShift');
+  if(!select)return;
+  const current=select.value;
+  const shifts=alarmManagementRows.filter(row=>row.location_code===locationCode);
+  select.innerHTML=shifts.map(row=>`<option value="${escape(row.shift)}">${escape(row.shift)}</option>`).join('')||
+    '<option value="">No supported shifts</option>';
+  if(shifts.some(row=>row.shift===current))select.value=current;
+  loadAlarmScheduleSelection();
+}
+
+function loadAlarmScheduleSelection(){
+  const locationCode=$('#alarmScheduleLocation')?.value||'';
+  const shift=$('#alarmScheduleShift')?.value||'';
+  const row=alarmManagementRows.find(item=>item.location_code===locationCode&&item.shift===shift);
+  if(!row)return;
+  $('#alarmScheduleStart').value=row.alarm_start_time||'08:00';
+  $('#alarmScheduleEnd').value=row.alarm_end_time||'20:00';
+  $('#alarmScheduleFirst').value=row.first_alarm_time||'09:00';
+  const repeat=Number(row.repeat_minutes||60);
+  const repeatSelect=$('#alarmScheduleRepeat');
+  const preset=[30,60,120].includes(repeat)?String(repeat):'custom';
+  if(repeatSelect)repeatSelect.value=preset;
+  $('#alarmScheduleCustom').value=String(repeat);
+  $('#alarmScheduleCustomWrap')?.classList.toggle('hidden',preset!=='custom');
+  $('#alarmScheduleReminder').value=String(row.reminder_minutes||15);
+  $('#alarmSchedulePhotoReminder').checked=row.photo_reminder==null?true:Number(row.photo_reminder)===1;
+  $('#alarmSchedulePointReminder').checked=row.point_update_reminder==null?true:Number(row.point_update_reminder)===1;
+  $('#alarmScheduleEnabled').checked=Number(row.enabled)===1;
+}
+
+async function loadAlarmManagement(){
+  if(!isAdminRole||!$('#alarmScheduleForm'))return;
+  try{
+    const [settings,overview]=await Promise.all([
+      api('/alarm-management/settings'),api('/alarm-management/overview')
+    ]);
+    alarmManagementRows=settings;
+    const locationSelect=$('#alarmScheduleLocation');
+    const selectedLocation=locationSelect.value;
+    const locations=[...new Map(settings.map(row=>[row.location_code,row])).values()];
+    locationSelect.innerHTML=locations.map(row=>`<option value="${escape(row.location_code)}">${escape(row.location_name)} (${escape(row.location_code)})</option>`).join('')||
+      '<option value="">No active location</option>';
+    if(locations.some(row=>row.location_code===selectedLocation))locationSelect.value=selectedLocation;
+    fillAlarmScheduleShifts();
+    const summary=overview.summary||{};
+    const summaryBox=$('#scheduledAlarmSummary');
+    if(summaryBox)summaryBox.innerHTML=[
+      ['Scheduled Alarms',summary.total||0],
+      ['Completed',summary.completed||0],
+      ['Pending',summary.pending||0],
+      ['Missed',summary.missed||0],
+      ['Next Alarm',formatPointTime(summary.next_alarm_at)]
+    ].map(([title,value])=>`<div class="point-monitor-stat"><small>${escape(title)}</small><b>${escape(value)}</b></div>`).join('');
+    const locationStatus=$('#alarmLocationStatusRows');
+    if(locationStatus)locationStatus.innerHTML=(overview.by_location||[]).map(row=>`<tr>
+      <td>${escape(row.location_code)}</td><td>${escape(row.shift)}</td>
+      <td>${escape(row.completed||0)}</td><td>${escape(row.pending||0)}</td><td>${escape(row.missed||0)}</td>
+    </tr>`).join('')||'<tr><td colspan="5">No scheduled alarm tasks by location yet.</td></tr>';
+    const scheduleBody=$('#alarmScheduleRows');
+    if(scheduleBody)scheduleBody.innerHTML=settings.map(row=>`<tr>
+      <td>${escape(row.location_name)} (${escape(row.location_code)})</td><td>${escape(row.shift)}</td>
+      <td>${escape(row.alarm_start_time||'—')}–${escape(row.alarm_end_time||'—')}</td>
+      <td>${escape(row.first_alarm_time||'—')}</td><td>${row.repeat_minutes?`${escape(row.repeat_minutes)} min`:'—'}</td>
+      <td><span class="point-monitor-status status-${Number(row.enabled)===1?'active':'disabled'}">${Number(row.enabled)===1?'ON':'OFF'}</span></td>
+      <td>${row.updated_at?escape(new Date(row.updated_at).toLocaleString()):'Not configured'}</td>
+    </tr>`).join('')||'<tr><td colspan="7">No active locations.</td></tr>';
+    const taskBody=$('#scheduledAlarmTaskRows');
+    if(taskBody)taskBody.innerHTML=(overview.tasks||[]).map(task=>`<tr>
+      <td>${escape(task.staff_name)}</td><td>${escape(task.staff_id)}</td><td>${escape(task.location_code)}</td>
+      <td>${escape(task.shift)}</td><td>${formatPointTime(task.scheduled_at)}</td>
+      <td>${task.captured_at?formatPointTime(task.captured_at):'—'}</td>
+      <td><span class="point-monitor-status status-${escape(String(task.status).toLowerCase())}">${escape(task.status)}</span></td>
+      <td>${escape(task.notification_attempts||0)}</td>
+      <td>${['PENDING','TRIGGERED','MISSED'].includes(task.status)?`<button type="button" class="action danger" data-stop-alarm="${task.id}">Stop</button>`:'—'}</td>
+    </tr>`).join('')||'<tr><td colspan="9">No alarm tasks are scheduled yet.</td></tr>';
+  }catch(error){
+    const message=$('#alarmScheduleMessage');
+    if(message)message.textContent=error.message;
+  }
+}
+
+$('#alarmScheduleLocation')?.addEventListener('change',fillAlarmScheduleShifts);
+$('#alarmScheduleShift')?.addEventListener('change',loadAlarmScheduleSelection);
+$('#alarmScheduleRepeat')?.addEventListener('change',event=>{
+  $('#alarmScheduleCustomWrap')?.classList.toggle('hidden',event.target.value!=='custom');
+});
+$('#alarmScheduleForm')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const message=$('#alarmScheduleMessage');
+  const repeatSelect=$('#alarmScheduleRepeat').value;
+  const repeatMinutes=repeatSelect==='custom'?Number($('#alarmScheduleCustom').value):Number(repeatSelect);
+  const payload={
+    location_code:$('#alarmScheduleLocation').value,
+    shift:$('#alarmScheduleShift').value,
+    alarm_start_time:$('#alarmScheduleStart').value,
+    alarm_end_time:$('#alarmScheduleEnd').value,
+    first_alarm_time:$('#alarmScheduleFirst').value,
+    repeat_minutes:repeatMinutes,
+    reminder_minutes:Number($('#alarmScheduleReminder').value),
+    photo_reminder:$('#alarmSchedulePhotoReminder').checked,
+    point_update_reminder:$('#alarmSchedulePointReminder').checked,
+    enabled:$('#alarmScheduleEnabled').checked
+  };
+  try{
+    const result=await api('/alarm-management/settings',{method:'PUT',body:JSON.stringify(payload)});
+    if(message)message.textContent=result.message;
+    await loadAlarmManagement();
+  }catch(error){if(message)message.textContent=error.message;}
+});
+$('#refreshScheduledAlarms')?.addEventListener('click',loadAlarmManagement);
+
+$('#scheduledAlarmTaskRows')?.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-stop-alarm]');
+  if(!button)return;
+  if(!confirm('Admin action: stop this pending alarm task?'))return;
+  button.disabled=true;
+  try{
+    await api(`/alarm-management/tasks/${button.dataset.stopAlarm}/stop`,{method:'POST',body:'{}'});
+    await loadAlarmManagement();
+  }catch(error){alert(error.message);button.disabled=false;}
+});
 
 function loadPointMonitorSettings(settings){
   const form=$('#pointMonitoringSettingsForm');
@@ -2357,14 +2635,15 @@ $('#pointUpdateDate')?.addEventListener('change',()=>{loadPointUpdates();loadPoi
 if(isAdminRole&&$('#pointMonitorGuardRows'))setInterval(loadPointMonitoringDashboard,30000);
 if(['guard','supervisor'].includes(role)){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
+  $('#enableAlarmPushFromHome')?.addEventListener('click',enablePointAlarm);
   initWebPush();
-  getPointGPS();loadPointStatus();setInterval(loadPointStatus,60000);
+  getPointGPS();loadPointStatus();loadMyAlarmTasks();syncQueuedAlarmTasks();setInterval(loadPointStatus,60000);setInterval(loadMyAlarmTasks,15000);
+  updatePushPermissionWarning();
 }
 if(role==='officer'){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
   initWebPush();
 }
-$('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser');location.href='index.html'});
 loadProfile();refresh();
 if($('#p_staff_id')) $('#p_staff_id').value=user.staff_id;
 if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#profile-records')?.remove(); }
@@ -2382,7 +2661,17 @@ $('#reportMonth')?.addEventListener('change',loadReports);
 $('#downloadAuditReport')?.addEventListener('click',()=>downloadUrl('/audit-logs/export','sndf-audit-log.csv'));
 $('#downloadPayrollReport')?.addEventListener('click',()=>{const m=$('#reportMonth')?.value||new Date().toISOString().slice(0,7);downloadUrl('/reports/payroll/export?month='+encodeURIComponent(m),'sndf-payroll-'+m+'.csv')});
 
-$('#logout')?.addEventListener('click',()=>{sessionStorage.removeItem('sndfUser');location.replace('login.html')});
+$('#logout')?.addEventListener('click',async()=>{
+  try{
+    const registration=await navigator.serviceWorker?.getRegistration('/');
+    const subscription=await registration?.pushManager?.getSubscription();
+    if(subscription)await api('/push/subscribe',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});
+  }catch(error){console.warn('Could not remove this device push subscription during logout:',error.message);}
+  finally{
+    sessionStorage.removeItem('sndfUser');
+    location.replace('login.html');
+  }
+});
 
 
 async function loadMyAssignedLocations(){const box=$('#myLocationCards');if(!box)return;try{const locs=await api('/my-locations');box.innerHTML=locs.length?locs.map(l=>`<div class="panel"><h3>📍 ${escape(l.code)} — ${escape(l.name)}</h3><p>${escape(l.address||'')}</p><b>${Number(l.duty_hours)===8?8:12} Hours Duty</b></div>`).join(''):'<p class="muted-note">No locations assigned yet.</p>'}catch(e){box.innerHTML='<p>'+escape(e.message)+'</p>'}}
