@@ -156,6 +156,8 @@ if(initialSection==='alarm-management'){
   document.querySelector(`[data-view="${isAdminRole?'point-updates':'point-update'}"]`)?.click();
 }else if(initialSection==='point-update'){
   document.querySelector('[data-view="point-update"]')?.click();
+}else if(initialSection==='point-updates'&&isAdminRole){
+  document.querySelector('[data-view="point-updates"]')?.click();
 }
 // =====================================================
 // SECTION: FUNCTION api
