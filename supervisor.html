@@ -493,6 +493,11 @@
               <p class="muted-note">Only tasks for your assigned location and shift are shown. Capture a live photo, enter the point update, and submit to complete each task.</p>
               <div id="myAlarmTasks"><p class="muted-note">Loading scheduled alarms…</p></div>
             </div>
+            <div class="alarm-task-panel" id="nightDutyReminderPanel">
+              <h3>Night Duty Hourly Photo</h3>
+              <p class="muted-note">After Night Duty check-in, reminders repeat every 60 minutes and again every 5 minutes until each due photo is uploaded.</p>
+              <div id="nightDutyReminderRows">Checking assigned shift…</div>
+            </div>
             <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
@@ -1120,6 +1125,8 @@
       </main>
       <!-- END SECTION: MAIN -->
     </div>
+    <script src="camera-manager.js">
+    </script>
     <script src="app.js">
     </script>
   </body>

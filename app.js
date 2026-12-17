@@ -7,6 +7,23 @@ const user=JSON.parse(sessionStorage.getItem('sndfUser')||'null');
 const role=document.body.dataset.role;
 if(!user||!role||!(user.role===role || (role==='admin'&&user.role==='master_admin'))) location.replace('login.html?role='+encodeURIComponent(role||'admin'));
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const cameraManager=window.SNDFCameraManager;
+function getDeviceIdentifier(){
+  const key='sndfDeviceId';
+  try{
+    let identifier=localStorage.getItem(key);
+    if(!identifier){
+      identifier=crypto.randomUUID?.()||`${Date.now().toString(36)}-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;
+      localStorage.setItem(key,identifier);
+    }
+    return identifier;
+  }catch(error){
+    console.warn('Device identifier could not be persisted:',error.message);
+    return `session-${crypto.randomUUID?.()||Date.now().toString(36)}`;
+  }
+}
+const deviceId=getDeviceIdentifier();
+let devicePreferences={alarm_enabled:false,camera_permission:'unknown',notification_permission:'unknown'};
 // =====================================================
 // SECTION: FUNCTION label
 // =====================================================
@@ -27,6 +44,7 @@ function renderTopProfile(u=user){const r=u?.role||role;$$('.app-user').forEach(
 
 
 function openDashboardPage(path,trigger){
+ cameraManager?.release();
  const frame=$('#dashboardPageFrame'),view=$('#dashboard-page-view');
  if(!frame||!view)return msg('Dashboard page panel is unavailable. Please refresh the page.');
  const target=new URL(path,location.href);
@@ -71,6 +89,7 @@ function setDashboardSidebarOpen(open){
 }
 $$('[data-view]').forEach((b,i)=>{
  b.onclick=()=>{
+  cameraManager?.release();
   $$('.view').forEach(v=>v.classList.add('hidden'));
   $('#'+b.dataset.view)?.classList.remove('hidden');
   $$('.sidebar [data-view],.sidebar [data-dashboard-page],.sidebar-nav-toggle').forEach(z=>z.classList.remove('active'));
@@ -141,7 +160,7 @@ if(['point-update','alarm-management'].includes(initialSection)){
 // =====================================================
 async function api(path,opt={}
 // END SECTION: FUNCTION api
-){const headers={'Content-Type':'application/json','Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role,...(opt.headers||{})};const r=await fetch(API_URL+path,{...opt,headers});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{throw Error('Backend response error')};if(!r.ok)throw Error(d.error||'Request failed');return d}
+){const headers={'Content-Type':'application/json','Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role,'X-Device-Id':deviceId,...(opt.headers||{})};const r=await fetch(API_URL+path,{...opt,headers});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{throw Error('Backend response error')};if(!r.ok)throw Error(d.error||'Request failed');return d}
 // =====================================================
 // SECTION: FUNCTION msg
 // =====================================================
@@ -150,6 +169,129 @@ function msg(t,type='success'){const x=$('#status');if(x){x.textContent=t;x.clas
 // END SECTION: FUNCTION msg
 
 function escape(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
+function renderDevicePermissionStatus(){
+  const camera=$('#deviceCameraPermission');
+  const notifications=$('#deviceNotificationPermission');
+  const alarm=$('#deviceAlarmPermission');
+  const alarmButton=$('#deviceAlarmEnableButton');
+  const cameraLabel=devicePreferences.camera_setup_complete?'Ready':devicePreferences.camera_permission;
+  const notificationLabel=devicePreferences.notification_permission;
+  if(camera)camera.textContent=`Camera: ${cameraLabel}`;
+  if(notifications)notifications.textContent=`Notifications: ${notificationLabel}`;
+  if(alarm)alarm.textContent=`Alarm: ${devicePreferences.alarm_enabled?'enabled':'not enabled'}`;
+  if(alarmButton){
+    alarmButton.hidden=!!devicePreferences.alarm_enabled&&devicePreferences.notification_permission==='granted';
+    alarmButton.textContent=devicePreferences.notification_permission==='granted'
+      ?'Restore Alarm Notifications':'Enable Alarm Notifications';
+  }
+  ['#enableAlarmPushFromHome','#enablePointNotifications','#enableMonitorNotifications'].forEach(selector=>{
+    const button=$(selector);
+    if(button&&devicePreferences.alarm_enabled&&devicePreferences.notification_permission==='granted'){
+      button.hidden=true;
+    }
+  });
+  const home=$('#alarmHomePushStatus');
+  if(home&&devicePreferences.alarm_enabled&&devicePreferences.notification_permission==='granted'){
+    home.textContent='Alarm preferences restored on this device.';
+  }
+}
+
+async function updateDevicePermissionState(overrides={}){
+  const next={...devicePreferences,...overrides};
+  const result=await api('/device-preferences/me',{method:'PUT',body:JSON.stringify({
+    camera_permission:next.camera_permission,
+    camera_setup_complete:next.camera_setup_complete?1:0,
+    notification_permission:next.notification_permission,
+    alarm_enabled:next.alarm_enabled?1:0,
+    push_supported:'serviceWorker'in navigator&&'PushManager'in window?1:0
+  })});
+  devicePreferences={...next,...result};
+  renderDevicePermissionStatus();
+  return devicePreferences;
+}
+
+async function getCameraPermissionState(){
+  if(!navigator.permissions?.query)return 'unsupported';
+  try{
+    const permission=await navigator.permissions.query({name:'camera'});
+    return permission.state;
+  }catch(error){
+    console.warn('Browser camera permission status is unavailable:',error.message);
+    return 'unsupported';
+  }
+}
+
+function installDevicePermissionPanel(){
+  const main=$('.dash-main');
+  if(!main||$('#devicePermissionPanel'))return;
+  const panel=document.createElement('section');
+  panel.id='devicePermissionPanel';
+  panel.className='panel device-permission-panel';
+  panel.innerHTML='<b>Device permissions</b><span id="deviceCameraPermission">Camera: checking</span><span id="deviceNotificationPermission">Notifications: checking</span><span id="deviceAlarmPermission">Alarm: checking</span><button type="button" class="action" id="deviceAlarmEnableButton">Enable Alarm Notifications</button>';
+  main.insertBefore(panel,main.firstChild);
+  $('#deviceAlarmEnableButton')?.addEventListener('click',enablePointAlarm);
+}
+
+async function initDeviceManagement(){
+  installDevicePermissionPanel();
+  const cameraPermission=await getCameraPermissionState();
+  const notificationPermission='Notification'in window
+    ?Notification.permission==='default'?'prompt':Notification.permission
+    :'unsupported';
+  try{
+    const saved=await api('/device-preferences/me',{method:'PUT',body:JSON.stringify({
+      camera_permission:cameraPermission,
+      camera_setup_complete:cameraPermission==='granted'?1:cameraPermission==='denied'?0:undefined,
+      notification_permission:notificationPermission,
+      push_supported:'serviceWorker'in navigator&&'PushManager'in window?1:0
+    })});
+    devicePreferences={...devicePreferences,...saved};
+    renderDevicePermissionStatus();
+    if(devicePreferences.alarm_enabled&&notificationPermission==='granted'){
+      pointAlarmEnabled=true;
+      window._scheduledAlarmAudioEnabled=true;
+    }
+    await initWebPush(devicePreferences);
+    if(role==='admin'||role==='master_admin')loadRegisteredDevices();
+  }catch(error){
+    console.error('Device permission preferences could not be restored:',error.message);
+    const camera=$('#deviceCameraPermission');
+    if(camera)camera.textContent=`Camera: status unavailable (${error.message})`;
+  }
+}
+
+async function loadRegisteredDevices(){
+  const rows=$('#registeredDeviceRows');
+  if(!rows||!isAdminRole)return;
+  try{
+    const devices=await api('/device-preferences');
+    rows.innerHTML=devices.map(item=>`<tr>
+      <td>${escape(item.staff_name||item.staff_id)}<small>${escape(item.staff_id)}</small></td>
+      <td>${escape(label(item.staff_role||''))}</td>
+      <td><code>${escape(item.device_id)}</code></td>
+      <td>${Number(item.camera_setup_complete)?'Ready':escape(item.camera_permission)}</td>
+      <td>${escape(item.notification_permission)}</td>
+      <td>${Number(item.alarm_enabled)?'Enabled':'Off'}</td>
+      <td>${Number(item.push_supported)?'Supported':'Unavailable'}</td>
+      <td>${escape(item.updated_at?new Date(item.updated_at).toLocaleString():'—')}</td>
+    </tr>`).join('')||'<tr><td colspan="8">No devices have registered permissions yet.</td></tr>';
+  }catch(error){rows.innerHTML=`<tr><td colspan="8">${escape(error.message)}</td></tr>`;}
+}
+
+async function loadNightDutyMissed(){
+  const rows=$('#nightDutyMissedRows');
+  if(!rows||!isAdminRole)return;
+  try{
+    const reminders=await api('/night-duty/photo-reminders/missed');
+    rows.innerHTML=reminders.map(item=>`<tr>
+      <td>${escape(item.staff_name||'')}</td><td>${escape(item.staff_id)}</td>
+      <td>${escape(item.location_code||'—')}</td><td>${escape(item.shift)}</td>
+      <td>${formatPointTime(item.scheduled_at)}</td><td>${escape(item.notification_attempts||0)}</td>
+      <td><span class="point-monitor-status status-missed">${escape(item.status)}</span></td>
+    </tr>`).join('')||'<tr><td colspan="7">No missed Night Duty photos.</td></tr>';
+  }catch(error){rows.innerHTML=`<tr><td colspan="7">${escape(error.message)}</td></tr>`;}
+}
+
 renderTopProfile();
 const createRoleSelect=$('form[data-type="staff"] select[name="role"]');
 if(createRoleSelect && user?.role!=='master_admin') [...createRoleSelect.options].filter(o=>o.value==='admin').forEach(o=>o.remove());
@@ -894,7 +1036,7 @@ async function removeStaff(id){if(!confirm('Delete this member?'))return;try{awa
 // END SECTION: FUNCTION removeStaff
 
 window.checkout=checkout;window.removeStaff=removeStaff;window.downloadAttendance=downloadAttendance;window.makePayment=makePayment;
-let stream=null,photo='',gpsCoords=null,openAttendanceId=null;
+let photo='',gpsCoords=null,openAttendanceId=null;
 let locationConfigs={};
 let currentShiftAssignment=null;
 // =====================================================
@@ -962,16 +1104,13 @@ function fillAutoAttendance(){
 // SECTION: FUNCTION startLiveCamera
 // =====================================================
 async function startLiveCamera(){
-  if(!navigator.mediaDevices?.getUserMedia)return;
   try{
-    stream=await navigator.mediaDevices.getUserMedia({
-      video:{facingMode:{ideal:'user'},width:{ideal:1280,min:640},height:{ideal:720,min:360},aspectRatio:{ideal:16/9}},
-      audio:false
-    });
     const v=$('#camera');
-    if(v){v.srcObject=stream;v.setAttribute('playsinline','');v.muted=true;}
+    if(!v)return;
+    await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280,min:640},height:{ideal:720,min:360},aspectRatio:{ideal:16/9}});
+    return v;
   }
-  catch(e){msg('Camera permission required. Tap Take Photo after allowing camera.');}
+  catch(e){msg(e.message||'Camera permission is required. Allow access in browser settings and try again.','error');throw e;}
 }
 // END SECTION: FUNCTION startLiveCamera
 
@@ -995,36 +1134,31 @@ function getLiveGPS(){
 // END SECTION: FUNCTION getLiveGPS
 
 function captureHorizontalFrame(video, maxWidth=1280, quality=.84){
-  if(!video?.videoWidth || !video?.videoHeight)return '';
-  const sw=video.videoWidth, sh=video.videoHeight;
-  const portrait=sh>sw;
-  const targetW=Math.min(maxWidth,1280), targetH=Math.round(targetW*9/16);
-  const c=document.createElement('canvas'); c.width=targetW; c.height=targetH;
-  const ctx=c.getContext('2d'); ctx.imageSmoothingQuality='high';
-  ctx.save();
-  if(portrait){
-    // Mobile portrait stream ko 90° rotate karke horizontal photo banayein.
-    const rotatedW=sh, rotatedH=sw;
-    const scale=Math.max(targetW/rotatedW,targetH/rotatedH);
-    const dw=rotatedW*scale, dh=rotatedH*scale;
-    ctx.translate(targetW/2,targetH/2); ctx.rotate(Math.PI/2);
-    ctx.drawImage(video,-dw/2,-dh/2,dw,dh);
-  }else{
-    const scale=Math.max(targetW/sw,targetH/sh);
-    const dw=sw*scale, dh=sh*scale;
-    ctx.drawImage(video,(targetW-dw)/2,(targetH-dh)/2,dw,dh);
+  return cameraManager.capture(video,maxWidth,quality);
+}
+
+async function waitForCameraFrame(video){
+  const deadline=Date.now()+5000;
+  while(!video?.videoWidth&&Date.now()<deadline){
+    await new Promise(resolve=>requestAnimationFrame(resolve));
   }
-  ctx.restore();
-  return c.toDataURL('image/jpeg',quality);
+  if(!video?.videoWidth){
+    cameraManager.release();
+    throw Error('Camera preview did not start. Try again.');
+  }
 }
 
 $('#capturePhoto')?.addEventListener('click',async()=>{
-  if(!stream)await startLiveCamera();
-  const v=$('#camera');if(!v?.videoWidth)return alert('Camera permission allow karein, phir Take Photo dabayein.');
-  photo=captureHorizontalFrame(v,1280,.84);
-  const img=$('#captured');if(img)img.src=photo;msg('Horizontal photo captured ✓');
+  try{
+    const v=await startLiveCamera();
+    await waitForCameraFrame(v);
+    photo=captureHorizontalFrame(v,1280,.84);
+    cameraManager.release();
+    const img=$('#captured');if(img)img.src=photo;msg('Horizontal photo captured ✓');
+    await updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true});
+  }catch(error){cameraManager.release();alert(error.message);}
 });
-$('#retakePhoto')?.addEventListener('click',()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');startLiveCamera();});
+$('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){alert(error.message);}});
 $('#checkIn')?.addEventListener('click',async()=>{
   if(!currentShift())return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.','error');
   if(!photo)return msg('Check In se pehle photo lena zaroori hai.','error');
@@ -1068,12 +1202,11 @@ function downloadUrl(path,filename){
 // END SECTION: FUNCTION downloadUrl
 
 
-fillAutoAttendance(); getLiveGPS(); startLiveCamera();
+fillAutoAttendance(); getLiveGPS();
 $('#fineReason')?.addEventListener('change',e=>{const opt=e.target.selectedOptions[0];const amount=opt?.dataset?.amount||'';const x=$('#fineAmount');if(x && amount)x.value=amount;const custom=$('#fineCustomReason');if(custom && e.target.value)custom.value='';});
 
-let fineStream=null;
-$('#startFineCamera')?.addEventListener('click',async()=>{try{fineStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},aspectRatio:{ideal:16/9}},audio:false});const v=$('#fineCamera');if(v)v.srcObject=fineStream;}catch(e){alert('Camera permission required: '+e.message)}});
-$('#captureFinePhoto')?.addEventListener('click',()=>{const v=$('#fineCamera');if(!v?.videoWidth)return alert('Start camera first');const data=captureHorizontalFrame(v,1280,.86);$('#finePhoto').value=data;$('#finePreview').src=data;$('#finePreview').style.display='block';if(fineStream){fineStream.getTracks().forEach(t=>t.stop());fineStream=null;}msg('Horizontal fine photo captured ✓')});
+$('#startFineCamera')?.addEventListener('click',async()=>{try{await cameraManager.open($('#fineCamera'),{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},aspectRatio:{ideal:16/9}});}catch(e){alert('Camera unavailable: '+e.message)}});
+$('#captureFinePhoto')?.addEventListener('click',()=>{const v=$('#fineCamera');if(!v?.videoWidth)return alert('Start camera first');const data=captureHorizontalFrame(v,1280,.86);$('#finePhoto').value=data;$('#finePreview').src=data;$('#finePreview').style.display='block';cameraManager.release();updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true}).catch(error=>console.error('Camera permission status could not be saved:',error.message));msg('Horizontal fine photo captured ✓')});
 $$('form[data-type]').forEach(form=>form.addEventListener('submit',async e=>{
   e.preventDefault();
   const d=Object.fromEntries(new FormData(form));
@@ -1572,7 +1705,7 @@ $('#teamAttendanceMonth')?.addEventListener('change',loadTeamAttendance);
 // =====================================================
 // HOURLY POINT UPDATE UI
 // =====================================================
-let pointStream=null, pointPhoto='', pointGPS='';
+let pointPhoto='', pointGPS='';
 // =====================================================
 // SECTION: FUNCTION getPointGPS
 // =====================================================
@@ -1594,30 +1727,12 @@ async function getPointGPS(){
 async function openPointCamera(){
   const video=$('#pointCamera');
   if(!video)return;
-  if(pointStream?.getVideoTracks().some(track=>track.readyState==='live'))return;
-  if(!window.isSecureContext){
-    alert('Camera access requires HTTPS. Open the Railway site using its https:// address.');
-    return;
-  }
-  if(!navigator.mediaDevices?.getUserMedia){
-    alert('Camera is unavailable in this browser. Allow camera access and open the site in a supported browser.');
-    return;
-  }
   try{
-    pointStream=await navigator.mediaDevices.getUserMedia({
-      video:{facingMode:{ideal:'environment'}},
-      audio:false
-    });
-    video.srcObject=pointStream;
-    await video.play();
+    await cameraManager.open(video,{facingMode:{ideal:'environment'}});
+    return video;
   }catch(error){
-    const messages={
-      NotAllowedError:'Camera permission is blocked. Allow camera access for this site in your browser settings, then try again.',
-      NotFoundError:'No camera was found on this device.',
-      NotReadableError:'The camera is busy in another app. Close other camera apps and try again.',
-      SecurityError:'Camera access requires a secure HTTPS connection.'
-    };
-    alert(messages[error.name]||`Could not open the Point Update camera: ${error.message||error.name}`);
+    alert(error.message||'Could not open the Point Update camera.');
+    return null;
   }
 }
 // END SECTION: FUNCTION openPointCamera
@@ -1625,7 +1740,21 @@ async function openPointCamera(){
 // =====================================================
 // SECTION: FUNCTION capturePointPhoto
 // =====================================================
-function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoWidth)return alert('Open the camera first and wait for the live preview.');pointPhoto=captureHorizontalFrame(v,1280,.84);if(!pointPhoto)return alert('Camera photo could not be captured. Reopen the camera and try again.');const img=$('#pointCaptured');if(img)img.src=pointPhoto;}
+function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoWidth)return alert('Open the camera first and wait for the live preview.');pointPhoto=captureHorizontalFrame(v,1280,.84);if(!pointPhoto)return alert('Camera photo could not be captured. Reopen the camera and try again.');cameraManager.release();const img=$('#pointCaptured');if(img)img.src=pointPhoto;updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true}).catch(error=>console.error('Camera permission status could not be saved:',error.message));return pointPhoto;}
+
+async function captureLivePointPhoto(){
+  const video=await openPointCamera();
+  if(!video)throw Error('Camera could not be opened.');
+  await waitForCameraFrame(video);
+  const captured=captureHorizontalFrame(video,1280,.84);
+  if(!captured)throw Error('Camera photo could not be captured.');
+  cameraManager.release();
+  pointPhoto=captured;
+  const preview=$('#pointCaptured');
+  if(preview)preview.src=pointPhoto;
+  await updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true});
+  return pointPhoto;
+}
 // END SECTION: FUNCTION capturePointPhoto
 
 // =====================================================
@@ -1741,6 +1870,68 @@ async function loadMyAlarmTasks(){
   }
 }
 
+let nightDutyAudio=null;
+async function loadNightDutyPhotoReminders(){
+  const rows=$('#nightDutyReminderRows');
+  if(!rows||!['guard','supervisor'].includes(role))return;
+  try{
+    const data=await api('/night-duty/photo-reminders/mine');
+    const reminders=data.reminders||[];
+    const now=Date.now();
+    rows.innerHTML=data.active_shift
+      ?reminders.map(reminder=>{
+        const due=Date.parse(reminder.scheduled_at)<=now;
+        const pending=reminder.status==='PENDING'&&!due;
+        const label=pending?'NEXT PHOTO DUE':reminder.status==='MISSED'?'MISSED PHOTO':'PHOTO DUE';
+        return `<div class="alarm-task-card ${reminder.status==='MISSED'?'alarm-task-missed':''}">
+          <b>${label} — ${escape(reminder.location_code||data.location_code||'Assigned location')} • ${escape(reminder.shift)}</b>
+          <p>Scheduled: ${formatPointTime(reminder.scheduled_at)}${reminder.last_reminded_at?` • Last reminder: ${formatPointTime(reminder.last_reminded_at)}`:''}</p>
+          ${pending?'<p class="muted-note">The photo reminder will appear at the scheduled time.</p>':
+            `<button type="button" class="action primary-action" data-night-photo-upload="${Number(reminder.id)}">📷 Upload Photo</button>`}
+        </div>`;
+      }).join('')||(data.photo_reminders_enabled===false
+        ?'<p class="muted-note">Photo Update &amp; Alarm is OFF for this location and shift.</p>'
+        :'<p class="muted-note">Night Duty reminders will be scheduled from your check-in.</p>')
+      :'<p class="muted-note">No active Night Duty check-in. Hourly photo reminders are stopped.</p>';
+
+    const due=reminders.some(reminder=>
+      ['TRIGGERED','MISSED'].includes(reminder.status)||Date.parse(reminder.scheduled_at)<=now);
+    if(due&&devicePreferences.alarm_enabled){
+      if(!nightDutyAudio){nightDutyAudio=new Audio('/purge_siren.mp3');nightDutyAudio.loop=true;nightDutyAudio.volume=1;}
+      if(nightDutyAudio.paused)nightDutyAudio.play().catch(error=>
+        console.warn('Night Duty audible reminder is blocked by browser audio policy:',error.message));
+    }else if(nightDutyAudio){
+      nightDutyAudio.pause();
+      nightDutyAudio.currentTime=0;
+    }
+    if(!data.active_shift)cameraManager.release();
+  }catch(error){
+    rows.textContent=`Unable to load Night Duty photo reminders: ${error.message}`;
+  }
+}
+
+async function completeNightDutyPhotoReminder(reminderId,button){
+  try{
+    button.disabled=true;
+    const photo=await captureLivePointPhoto();
+    const result=await api(`/night-duty/photo-reminders/${reminderId}/complete`,{
+      method:'POST',body:JSON.stringify({photo,client_captured_at:new Date().toISOString()})
+    });
+    pointPhoto='';
+    const preview=$('#pointCaptured');if(preview)preview.removeAttribute('src');
+    msg(result.message);
+    await loadNightDutyPhotoReminders();
+  }catch(error){
+    alert(error.message);
+    button.disabled=false;
+  }
+}
+
+$('#nightDutyReminderRows')?.addEventListener('click',event=>{
+  const button=event.target.closest('[data-night-photo-upload]');
+  if(button)completeNightDutyPhotoReminder(Number(button.dataset.nightPhotoUpload),button);
+});
+
 async function completeAlarmTask(taskId,button){
   const card=button.closest('.alarm-task-card');
   const note=card?.querySelector(`[data-alarm-note="${taskId}"]`)?.value.trim()||'';
@@ -1815,8 +2006,8 @@ async function enablePointAlarm(){
   pointAlarmEnabled=true;
   window._scheduledAlarmAudioEnabled=true;
   const permissionRequest='Notification'in window
-    ? (Notification.permission==='granted'?Promise.resolve('granted'):Notification.requestPermission())
-    : Promise.resolve('unsupported');
+    ?Notification.permission==='default'?Notification.requestPermission():Promise.resolve(Notification.permission)
+    :Promise.resolve('unsupported');
 
   try{
     if(!pointAlarmAudio){
@@ -1841,14 +2032,27 @@ async function enablePointAlarm(){
     console.log('Siren permission error:',e);
   }
 
+  let permission=await permissionRequest;
+  if(permission==='default')permission='prompt';
+  devicePreferences.notification_permission=permission;
+  let pushError=null;
+  if(permission==='granted'){
+    try{await enableWebPush();}
+    catch(error){pushError=error;console.error('Web Push could not be enabled:',error.message);}
+  }
   try{
-    const permission=await permissionRequest;
-    if(permission!=='granted')throw Error('Notification permission was not granted.');
-    await enableWebPush();
-  }catch(e){
-    console.log('Web Push:',e.message);
+    await updateDevicePermissionState({notification_permission:permission,alarm_enabled:true});
+  }catch(error){
+    console.error('Alarm preference could not be saved:',error.message);
     const warning=$('#alarmPushPermissionWarning');
-    if(warning)warning.textContent=e.message;
+    if(warning)warning.textContent=`Alarm preference could not be saved: ${error.message}`;
+  }
+  if(permission==='denied'){
+    const warning=$('#alarmPushPermissionWarning');
+    if(warning)warning.textContent='Notifications are blocked. Allow notifications in browser settings; the browser will not show the permission prompt again.';
+  }else if(pushError){
+    const warning=$('#alarmPushPermissionWarning');
+    if(warning)warning.textContent=`Push notifications are unavailable: ${pushError.message}`;
   }
   updatePushPermissionWarning();
 
@@ -1860,7 +2064,7 @@ async function enablePointAlarm(){
     b.classList.add('alarm-enabled');
   }
 
-  msg(window._pushEnabled?'Alarm sound and push notifications enabled':'Alarm sound enabled; background notifications are unavailable on this device');
+  msg(window._pushEnabled?'Alarm sound and push notifications enabled':'Alarm preference saved; background notifications are unavailable or not permitted on this device');
 }
 
 
@@ -1915,19 +2119,32 @@ async function enableWebPush(){
 
 // =====================================================
 
-async function initWebPush(){
+async function initWebPush(preferences=devicePreferences){
   if(!['guard','supervisor','field_officer','officer','admin','master_admin'].includes(role))return;
-  if(!('serviceWorker' in navigator)||!('PushManager' in window))return;
+  if(!('serviceWorker' in navigator))return;
   try{
     const reg=await navigator.serviceWorker.register('/sw.js',{scope:'/'});
-    const sub=await reg.pushManager.getSubscription();
-    if(sub){
-      await api('/push/subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
-      window._pushEnabled=true;
-      const b=$('#enablePointNotifications');if(b)b.textContent='🔔 Push + Alarm Available';
-      updatePushPermissionWarning();
+    await navigator.serviceWorker.ready;
+    if(!('PushManager' in window)||!('Notification'in window)||Notification.permission!=='granted')return;
+    let subscription=await reg.pushManager.getSubscription();
+    if(!subscription&&preferences.alarm_enabled){
+      const keyData=await api('/push/public-key');
+      subscription=await reg.pushManager.subscribe({
+        userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(keyData.publicKey)
+      });
     }
-  }catch(e){console.log('Web Push init:',e.message)}
+    if(!subscription)return;
+    await api('/push/subscribe',{method:'POST',body:JSON.stringify({subscription:subscription.toJSON()})});
+    window._pushEnabled=true;
+    devicePreferences.alarm_enabled=true;
+    await updateDevicePermissionState({notification_permission:Notification.permission,alarm_enabled:true});
+    const b=$('#enablePointNotifications');if(b)b.textContent='🔔 Push + Alarm Available';
+    updatePushPermissionWarning();
+  }catch(e){
+    console.error('Web Push subscription could not be restored:',e.message);
+    const warning=$('#alarmPushPermissionWarning');
+    if(warning)warning.textContent=`Push notifications are not ready on this device: ${e.message}`;
+  }
 }
 
 // END SECTION: FUNCTION initWebPush
@@ -2718,14 +2935,23 @@ $('#pointUpdateDate')?.addEventListener('change',()=>{loadPointUpdates();loadPoi
 if(['guard','supervisor'].includes(role)){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
   $('#enableAlarmPushFromHome')?.addEventListener('click',enablePointAlarm);
-  initWebPush();
   loadMyAlarmTasks();syncQueuedAlarmTasks();setInterval(loadMyAlarmTasks,15000);
+  loadNightDutyPhotoReminders();setInterval(loadNightDutyPhotoReminders,15000);
   updatePushPermissionWarning();
 }
 if(role==='officer'){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
-  initWebPush();
 }
+$('#deviceAlarmEnableButton')?.addEventListener('click',enablePointAlarm);
+initDeviceManagement();
+$('#refreshRegisteredDevices')?.addEventListener('click',loadRegisteredDevices);
+$('#refreshNightDutyMissed')?.addEventListener('click',loadNightDutyMissed);
+if(isAdminRole){
+  loadNightDutyMissed();
+  setInterval(loadNightDutyMissed,60000);
+}
+window.addEventListener('pagehide',()=>cameraManager?.release());
+window.addEventListener('beforeunload',()=>cameraManager?.release());
 loadProfile();refresh();
 if($('#p_staff_id')) $('#p_staff_id').value=user.staff_id;
 if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#profile-records')?.remove(); }
@@ -2743,16 +2969,10 @@ $('#reportMonth')?.addEventListener('change',loadReports);
 $('#downloadAuditReport')?.addEventListener('click',()=>downloadUrl('/audit-logs/export','sndf-audit-log.csv'));
 $('#downloadPayrollReport')?.addEventListener('click',()=>{const m=$('#reportMonth')?.value||new Date().toISOString().slice(0,7);downloadUrl('/reports/payroll/export?month='+encodeURIComponent(m),'sndf-payroll-'+m+'.csv')});
 
-$('#logout')?.addEventListener('click',async()=>{
-  try{
-    const registration=await navigator.serviceWorker?.getRegistration('/');
-    const subscription=await registration?.pushManager?.getSubscription();
-    if(subscription)await api('/push/subscribe',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});
-  }catch(error){console.warn('Could not remove this device push subscription during logout:',error.message);}
-  finally{
-    sessionStorage.removeItem('sndfUser');
-    location.replace('login.html');
-  }
+$('#logout')?.addEventListener('click',()=>{
+  cameraManager?.release();
+  sessionStorage.removeItem('sndfUser');
+  location.replace('login.html');
 });
 
 

@@ -10,6 +10,8 @@
     <title>
       SNDF Dashboard
     </title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#123b63">
     <link rel="stylesheet" href="style.css">
   </head>
   <body data-role="admin">
@@ -869,6 +871,31 @@
         <!-- END SECTION: SECTION -->
         <section id="alarm-management" class="view hidden">
           <h2>Point Update &amp; Alarm Management</h2>
+          <div class="panel">
+            <div class="download-toolbar">
+              <h3>Night Duty Missed Photo Reminders</h3>
+              <button type="button" class="action" id="refreshNightDutyMissed">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Guard</th><th>ID</th><th>Location</th><th>Shift</th><th>Due</th><th>Reminders</th><th>Status</th></tr></thead>
+                <tbody id="nightDutyMissedRows"><tr><td colspan="7">Loading missed Night Duty photos…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="download-toolbar">
+              <h3>Registered Device Permissions</h3>
+              <button type="button" class="action" id="refreshRegisteredDevices">Refresh</button>
+            </div>
+            <p class="muted-note">Device identifiers are browser-generated and contain no password or authentication token.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Staff</th><th>Role</th><th>Device ID</th><th>Camera</th><th>Notifications</th><th>Alarm</th><th>Push</th><th>Last Seen</th></tr></thead>
+                <tbody id="registeredDeviceRows"><tr><td colspan="8">Loading device permissions…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
           <div class="panel">
             <p class="muted-note">Search and choose a location, then select one or more shifts already configured in Shift Management. Saving applies to the selected shifts, removes unchecked shifts from this location's alarm setup, and leaves selected alarms OFF until enabled.</p>
             <form id="alarmScheduleForm" class="download-toolbar point-alarm-config-form">
@@ -2058,6 +2085,8 @@
       </main>
       <!-- END SECTION: MAIN -->
     </div>
+    <script src="camera-manager.js">
+    </script>
     <script src="app.js">
     </script>
   </body>

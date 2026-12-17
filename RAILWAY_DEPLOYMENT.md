@@ -18,6 +18,8 @@ This build is prepared to keep the SQLite database on a Railway persistent Volum
 13. Monitoring starts after schema migrations and HTTP startup; missed-update scans run every 30 seconds using server time. The production update interval defaults to 60 minutes and grace/reminder intervals are configured by Admin.
 14. Demo Mode is disabled by default and stores test cycles/updates outside production attendance, point-update and payroll tables. Keep it disabled for normal production operation.
 15. Configure `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_SUBJECT` only if managing VAPID keys externally. Otherwise the app creates/persists VAPID keys in the mounted data directory.
+16. Startup uses additive SQLite migrations for device permission preferences and Night Duty photo reminders; existing attendance, alarm, and push-subscription records are retained. Back up the volume before deployment as with any schema change.
+17. Night Duty reminders run on the Node service and require one continuously running Railway replica. The server persists each scheduled reminder and scans it after restarts; push delivery still depends on browser permission and OS settings.
 
 ## Important
 - Do NOT store `sndf.db` in GitHub for a fresh production database.
@@ -27,6 +29,7 @@ This build is prepared to keep the SQLite database on a Railway persistent Volum
 - The free plan/usage limits and Volume limits are controlled by Railway and can change.
 - Take regular backups of `sndf.db`.
 - Browser push requires HTTPS, a service worker, device permission and a saved browser subscription. Firebase Cloud Messaging/Android device registration is not configured by these steps and must be separately implemented and tested before claiming FCM delivery.
+- A PWA can receive Web Push under supported browser/OS conditions, but the website cannot play audio when completely closed. Reliable closed-app Android alarms still require a separately built native application using Android AlarmManager/notification channels and appropriate battery-optimization handling; this repository contains no native Android source.
 - Monitor Railway logs and `/api/health`; test restart recovery and alert delivery with real assigned roles before production sign-off.
 
 ## Quick test

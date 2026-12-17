@@ -12,6 +12,7 @@ SNDF Security & Staff Management System — frontend pages + Node.js/Express bac
 - `guard.html` — guard dashboard
 - `location-management.html` — location management
 - `app.js` / `server.js` — application logic and backend
+- `camera-manager.js` — shared browser camera stream lifecycle for dashboard photo flows
 - `duty-scheduler.html`, `duty-scheduler-ui.js`, `duty-scheduler.css` — role-aware duty scheduling interface
 - `shift-assignment.html`, `shift-assignment-ui.js`, `shift-assignment.css` — focused location, Guard ID, and shift assignment page
 - `duty-scheduler-api.js` — duty schedule APIs and additive SQLite migrations
@@ -69,3 +70,7 @@ Temporary Duty and Permanent Transfer use dated assignment history, supervisor-s
 
 ## Point update and alarm management
 Admin and Master Admin use one **Point Update & Alarm Management** page to search Location ID/name, load its existing configured shifts/times, select multiple shifts for that location, and set the task/reminder interval. Saving leaves selected alarms OFF and removes unchecked shifts from that location's alarm setup. Individual shift ON/OFF and Start All/Stop All controls operate only saved configurations; schedules and tasks persist in SQLite. Shift times stay linked to Shift Management, including overnight shifts. Only these configured schedules generate point-update tasks; legacy hourly and demo point-monitoring schedulers/APIs are retired. Guards and Supervisors see and complete only their own assigned tasks; Field Officers and Supervisors monitor only their assigned scopes.
+
+Night Shift/Night Shift 8H check-in also starts persistent hourly photo reminders when the existing location/shift Photo Update setting is ON. A reminder repeats five minutes after the due time until a live photo is uploaded; missed photos are recorded and sent to the assigned Supervisor/Admin. Reminders stop after upload, check-out, or the scheduled shift end. Camera and alarm preferences are stored per staff account and browser-generated device ID. Admins can inspect device camera/notification/push status from **Point Update & Alarm Management**. Users grant camera permission on first camera use and notification permission once from the alarm setup action.
+
+Android Chrome/PWA Web Push depends on browser and OS permissions and battery settings. Website audio is available only while the site is active and browser audio playback is allowed. Reliable alarms while the app is completely closed require a separate native Android AlarmManager/notification integration; this repository does not include native Android source code.

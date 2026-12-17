@@ -98,7 +98,7 @@ function verifyAuthToken(req){
 app.use(cors({
   origin: true,
   credentials: true,
-  allowedHeaders: ['Content-Type','Accept','Authorization','X-Auth-Token','X-SNDF-Auth','X-Staff-Id','X-Role'],
+  allowedHeaders: ['Content-Type','Accept','Authorization','X-Auth-Token','X-SNDF-Auth','X-Staff-Id','X-Role','X-Device-Id'],
   methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS']
 }));
 app.use(express.json({limit:'12mb'}));
@@ -383,14 +383,99 @@ app.get('/api/push/public-key',(req,res)=>{
   res.json({publicKey:WEB_PUSH_PUBLIC_KEY});
 });
 
+function getRequestDeviceId(req){
+  const identifier=String(req.get('x-device-id')||req.body?.device_id||'').trim();
+  return /^[A-Za-z0-9._:-]{8,128}$/.test(identifier)?identifier:null;
+}
+
+app.get('/api/device-preferences/me',auth,(req,res)=>{
+  const deviceId=getRequestDeviceId(req);
+  if(!deviceId)return res.status(400).json({error:'A valid device identifier is required'});
+  get(`SELECT camera_permission,camera_setup_complete,notification_permission,alarm_enabled,
+      push_supported,updated_at FROM device_preferences WHERE staff_id=? AND device_id=?`,
+  [req.user.staff_id,deviceId],(error,preferences)=>{
+    if(error)return res.status(500).json({error:error.message});
+    res.json({...preferences,device_id:deviceId});
+  });
+});
+
+app.put('/api/device-preferences/me',auth,(req,res)=>{
+  const deviceId=getRequestDeviceId(req);
+  if(!deviceId)return res.status(400).json({error:'A valid device identifier is required'});
+  const input=req.body||{};
+  const permissions=['unknown','unsupported','prompt','granted','denied'];
+  const cameraPermission=input.camera_permission===undefined?null:String(input.camera_permission);
+  const notificationPermission=input.notification_permission===undefined?null:String(input.notification_permission);
+  const flag=(value,name)=>{
+    if(value===undefined)return null;
+    if(value===true||value===1||value==='1')return 1;
+    if(value===false||value===0||value==='0')return 0;
+    throw new Error(`${name} must be a boolean`);
+  };
+  let cameraSetupComplete,alarmEnabled,pushSupported;
+  try{
+    cameraSetupComplete=flag(input.camera_setup_complete,'camera_setup_complete');
+    alarmEnabled=flag(input.alarm_enabled,'alarm_enabled');
+    pushSupported=flag(input.push_supported,'push_supported');
+  }catch(error){return res.status(400).json({error:error.message});}
+  if((cameraPermission&&!permissions.includes(cameraPermission))||
+    (notificationPermission&&!permissions.includes(notificationPermission))){
+    return res.status(400).json({error:'Invalid browser permission status'});
+  }
+  get(`SELECT camera_permission,camera_setup_complete,notification_permission,alarm_enabled,push_supported
+    FROM device_preferences WHERE staff_id=? AND device_id=?`,
+  [req.user.staff_id,deviceId],(lookupError,existing)=>{
+    if(lookupError)return res.status(500).json({error:lookupError.message});
+    const values=[
+      req.user.staff_id,deviceId,
+      cameraPermission||existing?.camera_permission||'unknown',
+      cameraSetupComplete===null?Number(existing?.camera_setup_complete||0):cameraSetupComplete,
+      notificationPermission||existing?.notification_permission||'unknown',
+      alarmEnabled===null?Number(existing?.alarm_enabled||0):alarmEnabled,
+      pushSupported===null?Number(existing?.push_supported||0):pushSupported,
+      String(req.get('user-agent')||'').slice(0,512),new Date().toISOString()
+    ];
+    db.run(`INSERT INTO device_preferences
+      (staff_id,device_id,camera_permission,camera_setup_complete,notification_permission,
+       alarm_enabled,push_supported,user_agent,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(staff_id,device_id) DO UPDATE SET
+       camera_permission=excluded.camera_permission,
+       camera_setup_complete=excluded.camera_setup_complete,
+       notification_permission=excluded.notification_permission,
+       alarm_enabled=excluded.alarm_enabled,
+       push_supported=excluded.push_supported,
+       user_agent=excluded.user_agent,updated_at=excluded.updated_at`,
+    values,error=>{
+      if(error)return res.status(500).json({error:error.message});
+      res.json({
+        device_id:deviceId,camera_permission:values[2],camera_setup_complete:values[3],
+        notification_permission:values[4],alarm_enabled:values[5],push_supported:values[6],
+        updated_at:values[8]
+      });
+    });
+  });
+});
+
+app.get('/api/device-preferences',auth,roles('admin','master_admin'),(req,res)=>{
+  all(`SELECT d.staff_id,s.name AS staff_name,s.role AS staff_role,d.device_id,
+      d.camera_permission,d.camera_setup_complete,d.notification_permission,d.alarm_enabled,
+      d.push_supported,d.user_agent,d.updated_at
+    FROM device_preferences d LEFT JOIN staff s ON s.staff_id=d.staff_id
+    ORDER BY d.updated_at DESC,d.staff_id,d.device_id`,[],res);
+});
+
 app.post('/api/push/subscribe',auth,(req,res)=>{
   const sub=req.body?.subscription||req.body;
   if(!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return res.status(400).json({error:'Valid push subscription is required'});
+  const deviceId=getRequestDeviceId(req)||'';
   const now=new Date().toISOString();
-  db.run(`INSERT INTO push_subscriptions(staff_id,endpoint,p256dh,auth,user_agent,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?)
-          ON CONFLICT(endpoint) DO UPDATE SET staff_id=excluded.staff_id,p256dh=excluded.p256dh,auth=excluded.auth,user_agent=excluded.user_agent,updated_at=excluded.updated_at`,
-    [req.user.staff_id,String(sub.endpoint),encryptPushSecret(sub.keys.p256dh),encryptPushSecret(sub.keys.auth),String(req.get('user-agent')||''),now,now],function(err){
+  db.run(`INSERT INTO push_subscriptions(staff_id,device_id,endpoint,p256dh,auth,user_agent,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(endpoint) DO UPDATE SET staff_id=excluded.staff_id,
+            device_id=COALESCE(NULLIF(excluded.device_id,''),push_subscriptions.device_id),
+            p256dh=excluded.p256dh,auth=excluded.auth,user_agent=excluded.user_agent,updated_at=excluded.updated_at`,
+    [req.user.staff_id,deviceId,String(sub.endpoint),encryptPushSecret(sub.keys.p256dh),encryptPushSecret(sub.keys.auth),String(req.get('user-agent')||''),now,now],function(err){
       if(err)return res.status(500).json({error:err.message});
       audit(req.user,'PUSH_SUBSCRIBED',req.user.staff_id,'Web Push enabled');
       res.json({ok:true,id:this.lastID});
@@ -439,6 +524,90 @@ function sendScheduledAlarmCancellation(staffId,taskId){
     ttl:300
   },error=>{
     if(error)console.error(`Alarm task ${taskId} cancellation push failed:`,error.message);
+  });
+}
+
+function insertNightDutyReminderTasks(attendance,callback=()=>{}){
+  if(!isNightDutyShift(attendance.shift))return callback(null,false);
+  const checkInAt=new Date(attendance.check_in_at||'');
+  const shiftEndAt=new Date(attendance.scheduled_checkout_at||'');
+  if(!Number.isFinite(checkInAt.getTime())||!Number.isFinite(shiftEndAt.getTime())){
+    return callback(new Error(`Attendance ${attendance.id} has no valid night shift times`));
+  }
+  const locationCode=attendance.duty_location_code||attendance.location_code||'';
+  getPointShiftPhotoEnabled(locationCode,attendance.shift,(settingsError,enabled)=>{
+    if(settingsError)return callback(settingsError);
+    const now=new Date().toISOString();
+    if(!enabled){
+      return db.run(`UPDATE night_duty_photo_reminders SET enabled=0,updated_at=?
+        WHERE attendance_id=? AND status IN ('PENDING','TRIGGERED','MISSED') AND enabled<>0`,
+      [now,attendance.id],updateError=>callback(updateError,false));
+    }
+    const reminders=[];
+    for(let dueAt=new Date(checkInAt.getTime()+60*60000);dueAt<shiftEndAt;dueAt=new Date(dueAt.getTime()+60*60000)){
+      reminders.push(dueAt.toISOString());
+    }
+    let index=0;
+    const insertNext=()=>{
+      if(index>=reminders.length)return callback(null,true);
+      db.run(`INSERT INTO night_duty_photo_reminders
+        (attendance_id,staff_id,location_code,shift,scheduled_at,shift_end_at,enabled,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,1,?,?)
+        ON CONFLICT(attendance_id,scheduled_at) DO UPDATE SET
+          enabled=1,updated_at=excluded.updated_at
+        WHERE night_duty_photo_reminders.enabled=0
+          AND night_duty_photo_reminders.status IN ('PENDING','TRIGGERED','MISSED')`,
+      [attendance.id,attendance.staff_id,locationCode,attendance.shift,
+        reminders[index++],shiftEndAt.toISOString(),now,now],error=>
+        error?callback(error):insertNext());
+    };
+    insertNext();
+  });
+}
+
+function notifyNightDutyPhotoReminder(reminder,eventKey,missed,done=()=>{}){
+  const details={
+    id:reminder.id,staff_id:reminder.staff_id,staff_name:reminder.staff_name,
+    location_code:reminder.location_code,shift:reminder.shift
+  };
+  pointAlertRecipients(details,(recipientError,recipients)=>{
+    if(recipientError){
+      console.error(`Night Duty reminder ${reminder.id} recipient lookup failed:`,recipientError.message);
+      return done(recipientError);
+    }
+    const targets=missed
+      ?recipients.filter(item=>item.recipient_type==='guard'||item.recipient_type==='supervisor'||
+        item.recipient_type==='admin'||item.recipient_type==='master_admin')
+      :recipients.filter(item=>item.recipient_type==='guard');
+    let remaining=targets.length;
+    if(!remaining)return done(null);
+    targets.forEach(target=>{
+      db.run(`INSERT OR IGNORE INTO night_duty_photo_deliveries
+        (reminder_id,recipient_id,event_key,delivered_at) VALUES(?,?,?,?)`,
+      [reminder.id,target.recipient_id,eventKey,new Date().toISOString()],function(deliveryError){
+        if(deliveryError){
+          console.error(`Night Duty reminder ${reminder.id} delivery record failed:`,deliveryError.message);
+        }else if(this.changes){
+          const title=missed?'SNDF Night Photo Missed':'SNDF Night Duty Photo Due';
+          const message=missed
+            ?`${details.staff_name||details.staff_id} missed the Night Duty photo reminder at ${details.location_code||'assigned location'} (${details.shift}).`
+            :`Upload the required Night Duty photo for ${details.location_code||'your assigned location'} (${details.shift}).`;
+          const url=target.recipient_type==='admin'||target.recipient_type==='master_admin'
+            ?'/admin.html#alarm-management'
+            :target.recipient_type==='supervisor'?'/supervisor.html#point-update':'/guard.html#point-update';
+          db.run(`INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
+            VALUES(?,?,?,?,0,?)`,[target.recipient_id,title,message,'night-duty-photo',new Date().toISOString()],notificationError=>{
+            if(notificationError)console.error(`Night Duty reminder ${reminder.id} in-app notification failed:`,notificationError.message);
+          });
+          sendPushToStaff(target.recipient_id,{
+            title,body:message,tag:`sndf-night-photo-${reminder.id}-${eventKey}`,
+            type:'night-duty-photo-reminder',url,reminder_id:reminder.id,
+            actions:[{action:'upload-photo',title:'Upload Photo'}],vibrate:[500,250,500],ttl:86400
+          },pushError=>{if(pushError)console.error(`Night Duty reminder ${reminder.id} push failed:`,pushError.message);});
+        }
+        if(--remaining===0)done(null);
+      });
+    });
   });
 }
 
@@ -1000,6 +1169,103 @@ function dispatchDueAlarmTasks(now,callback){
       });
     };
     next();
+  });
+}
+
+let nightDutyReminderScanRunning=false;
+function scanNightDutyPhotoReminders(){
+  if(nightDutyReminderScanRunning)return;
+  nightDutyReminderScanRunning=true;
+  const now=new Date();
+  const finish=()=>{nightDutyReminderScanRunning=false;};
+  db.all(`SELECT a.*,s.name AS staff_name,
+      COALESCE(a.duty_location_code,s.location_code) AS reminder_location_code
+    FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
+    WHERE a.check_out IS NULL AND a.shift IN ('Night Shift','Night Shift 8H')
+    ORDER BY a.id`,[],(attendanceError,attendances)=>{
+    if(attendanceError){
+      console.error('Night Duty photo reminder attendance scan failed:',attendanceError.message);
+      return finish();
+    }
+    let attendanceIndex=0;
+    const ensureAttendanceReminders=()=>{
+      if(attendanceIndex>=attendances.length)return processPendingReminders();
+      const attendance=attendances[attendanceIndex++];
+      const deadline=attendance.scheduled_checkout_at
+        ?new Date(attendance.scheduled_checkout_at):getAttendanceCheckoutDeadline(attendance);
+      if(!deadline||!Number.isFinite(deadline.getTime())){
+        console.error(`Night Duty photo reminders skipped for attendance ${attendance.id}: invalid shift end`);
+        return ensureAttendanceReminders();
+      }
+      insertNightDutyReminderTasks({
+        ...attendance,duty_location_code:attendance.reminder_location_code,
+        scheduled_checkout_at:deadline.toISOString()
+      },error=>{
+        if(error)console.error(`Night Duty photo reminder creation failed for attendance ${attendance.id}:`,error.message);
+        ensureAttendanceReminders();
+      });
+    };
+    const processPendingReminders=()=>{
+      const nowIso=now.toISOString();
+      db.run(`UPDATE night_duty_photo_reminders SET status='STOPPED',updated_at=?
+        WHERE status IN ('PENDING','TRIGGERED')
+          AND (shift_end_at<=? OR attendance_id IN
+            (SELECT id FROM attendance WHERE check_out IS NOT NULL))`,
+      [nowIso,nowIso],stopError=>{
+        if(stopError){
+          console.error('Night Duty shift-end reminder cleanup failed:',stopError.message);
+          return finish();
+        }
+        db.all(`SELECT r.*,s.name AS staff_name,s.role AS staff_role
+          FROM night_duty_photo_reminders r JOIN staff s ON s.staff_id=r.staff_id
+          JOIN attendance a ON a.id=r.attendance_id
+          WHERE r.enabled=1 AND r.status IN ('PENDING','TRIGGERED','MISSED')
+            AND r.scheduled_at<=? AND r.shift_end_at>?
+            AND a.check_out IS NULL
+          ORDER BY r.scheduled_at,r.id`,[nowIso,nowIso],(queryError,reminders)=>{
+          if(queryError){
+            console.error('Night Duty due reminder lookup failed:',queryError.message);
+            return finish();
+          }
+          let reminderIndex=0;
+          const processNext=()=>{
+            if(reminderIndex>=reminders.length)return finish();
+            const reminder=reminders[reminderIndex++];
+            const lastRemindedAt=reminder.last_reminded_at?Date.parse(reminder.last_reminded_at):0;
+            const reminderDue=reminder.status==='PENDING'||
+              (lastRemindedAt&&now.getTime()-lastRemindedAt>=5*60000);
+            if(!reminderDue)return processNext();
+            const missedNow=reminder.status==='PENDING'
+              ?now.getTime()-Date.parse(reminder.scheduled_at)>=5*60000
+              :true;
+            const firstMissed=missedNow&&!reminder.missed_notified_at;
+            const nextStatus=reminder.status==='PENDING'&&!missedNow?'TRIGGERED':'MISSED';
+            const notifiedAt=nowIso;
+            db.run(`UPDATE night_duty_photo_reminders SET status=?,
+                triggered_at=COALESCE(triggered_at,?),last_reminded_at=?,
+                missed_notified_at=CASE WHEN ?=1 THEN COALESCE(missed_notified_at,?) ELSE missed_notified_at END,
+                notification_attempts=notification_attempts+1,updated_at=?
+              WHERE id=? AND status=? AND last_reminded_at IS ?`,
+            [nextStatus,notifiedAt,notifiedAt,firstMissed?1:0,notifiedAt,notifiedAt,
+              reminder.id,reminder.status,reminder.last_reminded_at],function(updateError){
+              if(updateError){
+                console.error(`Night Duty reminder ${reminder.id} status update failed:`,updateError.message);
+                return processNext();
+              }
+              if(this.changes){
+                const missed=nextStatus==='MISSED'&&firstMissed;
+                const eventKey=nextStatus==='TRIGGERED'?'due':
+                  missed?'missed':`reminder:${Number(reminder.notification_attempts||0)+1}`;
+                notifyNightDutyPhotoReminder(reminder,eventKey,missed);
+              }
+              processNext();
+            });
+          };
+          processNext();
+        });
+      });
+    };
+    ensureAttendanceReminders();
   });
 }
 
@@ -3188,7 +3454,25 @@ app.post('/api/attendance',auth,(req,res)=>{
         if(de)return res.status(500).json({error:de.message});
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
         run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,attendanceDate,x.photo||'',x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],res,row=>{audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);res.status(201).json({id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`});});
+          [s.staff_id,s.name,attendanceDate,x.photo||'',x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],res,row=>{
+            const attendance={
+              id:row.lastID,staff_id:s.staff_id,duty_location_code:dutyLocationCode,shift,
+              check_in_at:iso,scheduled_checkout_at:scheduledCheckoutAt
+            };
+            insertNightDutyReminderTasks(attendance,reminderError=>{
+              if(reminderError)console.error(`Night Duty photo reminders could not be initialized for attendance ${row.lastID}:`,reminderError.message);
+              audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
+              const response={
+                id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,
+                duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,
+                message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`
+              };
+              if(isNightDutyShift(shift)&&reminderError){
+                response.reminder_warning='Night Duty photo reminders will be retried by the server scheduler.';
+              }
+              res.status(201).json(response);
+            });
+          });
       });
     });
       });
@@ -3215,10 +3499,100 @@ app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
     run('UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=? WHERE id=? AND check_out IS NULL',
       [details.time,details.hours,details.status,row.id],res,result=>{
         if(!result.changes)return res.status(409).json({error:'Already checked out'});
+        db.run(`UPDATE night_duty_photo_reminders SET status='STOPPED',updated_at=?
+          WHERE attendance_id=? AND status IN ('PENDING','TRIGGERED')`,
+        [now.toISOString(),row.id],stopError=>{
+          if(stopError)console.error(`Night Duty reminders for attendance ${row.id} could not be stopped:`,stopError.message);
+        });
         audit(req.user,autoCheckout?'ATTENDANCE_AUTO_CHECKOUT':'ATTENDANCE_CHECKOUT',row.staff_id,`${details.hours} hours; duty=${details.dutyHours}; ${details.status}`);
         res.json({message:autoCheckout?'Automatic check-out time applied':'Check-out saved',hours_worked:details.hours,duty_hours:details.dutyHours,attendance_status:details.status,half_day:details.halfDay,auto_checkout:autoCheckout});
       });
   });
+});
+
+app.get('/api/night-duty/photo-reminders/mine',auth,roles('guard','supervisor'),(req,res)=>{
+  get(`SELECT a.*,COALESCE(a.duty_location_code,s.location_code) AS reminder_location_code
+    FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
+    WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1`,
+  [req.user.staff_id],(attendanceError,attendance)=>{
+    if(attendanceError)return res.status(500).json({error:attendanceError.message});
+    const deadline=attendance?getAttendanceCheckoutDeadline(attendance):null;
+    const active=!!attendance&&isNightDutyShift(attendance.shift)&&
+      (!deadline||deadline>new Date());
+    if(!active)return res.json({active_shift:false,shift:null,location_code:null,reminders:[]});
+    insertNightDutyReminderTasks({
+      ...attendance,duty_location_code:attendance.reminder_location_code,
+      scheduled_checkout_at:deadline?.toISOString()||attendance.scheduled_checkout_at
+    },(scheduleError,remindersEnabled)=>{
+      if(scheduleError)return res.status(500).json({error:scheduleError.message});
+      db.all(`SELECT id,attendance_id,location_code,shift,scheduled_at,shift_end_at,status,
+          triggered_at,last_reminded_at,notification_attempts,captured_at
+        FROM night_duty_photo_reminders
+        WHERE attendance_id=? AND enabled=1 AND status IN ('PENDING','TRIGGERED','MISSED')
+        ORDER BY scheduled_at`,[attendance.id],(reminderError,reminders)=>{
+        if(reminderError)return res.status(500).json({error:reminderError.message});
+        res.json({
+          active_shift:true,shift:attendance.shift,location_code:attendance.reminder_location_code,
+          shift_end_at:deadline?.toISOString()||attendance.scheduled_checkout_at,
+          photo_reminders_enabled:remindersEnabled,
+          reminders:reminders||[]
+        });
+      });
+    });
+  });
+});
+
+app.post('/api/night-duty/photo-reminders/:id/complete',auth,roles('guard','supervisor'),(req,res)=>{
+  const reminderId=Number(req.params.id);
+  const photo=String(req.body?.photo||'');
+  const gps=String(req.body?.gps_coordinates||'').trim();
+  const clientCapturedAt=String(req.body?.client_captured_at||'');
+  const photoBuffer=profileImageBuffer(photo);
+  if(!Number.isInteger(reminderId)||reminderId<1)return res.status(400).json({error:'Invalid Night Duty reminder ID'});
+  if(!photoBuffer||photoBuffer.length>8*1024*1024)return res.status(400).json({error:'A valid captured photo is required (maximum 8 MB)'});
+  if(gps&&!/^-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?$/.test(gps))return res.status(400).json({error:'Invalid GPS coordinates'});
+  if(clientCapturedAt&&!Number.isFinite(Date.parse(clientCapturedAt)))return res.status(400).json({error:'Invalid photo capture time'});
+  get(`SELECT r.*,a.check_out,a.scheduled_checkout_at
+    FROM night_duty_photo_reminders r JOIN attendance a ON a.id=r.attendance_id
+    WHERE r.id=?`,[reminderId],(lookupError,reminder)=>{
+    if(lookupError)return res.status(500).json({error:lookupError.message});
+    if(!reminder)return res.status(404).json({error:'Night Duty photo reminder not found'});
+    if(reminder.staff_id!==req.user.staff_id)return res.status(403).json({error:'You can upload only your own Night Duty photo'});
+    if(reminder.check_out||!Number(reminder.enabled)||!['PENDING','TRIGGERED','MISSED'].includes(reminder.status)){
+      return res.status(409).json({error:'This Night Duty reminder is no longer active'});
+    }
+    const now=new Date();
+    if(new Date(reminder.scheduled_at)>now)return res.status(409).json({error:'This photo reminder is not due yet'});
+    if(new Date(reminder.shift_end_at)<=now)return res.status(409).json({error:'The assigned Night Shift has ended'});
+    const capturedAt=now.toISOString();
+    db.run('BEGIN IMMEDIATE',beginError=>{
+      if(beginError)return res.status(500).json({error:beginError.message});
+      db.run(`UPDATE night_duty_photo_reminders SET status='COMPLETED',photo=?,gps_coordinates=?,
+          client_captured_at=?,captured_at=?,updated_at=?
+        WHERE id=? AND staff_id=? AND status IN ('PENDING','TRIGGERED','MISSED')`,
+      [photo,gps,clientCapturedAt||capturedAt,capturedAt,capturedAt,reminderId,req.user.staff_id],function(updateError){
+        if(updateError||!this.changes){
+          return db.run('ROLLBACK',()=>res.status(409).json({error:updateError?.message||'Reminder was already completed or stopped'}));
+        }
+        db.run('COMMIT',commitError=>{
+          if(commitError)return res.status(500).json({error:commitError.message});
+          audit(req.user,'NIGHT_DUTY_PHOTO_UPLOADED',String(reminderId),`${reminder.location_code||''}; ${reminder.shift}`);
+          res.json({message:'Night Duty photo uploaded',captured_at:capturedAt});
+        });
+      });
+    });
+  });
+});
+
+app.get('/api/night-duty/photo-reminders/missed',auth,roles('admin','master_admin','supervisor'),(req,res)=>{
+  const supervisor=req.user.role==='supervisor';
+  const where=supervisor?'AND (s.parent_id=? OR s.reliever_parent_id=?)':'';
+  const params=supervisor?[req.user.staff_id,req.user.staff_id]:[];
+  all(`SELECT r.id,r.staff_id,s.name AS staff_name,r.location_code,r.shift,
+      r.scheduled_at,r.triggered_at,r.last_reminded_at,r.notification_attempts,r.status
+    FROM night_duty_photo_reminders r JOIN staff s ON s.staff_id=r.staff_id
+    WHERE r.status='MISSED' ${where}
+    ORDER BY r.scheduled_at DESC LIMIT 300`,params,res);
 });
 
 let attendanceAutoCheckoutRunning=false;
@@ -3256,6 +3630,11 @@ function scanAttendanceAutoCheckout(){
           else if(this.changes){
             audit({staff_id:'system',role:'system'},'ATTENDANCE_AUTO_CHECKOUT',row.staff_id,
               `${details.hours} hours; duty=${details.dutyHours}; ${details.status}; deadline=${deadline.toISOString()}`);
+            db.run(`UPDATE night_duty_photo_reminders SET status='STOPPED',updated_at=?
+              WHERE attendance_id=? AND status IN ('PENDING','TRIGGERED')`,
+            [now.toISOString(),row.id],stopError=>{
+              if(stopError)console.error(`Night Duty reminders for attendance ${row.id} could not be stopped:`,stopError.message);
+            });
           }
           if(!--remaining)attendanceAutoCheckoutRunning=false;
         });
@@ -4174,6 +4553,53 @@ function ensureAlarmTaskSchema(done){
 
 function ensurePointMonitoringSchema(done){
   const statements=[
+    `CREATE TABLE IF NOT EXISTS device_preferences (
+      staff_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      camera_permission TEXT NOT NULL DEFAULT 'unknown',
+      camera_setup_complete INTEGER NOT NULL DEFAULT 0 CHECK(camera_setup_complete IN (0,1)),
+      notification_permission TEXT NOT NULL DEFAULT 'unknown',
+      alarm_enabled INTEGER NOT NULL DEFAULT 0 CHECK(alarm_enabled IN (0,1)),
+      push_supported INTEGER NOT NULL DEFAULT 0 CHECK(push_supported IN (0,1)),
+      user_agent TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(staff_id,device_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS night_duty_photo_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      attendance_id INTEGER NOT NULL,
+      staff_id TEXT NOT NULL,
+      location_code TEXT,
+      shift TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      shift_end_at TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK(status IN ('PENDING','TRIGGERED','MISSED','COMPLETED','STOPPED')),
+      triggered_at TEXT,
+      last_reminded_at TEXT,
+      missed_notified_at TEXT,
+      notification_attempts INTEGER NOT NULL DEFAULT 0,
+      photo TEXT,
+      gps_coordinates TEXT,
+      client_captured_at TEXT,
+      captured_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(attendance_id,scheduled_at)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_night_duty_photo_due
+      ON night_duty_photo_reminders(status,scheduled_at,shift_end_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_night_duty_photo_staff
+      ON night_duty_photo_reminders(staff_id,status,scheduled_at)`,
+    `CREATE TABLE IF NOT EXISTS night_duty_photo_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reminder_id INTEGER NOT NULL,
+      recipient_id TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      delivered_at TEXT NOT NULL,
+      UNIQUE(reminder_id,recipient_id,event_key)
+    )`,
     `CREATE TABLE IF NOT EXISTS point_monitoring_settings (
       id INTEGER PRIMARY KEY CHECK(id=1),
       shift_start TEXT NOT NULL DEFAULT '22:00',
@@ -4490,7 +4916,7 @@ function ensurePointMonitoringSchema(done){
                     });
                 });
             });
-          });
+            });
         };
         if(hasDueAt)return createIndexes();
         db.run('ALTER TABLE point_updates ADD COLUMN due_at TEXT',alterError=>{
@@ -5099,6 +5525,8 @@ app.delete('/api/locations/:id', adminOnly, (req, res) => {
 function startPointMonitoringScheduler(){
   setInterval(scanScheduledAlarms,15000);
   setTimeout(scanScheduledAlarms,5000);
+  setInterval(scanNightDutyPhotoReminders,15000);
+  setTimeout(scanNightDutyPhotoReminders,5000);
   setInterval(scanAttendanceAutoCheckout,10000);
   setTimeout(scanAttendanceAutoCheckout,5000);
   const expireRelievers=()=>expireRelieverAssignments(error=>{
@@ -5131,6 +5559,16 @@ ensureMasterAdmin((masterError)=>{
         console.error('Point monitoring schema migration failed:',pointMigrationError.message);
         process.exit(1);
       }
+      ensureTableColumns('push_subscriptions',[['device_id','TEXT']],pushMigrationError=>{
+        if(pushMigrationError){
+          console.error('Push subscription device migration failed:',pushMigrationError.message);
+          process.exit(1);
+        }
+      ensureTableColumns('night_duty_photo_reminders',[['enabled','INTEGER NOT NULL DEFAULT 1']],reminderMigrationError=>{
+        if(reminderMigrationError){
+          console.error('Night Duty reminder migration failed:',reminderMigrationError.message);
+          process.exit(1);
+        }
       ensureDutySchema(db,(dutyMigrationError)=>{
         if(dutyMigrationError){
           console.error('Duty scheduler schema migration failed:',dutyMigrationError.message);
@@ -5140,6 +5578,8 @@ ensureMasterAdmin((masterError)=>{
           console.log(`SNDF backend running on port ${PORT}`);
           startPointMonitoringScheduler();
         });
+        });
+      });
       });
     });
   });
