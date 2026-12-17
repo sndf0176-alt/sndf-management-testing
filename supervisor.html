@@ -7,6 +7,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="manifest" href="/manifest.webmanifest">
     <title>
       SNDF Dashboard
     </title>
@@ -42,7 +43,7 @@
         </button>
         
         <button data-view="point-update">
-          📸 Point Update 
+          📸 My Point Update Tasks
         </button>
         <button data-view="point-monitoring">
           🚨 Guard Point Monitoring
@@ -121,6 +122,11 @@
                 </span>
               </div>
             </div>
+          </div>
+          <div class="panel">
+            <h3>📱 Mobile Alarm Notifications</h3>
+            <p id="alarmHomePushStatus" class="muted-note">Enable notifications to receive assigned-shift alarm alerts.</p>
+            <button type="button" class="action primary-action" id="enableAlarmPushFromHome">Enable Alarm Notifications</button>
           </div>
           <div class="panel live-attendance-panel">
             <h3>
@@ -479,15 +485,15 @@
         <!-- END SECTION: SECTION -->
         <section id="point-update" class="view hidden">
           <h2>
-            Hourly Point Update
+            My Point Update Tasks
           </h2>
           <div class="panel">
-            <p class="muted-note">
-              <b>
-                Active attendance shift:
-              </b>
-              Submit the scheduled live photo and location during your active shift. Admin/Master Admin controls guard photo-update settings. Use Demo Test only to test alarms without changing real attendance or payroll.
-            </p>
+            <div class="alarm-task-panel">
+              <h3>Assigned Location Tasks</h3>
+              <p class="muted-note">Only tasks for your assigned location and shift are shown. Capture a live photo, enter the point update, and submit to complete each task.</p>
+              <div id="myAlarmTasks"><p class="muted-note">Loading scheduled alarms…</p></div>
+            </div>
+            <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
               </video>
@@ -498,11 +504,8 @@
             <p>
               Live Location:
               <b id="pointLiveLocation">
-                Getting GPS…
+                Required when submitting a task
               </b>
-            </p>
-            <p id="pointStatus" class="point-ok">
-              Checking Point Update status…
             </p>
             <div class="attendance-actions">
               <button type="button" class="action" onclick="openPointCamera()">
@@ -511,34 +514,13 @@
               <button type="button" class="action primary-action" onclick="capturePointPhoto()">
                 📷 Capture Photo
               </button>
-              <button type="button" class="action success" onclick="submitPointUpdate()">
-                ✓ Submit Point Update
-              </button>
               <button type="button" class="action" id="enablePointNotifications">
-                🔔 Allow Device Notifications
+                🔔 Enable Alarm Notifications
               </button>
             </div>
           </div>
         </section>
         <!-- END SECTION: SECTION -->
-        <div id="pointAlarmModal" class="point-alarm-modal" role="alertdialog" aria-modal="true" aria-labelledby="pointAlarmTitle">
-          <div class="point-alarm-card">
-            <div class="point-alarm-icon">
-              🚨
-            </div>
-            <h2 id="pointAlarmTitle">
-              POINT UPDATE MISSED / DUE
-            </h2>
-            <p id="pointAlarmMessage">
-              Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
-            </p>
-            <div class="point-alarm-actions">
-              <button type="button" class="action danger" onclick="openPointUpdateFromAlarm()">
-                📷 Update Now
-              </button>
-            </div>
-          </div>
-        </div>
         <section id="daily" class="view hidden">
           <h2>
             Daily Attendance
@@ -753,7 +735,7 @@
         <!-- END SECTION: SECTION -->
 
         <section id="point-monitoring" class="view hidden">
-          <h2>Assigned Guard Point Monitoring</h2>
+          <h2>Assigned Guard Point Update &amp; Alarm Status</h2>
           <div class="point-monitor-summary" id="teamPointSummary"></div>
           <div id="teamPointAlarmBanner" class="point-monitor-alarm hidden" role="alert"></div>
           <div class="panel table-wrap">
