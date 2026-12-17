@@ -293,11 +293,11 @@
         <section id="point-update" class="view hidden">
           <h2>Point Update</h2>
           <div class="panel point-update-panel">
-            <p id="pointStatus" class="point-ok" role="status">Checking active Night Duty attendance…</p>
+            <p id="pointStatus" class="point-ok" role="status">Checking active attendance…</p>
             <div id="pointAlertBanner" class="point-update-alert hidden" role="alert">
               <b>POINT UPDATE REQUIRED</b>
               <span id="pointAlertMessage">The hourly Point Update is overdue.</span>
-              <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
+              <button type="button" class="action point-update-required-button" data-open-point-update>UPDATE POINT NOW</button>
             </div>
             <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <div class="point-update-grid">
@@ -320,7 +320,7 @@
               </button>
             </div>
             <label for="pointUpdateStatusInput">Point Update Status</label>
-            <textarea id="pointUpdateStatusInput" maxlength="1000">All OK</textarea>
+            <textarea id="pointUpdateStatusInput" maxlength="1000">ALL OK</textarea>
             <div class="attendance-actions">
               <button type="button" class="action primary-action" id="submitPointUpdateButton">
                 Submit Point Update
@@ -330,8 +330,8 @@
           <div class="panel table-wrap">
             <h3>Point Update History</h3>
             <table>
-              <thead><tr><th>Photo</th><th>Submission Time</th><th>Location</th><th>Staff</th><th>Status</th></tr></thead>
-              <tbody id="pointUpdateHistoryRows"><tr><td colspan="5">Loading Point Update history…</td></tr></tbody>
+              <thead><tr><th>Photo</th><th>Submission Time</th><th>Point Name / ID</th><th>Shift</th><th>Staff</th><th>Message / Status</th></tr></thead>
+              <tbody id="pointUpdateHistoryRows"><tr><td colspan="6">Loading Point Update history…</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -893,8 +893,8 @@
     <div id="pointAlertOverlay" class="point-update-alert-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="pointAlertOverlayTitle">
       <div>
         <h2 id="pointAlertOverlayTitle">POINT UPDATE REQUIRED</h2>
-        <p id="pointAlertOverlayMessage">Your hourly Night Duty photo is overdue.</p>
-        <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
+        <p id="pointAlertOverlayMessage">Your hourly Point Update is overdue.</p>
+        <button type="button" class="action point-update-required-button" data-open-point-update>UPDATE POINT NOW</button>
       </div>
     </div>
     <script src="camera-manager.js">

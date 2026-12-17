@@ -3515,12 +3515,14 @@ body {
 .point-update-alert-overlay {
   position:fixed;
   inset:0;
-  z-index:3000;
+  z-index:9999;
   display:grid;
   place-items:center;
   padding:24px;
+  min-height:100vh;
+  min-height:100dvh;
   color:#fff;
-  background:rgba(132,0,0,.97);
+  background:#b5121b;
   text-align:center;
 }
 .point-update-alert-overlay.hidden {
@@ -3554,6 +3556,75 @@ body {
   height:56px;
   object-fit:cover;
   border-radius:5px;
+}
+.point-alarm-suggestions {
+  display:grid;
+  gap:6px;
+  max-height:260px;
+  overflow:auto;
+  margin:8px 0 16px;
+}
+.point-alarm-suggestion {
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  width:100%;
+  padding:12px;
+  border:1px solid #d5e0e9;
+  border-radius:8px;
+  background:#fff;
+  color:#18324a;
+  text-align:left;
+  cursor:pointer;
+}
+.point-alarm-suggestion span,.point-alarm-point-heading span {
+  display:block;
+  color:#64778a;
+  font-size:.9em;
+}
+.point-alarm-selected-points {
+  display:grid;
+  gap:12px;
+  margin:12px 0;
+}
+.point-alarm-selected-point {
+  padding:14px;
+  border:1px solid #d5e0e9;
+  border-radius:10px;
+  background:#f8fbfd;
+}
+.point-alarm-point-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+}
+.point-alarm-selected-point fieldset {
+  margin-top:12px;
+  border:1px solid #d5e0e9;
+  border-radius:8px;
+}
+.point-alarm-shift-list {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 18px;
+}
+.point-alarm-shift-option {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.point-alarm-shift-option input {
+  width:auto;
+}
+@media(max-width:600px) {
+  .point-alarm-point-heading {
+    align-items:flex-start;
+  }
+  .point-alarm-suggestion {
+    flex-direction:column;
+    gap:4px;
+  }
 }
 /* END CSS SECTION */
 .profile-view-page {

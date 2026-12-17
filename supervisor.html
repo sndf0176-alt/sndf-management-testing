@@ -45,9 +45,6 @@
         <button data-view="point-update">
           📸 Point Update &amp; History
         </button>
-        <button data-view="point-monitoring">
-          🚨 Guard Point Monitoring
-        </button>
         <button data-view="team-attendance">
           👥 My Guards Attendance
         </button>
@@ -220,7 +217,7 @@
               </button>
             </div>
             <small class="muted-note">
-              Information, Location Code, Parent ID and Shift automatically fill from your profile/device. User only takes photo and presses Check In / Check Out.
+              Information, Location Code, Parent ID and Shift automatically fill from your profile/device. Take a fresh live photo before Check In and again before Check Out.
             </small>
           </div>
         </section>
@@ -486,21 +483,21 @@
         <section id="point-update" class="view hidden">
           <h2>Point Update Monitoring &amp; History</h2>
           <div class="panel">
-            <h3>Assigned Guards on Night Duty</h3>
+            <h3>Assigned Staff on Selected Shifts</h3>
             <p class="muted-note">Status is calculated from server attendance and successful Point Update timestamps.</p>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Shift</th><th>Last Photo</th><th>Next Due</th><th>Status</th></tr></thead>
-                <tbody id="pointUpdateTeamRows"><tr><td colspan="7">Loading assigned Night Duty guards…</td></tr></tbody>
+                <tbody id="pointUpdateTeamRows"><tr><td colspan="7">Loading monitored staff…</td></tr></tbody>
               </table>
             </div>
           </div>
           <div class="panel point-update-panel">
-            <p id="pointStatus" class="point-ok" role="status">Checking active Night Duty attendance…</p>
+            <p id="pointStatus" class="point-ok" role="status">Checking active attendance…</p>
             <div id="pointAlertBanner" class="point-update-alert hidden" role="alert">
               <b>POINT UPDATE REQUIRED</b>
               <span id="pointAlertMessage">The hourly Point Update is overdue.</span>
-              <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
+              <button type="button" class="action point-update-required-button" data-open-point-update>UPDATE POINT NOW</button>
             </div>
             <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <div class="point-update-grid">
@@ -523,7 +520,7 @@
               </button>
             </div>
             <label for="pointUpdateStatusInput">Point Update Status</label>
-            <textarea id="pointUpdateStatusInput" maxlength="1000">All OK</textarea>
+            <textarea id="pointUpdateStatusInput" maxlength="1000">ALL OK</textarea>
             <div class="attendance-actions">
               <button type="button" class="action primary-action" id="submitPointUpdateButton">
                 Submit Point Update
@@ -533,8 +530,8 @@
           <div class="panel table-wrap">
             <h3>Point Update History</h3>
             <table>
-              <thead><tr><th>Photo</th><th>Submission Time</th><th>Location</th><th>Staff</th><th>Status</th></tr></thead>
-              <tbody id="pointUpdateHistoryRows"><tr><td colspan="5">Loading Point Update history…</td></tr></tbody>
+              <thead><tr><th>Photo</th><th>Submission Time</th><th>Point Name / ID</th><th>Shift</th><th>Staff</th><th>Message / Status</th></tr></thead>
+              <tbody id="pointUpdateHistoryRows"><tr><td colspan="6">Loading Point Update history…</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -752,16 +749,6 @@
         </section>
         <!-- END SECTION: SECTION -->
 
-        <section id="point-monitoring" class="view hidden">
-          <h2>Assigned Guard Point Update &amp; Alarm Status</h2>
-          <div class="point-monitor-summary" id="teamPointSummary"></div>
-          <div id="teamPointAlarmBanner" class="point-monitor-alarm hidden" role="alert"></div>
-          <div class="panel table-wrap">
-            <table><thead><tr><th>Guard</th><th>Staff ID</th><th>Location</th><th>Shift</th><th>Last Update</th><th>Next Due</th><th>Status</th></tr></thead>
-              <tbody id="teamPointRows"><tr><td colspan="7">Loading assigned guard status…</td></tr></tbody>
-            </table>
-          </div>
-        </section>
         <section id="notice" class="view hidden">
           <h2>
             Notice Section
@@ -1141,8 +1128,8 @@
     <div id="pointAlertOverlay" class="point-update-alert-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="pointAlertOverlayTitle">
       <div>
         <h2 id="pointAlertOverlayTitle">POINT UPDATE REQUIRED</h2>
-        <p id="pointAlertOverlayMessage">Your hourly Night Duty photo is overdue.</p>
-        <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
+        <p id="pointAlertOverlayMessage">Your hourly Point Update is overdue.</p>
+        <button type="button" class="action point-update-required-button" data-open-point-update>UPDATE POINT NOW</button>
       </div>
     </div>
     <script src="camera-manager.js">
