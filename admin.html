@@ -870,27 +870,22 @@
         <section id="alarm-management" class="view hidden">
           <h2>Point Update &amp; Alarm Management</h2>
           <div class="panel">
-            <p class="muted-note">Choose a location and one of its existing configured shifts. Shift times come directly from Shift Management. Saving settings does not start alarms; use the individual ON/OFF control or Start All.</p>
+            <p class="muted-note">Search and choose a location, then select one or more shifts already configured in Shift Management. Saving applies to the selected shifts, removes unchecked shifts from this location's alarm setup, and leaves selected alarms OFF until enabled.</p>
             <form id="alarmScheduleForm" class="download-toolbar point-alarm-config-form">
               <label>Location ID
-                <input id="alarmScheduleLocationId" type="search" autocomplete="off" placeholder="Enter Location ID" required>
+                <input id="alarmScheduleLocationId" type="search" autocomplete="off" placeholder="Search location ID or name" aria-controls="alarmLocationSuggestionList" aria-autocomplete="list" required>
+                <div id="alarmLocationSuggestionList" class="location-suggestion-list hidden" role="listbox" aria-label="Location suggestions"></div>
               </label>
               <button class="action" id="lookupAlarmLocation" type="button">Find Location</button>
               <label>Location Name
                 <input id="alarmScheduleLocationName" type="text" readonly placeholder="Location name">
               </label>
-              <label>Configured Shift
-                <select id="alarmScheduleShift" required disabled><option value="">Find a location first</option></select>
-              </label>
-              <label>Shift Start
-                <input id="alarmScheduleStart" type="text" readonly placeholder="—">
-              </label>
-              <label>Shift End
-                <input id="alarmScheduleEnd" type="text" readonly placeholder="—">
-              </label>
-              <label>First Alarm Time
-                <input id="alarmScheduleFirst" type="time" required>
-              </label>
+              <fieldset class="alarm-shift-selection">
+                <legend>Select one or more configured shifts</legend>
+                <div id="alarmScheduleShiftOptions" class="alarm-shift-options">
+                  <p class="muted-note">Find a location to load its shifts.</p>
+                </div>
+              </fieldset>
               <label>Point Update / Alarm Interval
                 <select id="alarmScheduleRepeat">
                   <option value="30">30 Minutes</option>

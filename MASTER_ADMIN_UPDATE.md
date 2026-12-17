@@ -27,7 +27,7 @@
 - Amount is automatically selected from the chosen reason.
 
 ## Point Update & Alarm Management
-- The Admin dashboard has one combined page for Location ID lookup, configured-shift selection, point-update interval, and alarm controls.
+- The Admin dashboard has one combined page for Location ID/name suggestions, multiple configured-shift selection, point-update interval, and alarm controls.
 - Shift start/end times are read from the existing location shift configuration; shift/staff assignments are not modified.
 - Saving a location configuration leaves it OFF. Individual ON/OFF and Start All/Stop All only operate saved locations.
 - Scheduled tasks require a live photo, GPS and point-update text, and remain pending until the server confirms completion.

@@ -4320,7 +4320,7 @@ function ensurePointMonitoringSchema(done){
       UNIQUE(location_code,shift)
     )`,
     `CREATE TABLE IF NOT EXISTS point_alarm_config (
-      location_code TEXT PRIMARY KEY,
+      location_code TEXT NOT NULL,
       shift_type_id INTEGER NOT NULL,
       shift TEXT NOT NULL,
       alarm_start_time TEXT NOT NULL,
@@ -4333,7 +4333,8 @@ function ensurePointMonitoringSchema(done){
       enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
       generation INTEGER NOT NULL DEFAULT 1,
       updated_by TEXT,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(location_code,shift_type_id)
     )`,
     `CREATE TABLE IF NOT EXISTS point_alarm_tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4402,6 +4403,57 @@ function ensurePointMonitoringSchema(done){
   ];
   const runNext=(index)=>{
     if(index>=statements.length){
+      db.all('PRAGMA table_info(point_alarm_config)',[],(configInfoError,configColumns)=>{
+        if(configInfoError)return done(configInfoError);
+        const primaryKeyColumns=(configColumns||[]).filter(column=>Number(column.pk)>0)
+          .sort((a,b)=>a.pk-b.pk).map(column=>column.name);
+        if(primaryKeyColumns.length===2&&primaryKeyColumns[0]==='location_code'&&primaryKeyColumns[1]==='shift_type_id'){
+          return seedPointDefaults();
+        }
+        db.run('BEGIN IMMEDIATE',beginError=>{
+          if(beginError)return done(beginError);
+          const rollback=error=>db.run('ROLLBACK',()=>done(error));
+          db.run('ALTER TABLE point_alarm_config RENAME TO point_alarm_config_legacy',renameError=>{
+            if(renameError)return rollback(renameError);
+            db.run(`CREATE TABLE point_alarm_config (
+              location_code TEXT NOT NULL,
+              shift_type_id INTEGER NOT NULL,
+              shift TEXT NOT NULL,
+              alarm_start_time TEXT NOT NULL,
+              alarm_end_time TEXT NOT NULL,
+              first_alarm_time TEXT NOT NULL,
+              repeat_minutes INTEGER NOT NULL DEFAULT 60,
+              reminder_minutes INTEGER NOT NULL DEFAULT 15,
+              photo_reminder INTEGER NOT NULL DEFAULT 1 CHECK(photo_reminder IN (0,1)),
+              point_update_reminder INTEGER NOT NULL DEFAULT 1 CHECK(point_update_reminder IN (0,1)),
+              enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+              generation INTEGER NOT NULL DEFAULT 1,
+              updated_by TEXT,
+              updated_at TEXT NOT NULL,
+              PRIMARY KEY(location_code,shift_type_id)
+            )`,createError=>{
+              if(createError)return rollback(createError);
+              db.run(`INSERT INTO point_alarm_config
+                (location_code,shift_type_id,shift,alarm_start_time,alarm_end_time,first_alarm_time,
+                 repeat_minutes,reminder_minutes,photo_reminder,point_update_reminder,enabled,generation,updated_by,updated_at)
+                SELECT location_code,shift_type_id,shift,alarm_start_time,alarm_end_time,first_alarm_time,
+                  repeat_minutes,reminder_minutes,photo_reminder,point_update_reminder,enabled,generation,updated_by,updated_at
+                FROM point_alarm_config_legacy`,copyError=>{
+                if(copyError)return rollback(copyError);
+                db.run('DROP TABLE point_alarm_config_legacy',dropError=>{
+                  if(dropError)return rollback(dropError);
+                  db.run('COMMIT',commitError=>commitError?done(commitError):seedPointDefaults());
+                });
+              });
+            });
+          });
+        });
+      });
+      return;
+    }
+    db.run(statements[index],error=>error?done(error):runNext(index+1));
+  };
+  const seedPointDefaults=()=>{
       db.run(`INSERT OR IGNORE INTO night_hourly_photo_settings(location_code,enabled,updated_at)
         SELECT code,1,'' FROM locations`,defaultSettingsError=>{
         if(defaultSettingsError)return done(defaultSettingsError);
@@ -4448,9 +4500,6 @@ function ensurePointMonitoringSchema(done){
         });
       });
       });
-      return;
-    }
-    db.run(statements[index],error=>error?done(error):runNext(index+1));
   };
   runNext(0);
 }
@@ -4536,7 +4585,9 @@ function getPointAlarmLocationScope(user,callback){
 app.get('/api/point-alarm-management/locations',auth,roles('admin','master_admin','field_officer','officer','supervisor'),(req,res)=>{
   getPointAlarmLocationScope(req.user,(error,locations)=>{
     if(error)return res.status(500).json({error:error.message});
-    res.json(locations||[]);
+    const query=String(req.query.q||'').trim().toLowerCase();
+    res.json((locations||[]).filter(location=>!query||
+      location.code.toLowerCase().includes(query)||location.name.toLowerCase().includes(query)));
   });
 });
 
@@ -4607,58 +4658,87 @@ app.get('/api/point-alarm-management/overview',auth,roles('admin','master_admin'
 app.put('/api/point-alarm-management/settings',auth,roles('admin','master_admin'),(req,res)=>{
   const input=req.body||{};
   const code=String(input.location_code||'').trim();
-  const shiftTypeId=Number(input.shift_type_id);
+  const shiftSettings=Array.isArray(input.shift_settings)?input.shift_settings:
+    [{shift_type_id:input.shift_type_id,first_alarm_time:input.first_alarm_time}];
   const repeat=Number(input.repeat_minutes);
   const reminder=Number(input.reminder_minutes||15);
-  if(!code||!Number.isInteger(shiftTypeId)||shiftTypeId<1||
+  if(!code||!shiftSettings.length||shiftSettings.length>20||
+    shiftSettings.some(setting=>!Number.isInteger(Number(setting.shift_type_id))||Number(setting.shift_type_id)<1)||
     !Number.isInteger(repeat)||repeat<1||repeat>720||
     !Number.isInteger(reminder)||reminder<1||reminder>240){
-    return res.status(400).json({error:'Choose a valid location and configured shift, and enter valid repeat and reminder intervals.'});
+    return res.status(400).json({error:'Choose a location and one or more configured shifts, and enter valid repeat and reminder intervals.'});
   }
   get('SELECT code FROM locations WHERE code=? AND active=1',[code],(locationError,location)=>{
     if(locationError)return res.status(500).json({error:locationError.message});
     if(!location)return res.status(404).json({error:'Select an active, valid Location ID'});
-    get(`SELECT lst.shift_type_id,st.name,lst.start_time,lst.end_time
+    const shiftIds=[...new Set(shiftSettings.map(setting=>Number(setting.shift_type_id)))];
+    db.all(`SELECT lst.shift_type_id,st.name,lst.start_time,lst.end_time
       FROM location_shift_types lst JOIN shift_types st ON st.id=lst.shift_type_id
-      WHERE lst.location_code=? AND lst.shift_type_id=? AND lst.active=1 AND st.active=1`,
-    [code,shiftTypeId],(shiftError,shift)=>{
+      WHERE lst.location_code=? AND lst.shift_type_id IN (${shiftIds.map(()=>'?').join(',')})
+        AND lst.active=1 AND st.active=1`,[code,...shiftIds],(shiftError,shifts)=>{
       if(shiftError)return res.status(500).json({error:shiftError.message});
-      if(!shift)return res.status(400).json({error:'The selected shift is not configured for this location'});
-      const firstAlarm=String(input.first_alarm_time||shift.start_time);
-      if(!buildAlarmOccurrences(getLocalDate(new Date(),'Asia/Kolkata'),{
-        alarm_start_time:shift.start_time,alarm_end_time:shift.end_time,
-        first_alarm_time:firstAlarm,repeat_minutes:repeat
-      }).length){
-        return res.status(400).json({error:'First alarm time must fall within the selected shift'});
+      if(shifts.length!==shiftIds.length)return res.status(400).json({error:'One or more selected shifts are not configured for this location'});
+      const selected=shiftSettings.map(setting=>{
+        const shift=shifts.find(row=>Number(row.shift_type_id)===Number(setting.shift_type_id));
+        const firstAlarm=String(setting.first_alarm_time||shift.start_time);
+        if(!buildAlarmOccurrences(getLocalDate(new Date(),'Asia/Kolkata'),{
+          alarm_start_time:shift.start_time,alarm_end_time:shift.end_time,
+          first_alarm_time:firstAlarm,repeat_minutes:repeat
+        }).length)return null;
+        return {...shift,first_alarm_time:firstAlarm};
+      });
+      if(selected.some(shift=>!shift)){
+        return res.status(400).json({error:'Each first alarm time must fall within its selected shift'});
       }
       const updatedAt=new Date().toISOString();
-      db.run(`INSERT INTO point_alarm_config
-        (location_code,shift_type_id,shift,alarm_start_time,alarm_end_time,first_alarm_time,
-         repeat_minutes,reminder_minutes,photo_reminder,point_update_reminder,enabled,generation,updated_by,updated_at)
-        VALUES(?,?,?,?,?,?,?, ?,1,1,0,1,?,?)
-        ON CONFLICT(location_code) DO UPDATE SET
-          shift_type_id=excluded.shift_type_id,shift=excluded.shift,
-          alarm_start_time=excluded.alarm_start_time,alarm_end_time=excluded.alarm_end_time,
-          first_alarm_time=excluded.first_alarm_time,repeat_minutes=excluded.repeat_minutes,
-          reminder_minutes=excluded.reminder_minutes,photo_reminder=1,point_update_reminder=1,
-          enabled=0,generation=point_alarm_config.generation+1,
-          updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
-      [code,shiftTypeId,shift.name,shift.start_time,shift.end_time,firstAlarm,
-        repeat,reminder,req.user.staff_id,updatedAt],function(writeError){
-        if(writeError)return res.status(500).json({error:writeError.message});
-        db.run(`UPDATE point_alarm_tasks SET status='STOPPED',updated_at=?
-          WHERE location_code=? AND status IN ('PENDING','TRIGGERED','MISSED')`,
-        [updatedAt,code],stopError=>{
-          if(stopError)return res.status(500).json({error:stopError.message});
-          db.all(`SELECT id,staff_id FROM point_alarm_tasks WHERE location_code=? AND status='STOPPED'
-            AND updated_at=?`,[code,updatedAt],(tasksError,tasks)=>{
-            if(tasksError)return res.status(500).json({error:tasksError.message});
-            (tasks||[]).forEach(task=>sendScheduledAlarmCancellation(task.staff_id,task.id));
-            audit(req.user,'POINT_ALARM_SETTINGS_SAVED',code,`${shift.name}; ${shift.start_time}-${shift.end_time}; repeat=${repeat}m`);
-            res.json({message:'Location and shift settings saved. Alarm remains OFF until enabled.',
-              location_code:code,shift:shift.name,start_time:shift.start_time,end_time:shift.end_time,enabled:0});
+      db.run('BEGIN IMMEDIATE',beginError=>{
+        if(beginError)return res.status(500).json({error:beginError.message});
+        let index=0;
+        const saveNext=()=>{
+          if(index>=selected.length)return stopOldTasks();
+          const shift=selected[index++];
+          db.run(`INSERT INTO point_alarm_config
+            (location_code,shift_type_id,shift,alarm_start_time,alarm_end_time,first_alarm_time,
+             repeat_minutes,reminder_minutes,photo_reminder,point_update_reminder,enabled,generation,updated_by,updated_at)
+            VALUES(?,?,?,?,?,?,?, ?,1,1,0,1,?,?)
+            ON CONFLICT(location_code,shift_type_id) DO UPDATE SET
+              shift=excluded.shift,alarm_start_time=excluded.alarm_start_time,
+              alarm_end_time=excluded.alarm_end_time,first_alarm_time=excluded.first_alarm_time,
+              repeat_minutes=excluded.repeat_minutes,reminder_minutes=excluded.reminder_minutes,
+              photo_reminder=1,point_update_reminder=1,enabled=0,
+              generation=point_alarm_config.generation+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+          [code,shift.shift_type_id,shift.name,shift.start_time,shift.end_time,shift.first_alarm_time,
+            repeat,reminder,req.user.staff_id,updatedAt],error=>{
+            if(error)return rollbackSave(error);
+            saveNext();
           });
-        });
+        };
+        const rollbackSave=error=>db.run('ROLLBACK',()=>res.status(500).json({error:error.message}));
+        const stopOldTasks=()=>{
+          const ids=selected.map(shift=>shift.shift_type_id);
+          db.run(`UPDATE point_alarm_tasks SET status='STOPPED',updated_at=?
+            WHERE location_code=? AND status IN ('PENDING','TRIGGERED','MISSED')`,
+          [updatedAt,code],stopError=>{
+            if(stopError)return rollbackSave(stopError);
+            db.run(`DELETE FROM point_alarm_config WHERE location_code=?
+              AND shift_type_id NOT IN (${ids.map(()=>'?').join(',')})`,[code,...ids],deleteError=>{
+              if(deleteError)return rollbackSave(deleteError);
+              db.run('COMMIT',commitError=>{
+                if(commitError)return res.status(500).json({error:commitError.message});
+                db.all(`SELECT id,staff_id FROM point_alarm_tasks WHERE location_code=?
+                  AND status='STOPPED' AND updated_at=?`,[code,updatedAt],(tasksError,tasks)=>{
+                  if(tasksError)return res.status(500).json({error:tasksError.message});
+                  (tasks||[]).forEach(task=>sendScheduledAlarmCancellation(task.staff_id,task.id));
+                  audit(req.user,'POINT_ALARM_SETTINGS_SAVED',code,
+                    `${selected.map(shift=>shift.name).join(', ')}; repeat=${repeat}m`);
+                  res.json({message:`Settings saved for ${selected.length} shift(s). Alarms remain OFF until enabled.`,
+                    location_code:code,shifts:selected.map(shift=>shift.name),enabled:0});
+                });
+              });
+            });
+          });
+        };
+        saveNext();
       });
     });
   });
@@ -4668,8 +4748,11 @@ app.post('/api/point-alarm-management/control',auth,roles('admin','master_admin'
   const action=String(req.body?.action||'');
   if(!['toggle','start_all','stop_all'].includes(action))return res.status(400).json({error:'Choose a valid alarm control action'});
   const code=String(req.body?.location_code||'').trim();
+  const shiftTypeId=Number(req.body?.shift_type_id);
   const enabled=req.body?.enabled===true||req.body?.enabled===1?1:req.body?.enabled===false||req.body?.enabled===0?0:null;
-  if(action==='toggle'&&(!code||enabled===null))return res.status(400).json({error:'Choose a location and ON/OFF state'});
+  if(action==='toggle'&&(!code||!Number.isInteger(shiftTypeId)||shiftTypeId<1||enabled===null)){
+    return res.status(400).json({error:'Choose a location, shift, and ON/OFF state'});
+  }
   getPointAlarmLocationScope(req.user,(scopeError,locations)=>{
     if(scopeError)return res.status(500).json({error:scopeError.message});
     const codes=(locations||[]).map(item=>item.code);
@@ -4679,21 +4762,28 @@ app.post('/api/point-alarm-management/control',auth,roles('admin','master_admin'
     const marks=selected.map(()=>'?').join(',');
     const nextEnabled=action==='stop_all'?0:action==='start_all'?1:enabled;
     const changedAt=new Date().toISOString();
+    const shiftClause=action==='toggle'?' AND shift_type_id=?':'';
+    const updateParams=[nextEnabled,req.user.staff_id,changedAt,...selected];
+    if(action==='toggle')updateParams.push(shiftTypeId);
     db.run(`UPDATE point_alarm_config SET enabled=?,updated_by=?,updated_at=?
-      WHERE location_code IN (${marks})`,[nextEnabled,req.user.staff_id,changedAt,...selected],function(updateError){
+      WHERE location_code IN (${marks})${shiftClause}`,updateParams,function(updateError){
       if(updateError)return res.status(500).json({error:updateError.message});
+      if(action==='toggle'&&!this.changes)return res.status(404).json({error:'Saved settings for this location and shift were not found'});
       const finish=()=>{
-        audit(req.user,'POINT_ALARM_CONTROL',action==='toggle'?code:'assigned-locations',
+        audit(req.user,'POINT_ALARM_CONTROL',action==='toggle'?`${code}:${shiftTypeId}`:'assigned-locations',
           `${action}; enabled=${nextEnabled}; locations=${this.changes}`);
         res.json({message:nextEnabled?'Saved alarms started':'Saved alarms stopped',changed:this.changes,enabled:nextEnabled});
       };
       if(nextEnabled)return finish();
       db.run(`UPDATE point_alarm_tasks SET status='STOPPED',updated_at=?
-        WHERE location_code IN (${marks}) AND status IN ('PENDING','TRIGGERED','MISSED')`,
-      [changedAt,...selected],stopError=>{
+        WHERE location_code IN (${marks})${shiftClause} AND status IN ('PENDING','TRIGGERED','MISSED')`,
+      action==='toggle'?[changedAt,...selected,shiftTypeId]:[changedAt,...selected],stopError=>{
         if(stopError)return res.status(500).json({error:stopError.message});
-        db.all(`SELECT id,staff_id FROM point_alarm_tasks WHERE location_code IN (${marks})
-          AND status='STOPPED' AND updated_at=?`,[...selected,changedAt],(tasksError,tasks)=>{
+        const stoppedParams=[...selected];
+        if(action==='toggle')stoppedParams.push(shiftTypeId);
+        stoppedParams.push(changedAt);
+        db.all(`SELECT id,staff_id FROM point_alarm_tasks WHERE location_code IN (${marks})${shiftClause}
+          AND status='STOPPED' AND updated_at=?`,stoppedParams,(tasksError,tasks)=>{
           if(tasksError)return res.status(500).json({error:tasksError.message});
           (tasks||[]).forEach(task=>sendScheduledAlarmCancellation(task.staff_id,task.id));
           finish();

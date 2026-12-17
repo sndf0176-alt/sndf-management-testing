@@ -25,7 +25,7 @@ Local demo accounts are listed in `DEMO_DATA_GUIDE.md`. The seeder is local-only
 
 ## Point update and alarm checks
 
-- Admin/Master Admin use the single **Point Update & Alarm Management** page to look up an active Location ID and select one of its existing configured shifts/times.
+- Admin/Master Admin use the single **Point Update & Alarm Management** page to search an active Location ID/name and select one or more existing configured shifts/times.
 - Saving a location configuration must leave its alarm OFF. Verify individual ON/OFF and Start All/Stop All update persistent settings.
 - Verify that only Guards/Supervisors assigned to the selected location and shift receive tasks; FO/Supervisor views must remain scoped to assigned locations/teams.
 - Verify Asia/Kolkata timing, including a shift crossing midnight, duplicate prevention, server restart recovery, and shift-time changes from Shift Management.
@@ -43,7 +43,7 @@ Local demo accounts are listed in `DEMO_DATA_GUIDE.md`. The seeder is local-only
 3. Confirm each role opens its matching dashboard.
 4. As Master Admin, create an Admin; confirm an Admin cannot create another Admin.
 5. Create a location, assign it to Field Officer / Officer, then create Supervisor and Guard accounts using the required parent IDs.
-6. Configure a location/shift in Point Update & Alarm Management, verify it remains OFF after save, then test individual and bulk controls.
+6. Configure multiple shifts for a location in Point Update & Alarm Management, verify each remains OFF after save and unchecked shifts are removed, then test individual and bulk controls.
 7. Verify alarm tasks, push delivery, photo/GPS/point-update completion, overnight timing and restart persistence.
 8. Confirm all legacy hourly/demo update endpoints are retired and do not generate tasks.
 9. Test attendance check-in/out, tasks, reliever requests, fines, notices, profile changes, payroll, and exports.

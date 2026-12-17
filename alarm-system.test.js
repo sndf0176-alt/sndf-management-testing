@@ -51,6 +51,20 @@ async function main(){
   const port=await getAvailablePort();
   let server;
   try{
+    const legacyDb=new sqlite3.Database(dbPath);
+    await dbRun(legacyDb,`CREATE TABLE point_alarm_config (
+      location_code TEXT PRIMARY KEY,shift_type_id INTEGER NOT NULL,shift TEXT NOT NULL,
+      alarm_start_time TEXT NOT NULL,alarm_end_time TEXT NOT NULL,first_alarm_time TEXT NOT NULL,
+      repeat_minutes INTEGER NOT NULL,reminder_minutes INTEGER NOT NULL DEFAULT 15,
+      photo_reminder INTEGER NOT NULL DEFAULT 1,point_update_reminder INTEGER NOT NULL DEFAULT 1,
+      enabled INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT,updated_at TEXT NOT NULL
+    )`);
+    await dbRun(legacyDb,`INSERT INTO point_alarm_config
+      (location_code,shift_type_id,shift,alarm_start_time,alarm_end_time,first_alarm_time,
+       repeat_minutes,reminder_minutes,enabled,updated_at)
+      VALUES('MIGRATION-A',77,'Legacy Shift','08:00','20:00','09:00',60,15,0,'2026-01-01T00:00:00.000Z')`);
+    legacyDb.close();
     server=await startServer(port);
     const db=new sqlite3.Database(dbPath);
     const password=await bcrypt.hash('alarm-test-password',10);
@@ -103,6 +117,8 @@ async function main(){
     assert.equal(nightShift.start_time,'20:00');
     assert.equal(nightShift.end_time,'08:00');
     assert.ok((await request('/api/point-alarm-management/locations',adminToken)).data.some(item=>item.code==='ALARM-A'));
+    const locationSuggestions=await request('/api/point-alarm-management/locations?q=alarm-a',adminToken);
+    assert.ok(locationSuggestions.data.some(item=>item.code==='ALARM-A'),'location lookup should support suggestions by ID');
     assert.equal((await request('/api/point-alarm-management/locations/alarm-a',adminToken)).status,200);
 
     const config={location_code:'ALARM-A',shift_type_id:dayShift.shift_type_id,first_alarm_time:'09:00',repeat_minutes:5,reminder_minutes:1};
@@ -112,49 +128,74 @@ async function main(){
     assert.equal((await request('/api/point-alarm-management/settings',adminToken,'PUT',{
       ...config,first_alarm_time:'21:00'
     })).status,400);
-    const saved=await request('/api/point-alarm-management/settings',adminToken,'PUT',config);
+    const saved=await request('/api/point-alarm-management/settings',adminToken,'PUT',{
+      location_code:'ALARM-A',
+      shift_settings:[
+        {shift_type_id:dayShift.shift_type_id,first_alarm_time:'09:00'},
+        {shift_type_id:nightShift.shift_type_id,first_alarm_time:'20:00'}
+      ],
+      repeat_minutes:5,reminder_minutes:1
+    });
     assert.equal(saved.status,200,JSON.stringify(saved.data));
     assert.equal(saved.data.enabled,0,'saving configuration must not start its alarm');
 
     let overview=await request('/api/point-alarm-management/overview',adminToken);
     assert.equal(overview.status,200);
-    assert.equal(overview.data.configs.length,1);
-    assert.equal(Number(overview.data.configs[0].enabled),0);
-    assert.equal(overview.data.configs[0].alarm_start_time,dayShift.start_time);
-    assert.equal(overview.data.configs[0].alarm_end_time,dayShift.end_time);
+    assert.equal(overview.data.configs.length,2,'one location should retain settings for multiple shifts');
+    let dayConfig=overview.data.configs.find(row=>Number(row.shift_type_id)===dayShift.shift_type_id);
+    assert.equal(Number(dayConfig.enabled),0);
+    assert.equal(dayConfig.alarm_start_time,dayShift.start_time);
+    assert.equal(dayConfig.alarm_end_time,dayShift.end_time);
+    const nightGeneration=overview.data.configs.find(row=>Number(row.shift_type_id)===nightShift.shift_type_id).generation;
     const shiftDb=new sqlite3.Database(dbPath);
     await dbRun(shiftDb,`UPDATE location_shift_types SET start_time='08:05',end_time='20:05'
       WHERE location_code='ALARM-A' AND shift_type_id=?`,[dayShift.shift_type_id]);
     shiftDb.close();
     for(let attempt=0;attempt<25;attempt++){
       overview=await request('/api/point-alarm-management/overview',adminToken);
-      if(overview.data.configs[0].alarm_start_time==='08:05')break;
+      dayConfig=overview.data.configs.find(row=>Number(row.shift_type_id)===dayShift.shift_type_id);
+      if(dayConfig.alarm_start_time==='08:05')break;
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
-    assert.equal(overview.data.configs[0].alarm_start_time,'08:05','updated shift times should refresh the saved alarm schedule');
-    assert.equal(overview.data.configs[0].alarm_end_time,'20:05');
-    const firstGeneration=overview.data.configs[0].generation;
+    assert.equal(dayConfig.alarm_start_time,'08:05','updated shift times should refresh the saved alarm schedule');
+    assert.equal(dayConfig.alarm_end_time,'20:05');
     const changedShift=await request('/api/point-alarm-management/settings',adminToken,'PUT',{
-      location_code:'ALARM-A',shift_type_id:nightShift.shift_type_id,repeat_minutes:30,reminder_minutes:2
+      location_code:'ALARM-A',
+      shift_settings:[{shift_type_id:nightShift.shift_type_id,first_alarm_time:'20:00'}],
+      repeat_minutes:30,reminder_minutes:2
     });
     assert.equal(changedShift.status,200);
     overview=await request('/api/point-alarm-management/overview',adminToken);
-    assert.equal(overview.data.configs.length,1,'a location can have only one selected shift configuration');
-    assert.equal(overview.data.configs[0].shift_name,'Night Shift');
-    assert.equal(overview.data.configs[0].alarm_start_time,'20:00');
-    assert.equal(overview.data.configs[0].alarm_end_time,'08:00');
-    assert.ok(overview.data.configs[0].generation>firstGeneration);
-    assert.equal((await request('/api/point-alarm-management/settings',adminToken,'PUT',config)).status,200);
+    assert.equal(overview.data.configs.length,1,'unchecked shifts should be removed from this location alarm setup');
+    const nightConfig=overview.data.configs.find(row=>Number(row.shift_type_id)===nightShift.shift_type_id);
+    assert.equal(nightConfig.shift_name,'Night Shift');
+    assert.equal(nightConfig.alarm_start_time,'20:00');
+    assert.equal(nightConfig.alarm_end_time,'08:00');
+    assert.ok(nightConfig.generation>nightGeneration);
+    const restoredShifts=await request('/api/point-alarm-management/settings',adminToken,'PUT',{
+      location_code:'ALARM-A',
+      shift_settings:[
+        {shift_type_id:dayShift.shift_type_id,first_alarm_time:'09:00'},
+        {shift_type_id:nightShift.shift_type_id,first_alarm_time:'20:00'}
+      ],
+      repeat_minutes:5,reminder_minutes:1
+    });
+    assert.equal(restoredShifts.status,200);
+    overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.equal(overview.data.configs.length,2);
     const adminToggleOn=await request('/api/point-alarm-management/control',adminToken,'POST',{
-      action:'toggle',location_code:'ALARM-A',enabled:true
+      action:'toggle',location_code:'ALARM-A',shift_type_id:dayShift.shift_type_id,enabled:true
     });
     assert.equal(adminToggleOn.status,200);
-    assert.equal((await request('/api/point-alarm-management/overview',adminToken)).data.configs[0].enabled,1);
+    overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.equal(Number(overview.data.configs.find(row=>Number(row.shift_type_id)===dayShift.shift_type_id).enabled),1);
+    assert.equal(Number(overview.data.configs.find(row=>Number(row.shift_type_id)===nightShift.shift_type_id).enabled),0,
+      'individual alarm controls must apply only to the selected shift');
     assert.equal((await request('/api/point-alarm-management/control',adminToken,'POST',{
-      action:'toggle',location_code:'ALARM-A',enabled:false
+      action:'toggle',location_code:'ALARM-A',shift_type_id:dayShift.shift_type_id,enabled:false
     })).status,200);
     assert.equal((await request('/api/point-alarm-management/control',supervisorToken,'POST',{
-      action:'toggle',location_code:'ALARM-A',enabled:true
+      action:'toggle',location_code:'ALARM-A',shift_type_id:dayShift.shift_type_id,enabled:true
     })).status,200);
 
     const started=await request('/api/point-alarm-management/control',adminToken,'POST',{action:'start_all'});
@@ -190,6 +231,8 @@ async function main(){
     assert.equal(completed.status,200,JSON.stringify(completed.data));
     const stopped=await request('/api/point-alarm-management/control',adminToken,'POST',{action:'stop_all'});
     assert.equal(stopped.status,200);
+    overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.ok(overview.data.configs.every(row=>Number(row.enabled)===0),'Stop All should disable every saved shift');
     const mine=await request('/api/point-alarm-management/tasks/mine',guardToken);
     assert.equal(mine.status,200);
     assert.ok(!mine.data.some(task=>task.id===guardTask.id));
@@ -202,13 +245,18 @@ async function main(){
     const inspectDb=new sqlite3.Database(dbPath);
     const completedTask=await dbGet(inspectDb,'SELECT status FROM point_alarm_tasks WHERE id=?',[guardTask.id]);
     const submission=await dbGet(inspectDb,'SELECT photo,gps_coordinates,point_update_text FROM point_update_submissions WHERE task_id=?',[guardTask.id]);
-    const configRow=await dbGet(inspectDb,'SELECT enabled,generation FROM point_alarm_config WHERE location_code=?',['ALARM-A']);
+    const configRow=await dbGet(inspectDb,'SELECT enabled,generation FROM point_alarm_config WHERE location_code=? AND shift_type_id=?',
+      ['ALARM-A',dayShift.shift_type_id]);
+    const migratedConfig=await dbGet(inspectDb,'SELECT shift_type_id FROM point_alarm_config WHERE location_code=?',['MIGRATION-A']);
+    const configTable=await dbGet(inspectDb,"SELECT sql FROM sqlite_master WHERE type='table' AND name='point_alarm_config'");
     const retainedSubscription=await dbGet(inspectDb,'SELECT p256dh,auth FROM push_subscriptions WHERE staff_id=?',['AG-1']);
     const subscriptionCount=await dbGet(inspectDb,'SELECT COUNT(*) AS count FROM push_subscriptions WHERE staff_id=?',['AG-1']);
     assert.equal(completedTask.status,'COMPLETED');
     assert.ok(submission.photo&&submission.gps_coordinates&&submission.point_update_text);
     assert.equal(configRow.enabled,0);
     assert.ok(configRow.generation>=1);
+    assert.equal(migratedConfig.shift_type_id,77,'migration should preserve the existing saved configuration');
+    assert.match(configTable.sql,/PRIMARY KEY\(location_code,shift_type_id\)/);
     assert.match(retainedSubscription.p256dh,/^enc:v1:/);
     assert.match(retainedSubscription.auth,/^enc:v1:/);
     assert.equal(subscriptionCount.count,1);
