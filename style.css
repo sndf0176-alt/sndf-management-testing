@@ -2695,6 +2695,96 @@ body {
   background:#fff1f1;
 }
 /* END CSS SECTION */
+.monthly-attendance-calendar-panel {
+  margin-bottom:16px;
+}
+.calendar-toolbar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:12px;
+}
+.calendar-toolbar h3 {
+  margin:0;
+  text-align:center;
+}
+.attendance-calendar-summary {
+  display:grid;
+  grid-template-columns:repeat(5,minmax(100px,1fr));
+  gap:8px;
+  margin-bottom:12px;
+}
+.attendance-summary-card {
+  border:1px solid #dbe3ea;
+  border-radius:8px;
+  padding:8px;
+  text-align:center;
+  background:#f8fafc;
+}
+.attendance-summary-card b {
+  display:block;
+  font-size:20px;
+}
+.attendance-calendar-grid {
+  display:grid;
+  grid-template-columns:repeat(7,minmax(58px,1fr));
+  gap:6px;
+}
+.attendance-calendar-heading {
+  text-align:center;
+  font-size:12px;
+  font-weight:800;
+  padding:4px;
+}
+.attendance-calendar-date {
+  min-height:82px;
+  border:1px solid #dbe3ea;
+  border-radius:8px;
+  padding:7px;
+  background:#f8fafc;
+}
+.attendance-calendar-date.attendance-present {
+  background:#dff5e5;
+  border-color:#9bd5aa;
+  color:#176b38;
+}
+.attendance-calendar-date.attendance-absent {
+  background:#ffe2e2;
+  border-color:#efaaaa;
+  color:#a72b2b;
+}
+.attendance-calendar-date.attendance-leave {
+  background:#fff1c7;
+  border-color:#e7c85d;
+  color:#806000;
+}
+.attendance-calendar-date.attendance-weekly-off {
+  background:#e8efff;
+  border-color:#b7c5ef;
+  color:#425ca1;
+}
+.attendance-calendar-date.attendance-future {
+  color:#8a949e;
+  background:#f7f8fa;
+}
+.attendance-calendar-date strong {
+  display:block;
+  font-size:16px;
+  margin-bottom:5px;
+}
+.attendance-calendar-date small {
+  display:block;
+  font-size:11px;
+  line-height:1.25;
+}
+@media(max-width:720px){
+  .attendance-calendar-summary {grid-template-columns:repeat(2,minmax(90px,1fr));}
+  .attendance-calendar-grid {grid-template-columns:repeat(7,minmax(42px,1fr));gap:3px;}
+  .attendance-calendar-date {min-height:68px;padding:4px;}
+  .attendance-calendar-date small {font-size:9px;}
+  .calendar-toolbar .action {padding:8px 10px;}
+}
 .attendance-matrix .na {
   color:#a0a9b3;
   background:#f7f7f7;

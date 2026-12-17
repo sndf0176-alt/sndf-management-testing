@@ -213,7 +213,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadNightHourlyPhotoSettings();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadNightHourlyPhotoSettings();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadPointUpdates();loadDirectTransferPoints();populatePointMonitorFilters();loadPointMonitoringDashboard();loadPointDemoSettings();loadAlarmHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -287,6 +287,84 @@ window.approvePointTransfer=approvePointTransfer;window.rejectPointTransfer=reje
 // SECTION: FUNCTION renderAttendance
 
 // =====================================================
+
+let personalAttendanceMonth='';
+
+function monthTitle(monthValue){
+ const [year,month]=monthValue.split('-').map(Number);
+ return new Date(year,month-1,1).toLocaleDateString(undefined,{month:'long',year:'numeric'});
+}
+
+function shiftPersonalAttendanceMonth(offset){
+ if(!personalAttendanceMonth)personalAttendanceMonth=localDateInputValue().slice(0,7);
+ const [year,month]=personalAttendanceMonth.split('-').map(Number);
+ const date=new Date(year,month-1+offset,1);
+ personalAttendanceMonth=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;
+ renderPersonalAttendanceCalendar(window._attendanceRows||[]);
+}
+
+function renderPersonalAttendanceCalendar(rows){
+ const rolePrefix=['guard','supervisor'].includes(role)?role:'';
+ const calendar=$('#'+rolePrefix+'AttendanceCalendar');
+ if(!calendar)return;
+ if(!personalAttendanceMonth)personalAttendanceMonth=localDateInputValue().slice(0,7);
+
+ const month=personalAttendanceMonth;
+ const [year,monthNumber]=month.split('-').map(Number);
+ const dayCount=new Date(year,monthNumber,0).getDate();
+ const today=localDateInputValue();
+ const monthRecords=new Map();
+
+ (rows||[]).forEach(record=>{
+   if(String(record.date||'').slice(0,7)!==month)return;
+   if(record.staff_id && record.staff_id!==user.staff_id)return;
+   const day=Number(String(record.date).slice(-2));
+   if(!monthRecords.has(day))monthRecords.set(day,{records:[],status:'absent'});
+   monthRecords.get(day).records.push(record);
+ });
+
+ let present=0,leave=0,weeklyOff=0,absent=0;
+ const firstWeekday=new Date(year,monthNumber-1,1).getDay();
+ let grid='<div class="attendance-calendar-heading">Sun</div><div class="attendance-calendar-heading">Mon</div><div class="attendance-calendar-heading">Tue</div><div class="attendance-calendar-heading">Wed</div><div class="attendance-calendar-heading">Thu</div><div class="attendance-calendar-heading">Fri</div><div class="attendance-calendar-heading">Sat</div>';
+ for(let i=0;i<firstWeekday;i++)grid+='<div></div>';
+
+ for(let day=1;day<=dayCount;day++){
+   const date=`${month}-${String(day).padStart(2,'0')}`;
+   const entry=monthRecords.get(day);
+   const statusText=(entry?.records||[]).map(record=>String(record.attendance_status||'')).join(' ').toLowerCase();
+   const hasCheckIn=!!(entry?.records||[]).some(record=>record.check_in||record.check_in_at);
+   let kind='absent',label='A - Absent';
+
+   if(/weekly\s*off|weekoff|off\s*day/.test(statusText)){
+     kind='weekly-off';label='WO - Weekly Off';weeklyOff++;
+   }else if(/leave/.test(statusText)){
+     kind='leave';label='L - Leave';leave++;
+   }else if(hasCheckIn){
+     kind='present';label='P - Present';present++;
+   }else if(date>today){
+     kind='future';label='Upcoming';
+   }else{
+     absent++;
+   }
+
+   grid+=`<div class="attendance-calendar-date attendance-${kind}" title="${escape(label)}">
+     <strong>${day}</strong><small>${escape(label)}</small>
+   </div>`;
+ }
+
+ calendar.innerHTML=`<div class="attendance-calendar-grid">${grid}</div>`;
+ $('#'+rolePrefix+'AttendanceMonthTitle').textContent=monthTitle(month);
+ const summary=$('#'+rolePrefix+'AttendanceSummary');
+ if(summary){
+   summary.innerHTML=[
+     ['Present',present,'#176b38'],
+     ['Absent',absent,'#a72b2b'],
+     ['Leave',leave,'#806000'],
+     ['Weekly Off',weeklyOff,'#425ca1'],
+     ['Working Days',present+leave+weeklyOff+absent,'#1764b5']
+   ].map(([name,value,color])=>`<div class="attendance-summary-card"><span>${escape(name)}</span><b style="color:${color}">${value}</b></div>`).join('');
+ }
+}
 
 function renderAttendance(rows){
  const head=$('#attendanceMatrixHead'), body=$('#attendanceMatrixRows');
@@ -1113,6 +1191,12 @@ function setupAttendanceFilters(){updateShiftDropdown('#attendanceShift','#atten
 
 setupAttendanceFilters();
 
+if(!personalAttendanceMonth)personalAttendanceMonth=localDateInputValue().slice(0,7);
+$('#guardAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(-1));
+$('#guardAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
+$('#supervisorAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(-1));
+$('#supervisorAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
+
 $('#accountLocationSearch')?.addEventListener('input',renderAccountPayroll);
 $('#accountLocationSearch')?.addEventListener('change',renderAccountPayroll);
 $('#accountSearch')?.addEventListener('input',()=>{
@@ -1456,9 +1540,26 @@ async function loadTeamAttendance(){
     const month=$('#teamAttendanceMonth')?.value||date.slice(0,7);
     const daily=rows.filter(x=>x.date===date);
     $('#teamDailyRows').innerHTML=daily.map(x=>`<tr><td>${x.photo?`<img class="attendance-photo-thumb" src="${escape(x.photo)}" alt="Photo">`:'—'}</td><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.staff_location_code||x.location||'—')}</td><td>${escape(x.shift||'')}</td><td>${escape(x.check_in||'—')}</td><td>${escape(x.check_out||'—')}</td><td>${escape(x.hours_worked||0)}</td><td>${escape(x.attendance_status||'')}</td></tr>`).join('')||'<tr><td colspan="9">No guard attendance for selected date.</td></tr>';
+    const [teamYear,teamMonth]=month.split('-').map(Number);
+    const teamDayCount=new Date(teamYear,teamMonth,0).getDate();
     const filtered=rows.filter(x=>String(x.date||'').startsWith(month)), map=new Map();
-    filtered.forEach(x=>{if(!map.has(x.staff_id))map.set(x.staff_id,{name:x.name,staff_id:x.staff_id,days:{},p:0});let g=map.get(x.staff_id);g.days[Number(String(x.date).slice(-2))]='P';if(x.check_out)g.p+=x.attendance_status?.startsWith('Half Day') ? 0.5 : 1});
-    $('#teamMonthlyRows').innerHTML=[...map.values()].map(g=>`<tr><td>${escape(g.name)}</td><td>${escape(g.staff_id)}</td>${Array.from({length:31},(_,i)=>`<td>${g.days[i+1]||'A'}</td>`).join('')}<td><b>${g.p}</b></td></tr>`).join('')||'<tr><td colspan="34">No monthly attendance.</td></tr>';
+    filtered.forEach(x=>{
+      if(!map.has(x.staff_id))map.set(x.staff_id,{name:x.name,staff_id:x.staff_id,days:{},p:0,uniqueDates:new Set()});
+      let g=map.get(x.staff_id);
+      const day=Number(String(x.date).slice(-2));
+      const status=String(x.attendance_status||'').toLowerCase();
+      const hasCheckIn=!!(x.check_in||x.check_in_at);
+      if(/leave/.test(status)){g.days[day]='L';}
+      else if(/weekly\s*off|weekoff|off\s*day/.test(status)){g.days[day]='WO';}
+      else if(hasCheckIn){g.days[day]='P';}
+      if(g.days[day]==='P'&&!g.uniqueDates.has(day)){g.p+=1;g.uniqueDates.add(day);}
+      if(g.days[day]==='L'&&!g.uniqueDates.has(day)){g.uniqueDates.add(day);}
+      if(g.days[day]==='WO'&&!g.uniqueDates.has(day)){g.uniqueDates.add(day);}
+    });
+    [...map.values()].forEach(g=>{
+      for(let day=1;day<=teamDayCount;day++)if(!g.days[day])g.days[day]='A';
+    });
+    $('#teamMonthlyRows').innerHTML=[...map.values()].map(g=>`<tr><td>${escape(g.name)}</td><td>${escape(g.staff_id)}</td>${Array.from({length:teamDayCount},(_,i)=>`<td>${escape(g.days[i+1]||'A')}</td>`).join('')}<td><b>${g.p}</b></td></tr>`).join('')||`<tr><td colspan="${teamDayCount+3}">No monthly attendance.</td></tr>`;
   }catch(e){console.log(e.message)}
 }
 // END SECTION: FUNCTION loadTeamAttendance
