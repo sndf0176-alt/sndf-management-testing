@@ -292,21 +292,15 @@
         <!-- END SECTION: SECTION -->
         <section id="point-update" class="view hidden">
           <h2>
-            Hourly Point Update
+            My Point Update Tasks
           </h2>
           <div class="panel">
             <div class="alarm-task-panel">
               <h3>Scheduled Alarm Tasks</h3>
-              <p class="muted-note">For each pending alarm, capture a live photo and location, then submit the point update. The alarm clears only after the server confirms completion.</p>
+              <p class="muted-note">Only tasks for your assigned location and shift are shown. Capture a live photo, enter the point update, and submit to complete each task.</p>
               <div id="myAlarmTasks"><p class="muted-note">Loading scheduled alarms…</p></div>
             </div>
             <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
-            <p class="muted-note">
-              <b>
-                Active attendance shift:
-              </b>
-              Admin/Master Admin द्वारा आपकी Location और Shift पर Photo Update ON होने पर configured interval (default 60 minutes) पर live photo और GPS submit करें। Photo upload होने तक alarm जारी रहेगा। Demo Test panel production attendance/payroll को नहीं बदलता।
-            </p>
             <div class="point-update-grid">
               <video id="pointCamera" autoplay playsinline muted>
               </video>
@@ -317,11 +311,8 @@
             <p>
               Live Location:
               <b id="pointLiveLocation">
-                Getting GPS…
+                Required when submitting a task
               </b>
-            </p>
-            <p id="pointStatus" class="point-ok">
-              Checking Point Update status…
             </p>
             <div class="attendance-actions">
               <button type="button" class="action" id="openPointCameraButton" onclick="openPointCamera()">
@@ -330,43 +321,13 @@
               <button type="button" class="action primary-action" id="capturePointPhotoButton" onclick="capturePointPhoto()">
                 📷 Capture Photo
               </button>
-              <button type="button" class="action success" id="submitPointUpdateButton" onclick="submitPointUpdate()">
-                ✓ Submit Point Update
-              </button>
               <button type="button" class="action" id="enablePointNotifications">
                 🔔 Enable Alarm Notifications
               </button>
             </div>
           </div>
-          <div class="panel" id="pointDemoGuardPanel">
-            <h3>Demo Alarm Test (does not affect real attendance/payroll)</h3>
-            <p id="pointDemoGuardStatus" class="muted-note">Checking if an admin enabled a Demo cycle…</p>
-            <label>Point status
-              <select id="pointDemoGuardPointStatus"><option value="SAFE">Safe</option><option value="ISSUE">Issue</option></select>
-            </label>
-            <label>Remarks<input id="pointDemoGuardRemarks" maxlength="500" placeholder="Optional demo remarks"></label>
-            <button type="button" class="action success" id="submitPointDemoUpdate">Submit Demo Update</button>
-          </div>
         </section>
         <!-- END SECTION: SECTION -->
-        <div id="pointAlarmModal" class="point-alarm-modal" role="alertdialog" aria-modal="true" aria-labelledby="pointAlarmTitle">
-          <div class="point-alarm-card">
-            <div class="point-alarm-icon">
-              🚨
-            </div>
-            <h2 id="pointAlarmTitle">
-              POINT UPDATE MISSED / DUE
-            </h2>
-            <p id="pointAlarmMessage">
-              Night Shift: आपका 1 घंटे का Point Update अभी pending है। Live photo + live location submit करें।
-            </p>
-            <div class="point-alarm-actions">
-              <button type="button" class="action danger" onclick="openPointUpdateFromAlarm()">
-                📷 Update Now
-              </button>
-            </div>
-          </div>
-        </div>
         <section id="daily" class="view hidden">
           <h2>
             Daily Attendance

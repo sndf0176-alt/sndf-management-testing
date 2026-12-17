@@ -59,14 +59,8 @@
         <button data-view="reliever">
           ♻ Reliever Management
         </button>
-        <button data-view="point-updates">
-          📸 Point Update
-        </button>
         <button data-view="alarm-management">
-          ⏰ Alarm Management
-        </button>
-        <button data-view="alarm-history">
-          🚨 Alarm History
+          📸 Point Update & Alarm Management
         </button>
         <button data-view="account">
           ◉ Payroll & Accounts
@@ -874,16 +868,30 @@
         </section>
         <!-- END SECTION: SECTION -->
         <section id="alarm-management" class="view hidden">
-          <h2>Alarm Management</h2>
+          <h2>Point Update &amp; Alarm Management</h2>
           <div class="panel">
-            <p class="muted-note">Each location and shift has an independent Asia/Kolkata schedule. Tasks are persisted and retried after a server restart. Guards and Supervisors cannot stop alarms; Admin and Master Admin can stop or disable them.</p>
-            <form id="alarmScheduleForm" class="download-toolbar">
-              <label>Location<select id="alarmScheduleLocation" required><option value="">Loading locations…</option></select></label>
-              <label>Shift<select id="alarmScheduleShift" required><option value="">Select location first</option></select></label>
-              <label>Alarm Start<input id="alarmScheduleStart" type="time" value="08:00" required></label>
-              <label>Alarm End<input id="alarmScheduleEnd" type="time" value="20:00" required></label>
-              <label>First Alarm<input id="alarmScheduleFirst" type="time" value="09:00" required></label>
-              <label>Repeat Interval
+            <p class="muted-note">Choose a location and one of its existing configured shifts. Shift times come directly from Shift Management. Saving settings does not start alarms; use the individual ON/OFF control or Start All.</p>
+            <form id="alarmScheduleForm" class="download-toolbar point-alarm-config-form">
+              <label>Location ID
+                <input id="alarmScheduleLocationId" type="search" autocomplete="off" placeholder="Enter Location ID" required>
+              </label>
+              <button class="action" id="lookupAlarmLocation" type="button">Find Location</button>
+              <label>Location Name
+                <input id="alarmScheduleLocationName" type="text" readonly placeholder="Location name">
+              </label>
+              <label>Configured Shift
+                <select id="alarmScheduleShift" required disabled><option value="">Find a location first</option></select>
+              </label>
+              <label>Shift Start
+                <input id="alarmScheduleStart" type="text" readonly placeholder="—">
+              </label>
+              <label>Shift End
+                <input id="alarmScheduleEnd" type="text" readonly placeholder="—">
+              </label>
+              <label>First Alarm Time
+                <input id="alarmScheduleFirst" type="time" required>
+              </label>
+              <label>Point Update / Alarm Interval
                 <select id="alarmScheduleRepeat">
                   <option value="30">30 Minutes</option>
                   <option value="60" selected>1 Hour</option>
@@ -891,31 +899,35 @@
                   <option value="custom">Custom</option>
                 </select>
               </label>
-              <label id="alarmScheduleCustomWrap" class="hidden">Custom Minutes<input id="alarmScheduleCustom" type="number" min="1" max="720" value="60"></label>
-              <label>Reminder Every (min)<input id="alarmScheduleReminder" type="number" min="1" max="240" value="15" required></label>
-              <label><input id="alarmSchedulePhotoReminder" type="checkbox" checked> Photo reminder</label>
-              <label><input id="alarmSchedulePointReminder" type="checkbox" checked> Point update reminder</label>
-              <label><input id="alarmScheduleEnabled" type="checkbox" checked> Enable alarm</label>
-              <button class="action primary-action" type="submit">Save Alarm Settings</button>
-              <button class="action" type="button" id="refreshScheduledAlarms">Refresh Alarm Status</button>
+              <label id="alarmScheduleCustomWrap" class="hidden">Custom Minutes
+                <input id="alarmScheduleCustom" type="number" min="1" max="720" value="60">
+              </label>
+              <label>Reminder Every (min)
+                <input id="alarmScheduleReminder" type="number" min="1" max="240" value="15" required>
+              </label>
+              <button class="action primary-action" type="submit">Save Location &amp; Shift Settings</button>
               <span id="alarmScheduleMessage" class="muted-note" aria-live="polite"></span>
             </form>
           </div>
+          <div class="panel alarm-bulk-controls">
+            <button class="action success" type="button" id="startAllPointAlarms">START ALL ALARMS</button>
+            <button class="action danger" type="button" id="stopAllPointAlarms">STOP ALL ALARMS</button>
+            <button class="action" type="button" id="refreshScheduledAlarms">Refresh Status</button>
+          </div>
           <div class="point-monitor-summary" id="scheduledAlarmSummary"></div>
-          <div class="panel table-wrap">
-            <h3>Location-wise Alarm Status</h3>
-            <table><thead><tr><th>Location</th><th>Shift</th><th>Completed</th><th>Pending</th><th>Missed</th></tr></thead>
-              <tbody id="alarmLocationStatusRows"><tr><td colspan="5">Loading location status…</td></tr></tbody></table>
+          <div class="panel table-wrap point-alarm-desktop-list">
+            <table>
+              <thead><tr><th>Location ID</th><th>Location Name</th><th>Selected Shift</th><th>Point Update Status</th><th>Alarm Status</th><th>Action</th></tr></thead>
+              <tbody id="alarmScheduleRows"><tr><td colspan="6">Loading saved location settings…</td></tr></tbody>
+            </table>
           </div>
+          <div class="point-alarm-mobile-cards" id="alarmScheduleCards"></div>
           <div class="panel table-wrap">
-            <h3>Location & Shift Schedules</h3>
-            <table><thead><tr><th>Location</th><th>Shift</th><th>Window</th><th>First Alarm</th><th>Repeat</th><th>Enabled</th><th>Updated</th></tr></thead>
-              <tbody id="alarmScheduleRows"><tr><td colspan="7">Loading alarm schedules…</td></tr></tbody></table>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Scheduled Alarm Tasks</h3>
-            <table><thead><tr><th>Staff</th><th>ID</th><th>Location</th><th>Shift</th><th>Scheduled</th><th>Last Photo</th><th>Status</th><th>Attempts</th><th>Admin Control</th></tr></thead>
-              <tbody id="scheduledAlarmTaskRows"><tr><td colspan="9">Loading alarm tasks…</td></tr></tbody></table>
+            <h3>Recent Point Update &amp; Alarm Tasks</h3>
+            <table>
+              <thead><tr><th>Staff</th><th>ID</th><th>Location</th><th>Shift</th><th>Scheduled</th><th>Last Photo / Update</th><th>Status</th></tr></thead>
+              <tbody id="scheduledAlarmTaskRows"><tr><td colspan="7">Loading task records…</td></tr></tbody>
+            </table>
           </div>
         </section>
         <section id="alarm-history" class="view hidden">

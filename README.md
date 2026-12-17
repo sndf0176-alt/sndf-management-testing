@@ -67,6 +67,5 @@ Reliever assignments support up to 31 consecutive days per submission; each date
 
 Temporary Duty and Permanent Transfer use dated assignment history, supervisor-scoped attendance, and an attendance duty-location snapshot. Admin and Master Admin can manage assignments and view the full history from **Create / Manage Members**. See [GUARD_DUAL_SUPERVISOR_TRANSFERS.md](./GUARD_DUAL_SUPERVISOR_TRANSFERS.md) for the data and API behavior.
 
-## Night hourly photo control
-
-Admin and Master Admin can enable/disable mandatory hourly photo updates per location in **Point Update → Night Duty Hourly Photo Update Control**. Settings default to ON and persist across restarts. When enabled, Guards on `Night Shift` or `Night Shift 8H` use a fixed 60-minute interval; disabled locations stop creating or notifying on active production alarms. Other shifts retain the existing global point-monitoring interval and flow. Changes are recorded in `night_hourly_photo_setting_history`; existing point-update photos are retained.
+## Point update and alarm management
+Admin and Master Admin use one **Point Update & Alarm Management** page to look up a Location ID, load its existing configured shifts/times, save one selected shift per location, and set the task/reminder interval. Saving leaves the alarm OFF. Individual ON/OFF and Start All/Stop All controls operate only saved configurations; schedules and tasks persist in SQLite. Shift times stay linked to Shift Management, including overnight shifts. Only these configured schedules generate point-update tasks; legacy hourly and demo point-monitoring schedulers/APIs are retired. Guards and Supervisors see and complete only their own assigned tasks; Field Officers and Supervisors monitor only their assigned scopes.

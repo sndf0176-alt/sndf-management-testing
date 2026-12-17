@@ -17,6 +17,26 @@
   --shadow:0 12px 30px rgba(8,40,79,.12);
 }
 /* END CSS SECTION */
+.point-alarm-mobile-cards {
+  display:none;
+}
+.alarm-bulk-controls {
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px;
+}
+.point-alarm-config-form label input[readonly] {
+  background:#f1f5f8;
+}
+@media(max-width:700px) {
+  .point-alarm-desktop-list {
+    display:none;
+  }
+  .point-alarm-mobile-cards {
+    display:grid;
+    gap:12px;
+  }
+}
 * {
   box-sizing:border-box;
 }
@@ -2784,6 +2804,30 @@ body {
   .attendance-calendar-date {min-height:68px;padding:4px;}
   .attendance-calendar-date small {font-size:9px;}
   .calendar-toolbar .action {padding:8px 10px;}
+}
+.alarm-task-panel {
+  border:1px solid #e4a4a4;
+  border-left:5px solid #c43d3d;
+  border-radius:8px;
+  padding:12px;
+  margin-bottom:12px;
+  background:#fffafa;
+}
+.alarm-task-card {
+  border:1px solid #e3e8ed;
+  border-radius:8px;
+  padding:12px;
+  margin:10px 0;
+  background:#fff;
+}
+.alarm-task-card.alarm-task-missed {
+  border-color:#d94b4b;
+  background:#fff3f3;
+}
+.alarm-task-card textarea {
+  width:100%;
+  min-height:70px;
+  margin:8px 0;
 }
 .attendance-matrix .na {
   color:#a0a9b3;

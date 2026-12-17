@@ -1,4 +1,4 @@
-# SNDF Management — Master Admin & Hourly Point Update
+# SNDF Management — Master Admin & Point Update Alarms
 
 ## Master Admin
 - Login Role: Master Admin
@@ -26,10 +26,12 @@
 - Admin Fine Section has 10 reason options.
 - Amount is automatically selected from the chosen reason.
 
-## Hourly Point Update
-- Admin/Master Admin can turn photo updates and alarms ON/OFF for a selected Location and its supported shift.
-- Enabled Guard shifts require a live photo + GPS at the configured interval (60 minutes by default); the alarm remains active until the photo is submitted.
-- Field Officers, Officers and Supervisors can monitor assigned Guards but cannot change photo-update settings or acknowledge alarms.
-- Admin dashboard shows Location name, shift, photo history, and monitoring status.
-- Browser/mobile notification is triggered when an hourly update becomes due. For phone notifications in production, use HTTPS and allow notifications on the phone/browser.
+## Point Update & Alarm Management
+- The Admin dashboard has one combined page for Location ID lookup, configured-shift selection, point-update interval, and alarm controls.
+- Shift start/end times are read from the existing location shift configuration; shift/staff assignments are not modified.
+- Saving a location configuration leaves it OFF. Individual ON/OFF and Start All/Stop All only operate saved locations.
+- Scheduled tasks require a live photo, GPS and point-update text, and remain pending until the server confirms completion.
+- Guard/Supervisor dashboards show only their own assigned tasks. FO/Supervisor monitoring is location/team scoped.
+- Legacy hourly point updates and demo alarm flows are retired; legacy endpoints return `410 Gone`, and their scheduler is no longer started.
+- Browser notifications require HTTPS and permission; delivery/sound depends on browser and device settings.
 - Temporary Duty assignment is available inside the Point Transfer section.

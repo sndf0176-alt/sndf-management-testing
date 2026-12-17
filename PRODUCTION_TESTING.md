@@ -23,14 +23,15 @@ Local demo accounts are listed in `DEMO_DATA_GUIDE.md`. The seeder is local-only
 - No production Admin account is created automatically. Sign in as Master Admin and create a real Admin from Create / Manage Members.
 - To reset local test users/passwords, stop the server and run `npm run reset-local-demo`.
 
-## Point monitoring and alarm checks
+## Point update and alarm checks
 
-- Production monitoring follows active attendance check-in and the configured update interval (default 60 minutes), across active shifts. Grace and reminder intervals are adjustable under Admin → Point Update.
-- Demo Alarm Test Mode is off by default. Choose an active Guard and that Guard's assigned active location, then enable it. The first cycle starts after the configured interval (default 2 minutes); reminders default to every 1 minute.
-- Demo submissions, cycles and alerts are stored in dedicated demo tables. They never create or change attendance, production point updates, payroll, fines or salary.
-- Submit from Guard → Point Update using live GPS; if Admin requires a photo, capture one first. A successful submission completes the cycle, or resolves an already-missed alarm.
-- Admin → Alarm History filters production and demo alarm records and exports Excel (`.xls`) or PDF.
-- Browser sound/notification permission must be granted by each device while its dashboard is open. Server-side monitoring and database notifications continue when dashboards are closed.
+- Admin/Master Admin use the single **Point Update & Alarm Management** page to look up an active Location ID and select one of its existing configured shifts/times.
+- Saving a location configuration must leave its alarm OFF. Verify individual ON/OFF and Start All/Stop All update persistent settings.
+- Verify that only Guards/Supervisors assigned to the selected location and shift receive tasks; FO/Supervisor views must remain scoped to assigned locations/teams.
+- Verify Asia/Kolkata timing, including a shift crossing midnight, duplicate prevention, server restart recovery, and shift-time changes from Shift Management.
+- Submit a due task from Guard/Supervisor with live photo, GPS and point-update text; verify a separate submission record and completed task.
+- Verify offline task submission queues locally and syncs when connectivity returns. Legacy hourly and demo point-monitoring APIs return `410 Gone`; their scanners are not started.
+- Browser sound/notification permission must be granted by each device. Web Push works subject to browser/OS delivery restrictions; this is not a guaranteed native hardware alarm.
 - Protected API requests require a signed bearer token issued at login. Tokens expire after 12 hours; the app stores its HMAC key in the configured data directory unless `AUTH_TOKEN_SECRET` (minimum 32 bytes) is provided.
 - The scheduler lease prevents concurrent scans on a shared SQLite database. Run one Railway service replica against the persistent Volume; SQLite on a Volume is not a distributed multi-region scheduler.
 - Existing notifications use Web Push/VAPID. Firebase Cloud Messaging is not implemented/configured here; do not claim FCM or Android-device push is working without Firebase credentials, device registration and end-to-end testing.
@@ -42,10 +43,11 @@ Local demo accounts are listed in `DEMO_DATA_GUIDE.md`. The seeder is local-only
 3. Confirm each role opens its matching dashboard.
 4. As Master Admin, create an Admin; confirm an Admin cannot create another Admin.
 5. Create a location, assign it to Field Officer / Officer, then create Supervisor and Guard accounts using the required parent IDs.
-6. Submit Guard point updates during an active attendance shift; verify a late update resolves its alarm and a repeated request cannot duplicate the update.
-7. Enable the Demo Mode for the demo Guard and assigned location; verify the 2-minute missed alarm, 1-minute reminders, dashboard notifications, history, completion and separate demo records.
-8. Test attendance check-in/out, tasks, reliever requests, fines, notices, profile changes, payroll, and exports.
-9. Confirm each role can only view or act on its assigned locations and permitted alerts.
+6. Configure a location/shift in Point Update & Alarm Management, verify it remains OFF after save, then test individual and bulk controls.
+7. Verify alarm tasks, push delivery, photo/GPS/point-update completion, overnight timing and restart persistence.
+8. Confirm all legacy hourly/demo update endpoints are retired and do not generate tasks.
+9. Test attendance check-in/out, tasks, reliever requests, fines, notices, profile changes, payroll, and exports.
+10. Confirm each role can only view or act on its assigned locations and permitted alerts.
 
 `npm test` performs JavaScript syntax checks and the point-monitoring time unit tests. It does not replace the interactive API/browser smoke tests above.
 

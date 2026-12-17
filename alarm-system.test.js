@@ -6,9 +6,8 @@ const path=require('node:path');
 const net=require('node:net');
 const sqlite3=require('sqlite3').verbose();
 const bcrypt=require('bcryptjs');
-const {getLocalDate,getLocalTime}=require('./point-monitoring-time');
 
-const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'sndf-alarm-system-'));
+const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'sndf-point-alarm-'));
 const dbPath=path.join(dataDir,'sndf.db');
 const dbRun=(db,sql,args=[])=>new Promise((resolve,reject)=>{
   db.run(sql,args,function(error){error?reject(error):resolve(this);});
@@ -38,7 +37,7 @@ async function startServer(port){
     await new Promise(resolve=>setTimeout(resolve,250));
   }
   child.kill();
-  throw new Error('Alarm test backend did not start');
+  throw new Error('Point alarm test backend did not start');
 }
 
 async function stopServer(child){
@@ -56,11 +55,15 @@ async function main(){
     const db=new sqlite3.Database(dbPath);
     const password=await bcrypt.hash('alarm-test-password',10);
     await dbRun(db,`INSERT INTO locations(code,name,address,latitude,longitude,radius_meters,duty_hours,active)
-      VALUES('ALARM-A','Alarm Site','',0,0,500,12,1)`);
+      VALUES('ALARM-A','Alarm Site','',0,0,500,12,1),
+      ('ALARM-B','Unassigned Site','',0,0,500,12,1)`);
     await dbRun(db,`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,status,assigned_shift)
       VALUES('guard','Alarm Guard','AG-1',?,'Guard',0,'ALARM-A','AS-1','active','Day Shift'),
-      ('supervisor','Alarm Supervisor','AS-1',?,'Supervisor',0,'ALARM-A','FO-1','active','Day Shift')`,
-    [password,password]);
+      ('supervisor','Alarm Supervisor','AS-1',?,'Supervisor',0,'ALARM-A','FO-1','active','Day Shift'),
+      ('field_officer','Alarm Officer','FO-1',?,'Officer',0,'','adi123','active','')`,
+    [password,password,password]);
+    await dbRun(db,`INSERT INTO location_assignments(location_id,location_code,staff_id,assigned_by)
+      SELECT id,code,'FO-1','adi123' FROM locations WHERE code='ALARM-A'`);
     db.close();
 
     async function request(route,token,method='GET',body){
@@ -78,86 +81,139 @@ async function main(){
     const adminToken=await login('adi123','master_admin','Alarm-Test-Admin-Password-123!');
     const guardToken=await login('AG-1','guard');
     const supervisorToken=await login('AS-1','supervisor');
-    assert.equal((await request('/api/alarm-management/settings',guardToken)).status,403);
+    const officerToken=await login('FO-1','field_officer');
 
-    const firstAlarmDate=new Date(Date.now()+20*60000);
-    const firstAlarm=getLocalTime(firstAlarmDate).slice(0,5);
-    const alarmEnd=getLocalTime(new Date(firstAlarmDate.getTime()+10*60000)).slice(0,5);
-    const config={
-      location_code:'ALARM-A',shift:'Day Shift',alarm_start_time:firstAlarm,alarm_end_time:alarmEnd,
-      first_alarm_time:firstAlarm,repeat_minutes:5,reminder_minutes:1,
-      photo_reminder:true,point_update_reminder:true,enabled:true
-    };
-    assert.equal((await request('/api/alarm-management/settings',adminToken,'PUT',{
-      ...config,alarm_start_time:'08:00',alarm_end_time:'20:00',first_alarm_time:'21:00'
+    assert.equal((await request('/api/point-updates/status',guardToken)).status,410);
+    assert.equal((await request('/api/point-updates',guardToken,'POST',{})).status,410);
+    assert.equal((await request('/api/point-alarm-management/overview',guardToken)).status,403);
+    assert.equal((await request('/api/point-alarm-management/locations/UNKNOWN',adminToken)).status,404);
+    assert.equal((await request('/api/point-alarm-management/locations/ALARM-B',officerToken)).status,404);
+    assert.equal((await request('/api/point-alarm-management/locations/ALARM-A',officerToken)).status,200);
+    assert.equal((await request('/api/point-alarm-management/settings',supervisorToken,'PUT',{})).status,403);
+
+    const lookup=await request('/api/point-alarm-management/locations/ALARM-A',adminToken);
+    assert.equal(lookup.status,200);
+    assert.equal(lookup.data.location.name,'Alarm Site');
+    const dayShift=lookup.data.shifts.find(shift=>shift.name==='Day Shift');
+    const nightShift=lookup.data.shifts.find(shift=>shift.name==='Night Shift');
+    assert.ok(dayShift,'lookup should return the actual location-configured shift');
+    assert.ok(nightShift,'location lookup should expose its configured night shift');
+    assert.equal(dayShift.start_time,'08:00');
+    assert.equal(dayShift.end_time,'20:00');
+    assert.equal(nightShift.start_time,'20:00');
+    assert.equal(nightShift.end_time,'08:00');
+    assert.ok((await request('/api/point-alarm-management/locations',adminToken)).data.some(item=>item.code==='ALARM-A'));
+    assert.equal((await request('/api/point-alarm-management/locations/alarm-a',adminToken)).status,200);
+
+    const config={location_code:'ALARM-A',shift_type_id:dayShift.shift_type_id,first_alarm_time:'09:00',repeat_minutes:5,reminder_minutes:1};
+    assert.equal((await request('/api/point-alarm-management/settings',adminToken,'PUT',{
+      ...config,shift_type_id:99999
     })).status,400);
-    assert.equal((await request('/api/alarm-management/settings',adminToken,'PUT',config)).status,200);
+    assert.equal((await request('/api/point-alarm-management/settings',adminToken,'PUT',{
+      ...config,first_alarm_time:'21:00'
+    })).status,400);
+    const saved=await request('/api/point-alarm-management/settings',adminToken,'PUT',config);
+    assert.equal(saved.status,200,JSON.stringify(saved.data));
+    assert.equal(saved.data.enabled,0,'saving configuration must not start its alarm');
 
-    let overview;
-    for(let attempt=0;attempt<30;attempt++){
-      overview=await request('/api/alarm-management/overview',adminToken);
-      if(overview.data.tasks?.some(task=>task.staff_id==='AG-1'))break;
+    let overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.equal(overview.status,200);
+    assert.equal(overview.data.configs.length,1);
+    assert.equal(Number(overview.data.configs[0].enabled),0);
+    assert.equal(overview.data.configs[0].alarm_start_time,dayShift.start_time);
+    assert.equal(overview.data.configs[0].alarm_end_time,dayShift.end_time);
+    const shiftDb=new sqlite3.Database(dbPath);
+    await dbRun(shiftDb,`UPDATE location_shift_types SET start_time='08:05',end_time='20:05'
+      WHERE location_code='ALARM-A' AND shift_type_id=?`,[dayShift.shift_type_id]);
+    shiftDb.close();
+    for(let attempt=0;attempt<25;attempt++){
+      overview=await request('/api/point-alarm-management/overview',adminToken);
+      if(overview.data.configs[0].alarm_start_time==='08:05')break;
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
-    assert.equal(overview.status,200);
-    const guardTask=overview.data.tasks.find(task=>task.staff_id==='AG-1'&&task.status!=='STOPPED');
-    const supervisorTask=overview.data.tasks.find(task=>task.staff_id==='AS-1'&&task.status!=='STOPPED');
+    assert.equal(overview.data.configs[0].alarm_start_time,'08:05','updated shift times should refresh the saved alarm schedule');
+    assert.equal(overview.data.configs[0].alarm_end_time,'20:05');
+    const firstGeneration=overview.data.configs[0].generation;
+    const changedShift=await request('/api/point-alarm-management/settings',adminToken,'PUT',{
+      location_code:'ALARM-A',shift_type_id:nightShift.shift_type_id,repeat_minutes:30,reminder_minutes:2
+    });
+    assert.equal(changedShift.status,200);
+    overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.equal(overview.data.configs.length,1,'a location can have only one selected shift configuration');
+    assert.equal(overview.data.configs[0].shift_name,'Night Shift');
+    assert.equal(overview.data.configs[0].alarm_start_time,'20:00');
+    assert.equal(overview.data.configs[0].alarm_end_time,'08:00');
+    assert.ok(overview.data.configs[0].generation>firstGeneration);
+    assert.equal((await request('/api/point-alarm-management/settings',adminToken,'PUT',config)).status,200);
+    const adminToggleOn=await request('/api/point-alarm-management/control',adminToken,'POST',{
+      action:'toggle',location_code:'ALARM-A',enabled:true
+    });
+    assert.equal(adminToggleOn.status,200);
+    assert.equal((await request('/api/point-alarm-management/overview',adminToken)).data.configs[0].enabled,1);
+    assert.equal((await request('/api/point-alarm-management/control',adminToken,'POST',{
+      action:'toggle',location_code:'ALARM-A',enabled:false
+    })).status,200);
+    assert.equal((await request('/api/point-alarm-management/control',supervisorToken,'POST',{
+      action:'toggle',location_code:'ALARM-A',enabled:true
+    })).status,200);
+
+    const started=await request('/api/point-alarm-management/control',adminToken,'POST',{action:'start_all'});
+    assert.equal(started.status,200);
+    let guardTask,supervisorTask;
+    for(let attempt=0;attempt<30;attempt++){
+      overview=await request('/api/point-alarm-management/overview',adminToken);
+      guardTask=overview.data.tasks.find(task=>task.staff_id==='AG-1'&&task.status!=='STOPPED');
+      supervisorTask=overview.data.tasks.find(task=>task.staff_id==='AS-1'&&task.status!=='STOPPED');
+      if(guardTask&&supervisorTask)break;
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
     assert.ok(guardTask,'scheduler should persist a task for the assigned guard');
     assert.ok(supervisorTask,'scheduler should persist a task for the assigned supervisor');
-    const supervisorStop=await request(`/api/alarm-management/tasks/${guardTask.id}/stop`,supervisorToken,'POST',{});
-    assert.equal(supervisorStop.status,403,JSON.stringify(supervisorStop.data));
-    const supervisorComplete=await request(`/api/alarm-tasks/${guardTask.id}/complete`,supervisorToken,'POST',{
+    assert.equal((await request('/api/point-alarm-management/tasks/mine',guardToken)).status,200);
+    assert.equal((await request(`/api/point-alarm-management/tasks/${guardTask.id}/complete`,supervisorToken,'POST',{
       photo:'data:image/jpeg;base64,Zm9v',gps_coordinates:'0, 0',point_update_text:'Site secure'
-    });
-    assert.equal(supervisorComplete.status,403,JSON.stringify(supervisorComplete.data));
+    })).status,403);
 
     await stopServer(server);
     server=await startServer(port);
-    overview=await request('/api/alarm-management/overview',adminToken);
-    assert.ok(overview.data.tasks.some(task=>task.id===guardTask.id),'alarm task should survive a server restart');
-    assert.ok(overview.data.tasks.some(task=>task.id===supervisorTask.id),'supervisor alarm task should survive a server restart');
+    overview=await request('/api/point-alarm-management/overview',adminToken);
+    assert.ok(overview.data.tasks.some(task=>task.id===guardTask.id),'point update task should survive a server restart');
+    assert.ok(overview.data.configs.some(row=>row.location_code==='ALARM-A'),'saved shift configuration should survive a restart');
 
     const markTriggered=new sqlite3.Database(dbPath);
-    await dbRun(markTriggered,`UPDATE alarm_tasks SET status='TRIGGERED',triggered_at=? WHERE id=?`,
+    await dbRun(markTriggered,`UPDATE point_alarm_tasks SET status='TRIGGERED',triggered_at=? WHERE id=?`,
       [new Date().toISOString(),guardTask.id]);
     markTriggered.close();
-    const completed=await request(`/api/alarm-tasks/${guardTask.id}/complete`,guardToken,'POST',{
+    const completed=await request(`/api/point-alarm-management/tasks/${guardTask.id}/complete`,guardToken,'POST',{
       photo:'data:image/jpeg;base64,Zm9v',gps_coordinates:'0, 0',point_update_text:'Site secure'
     });
-    assert.equal(completed.status,200);
-    const stopped=await request(`/api/alarm-management/tasks/${supervisorTask.id}/stop`,adminToken,'POST',{});
+    assert.equal(completed.status,200,JSON.stringify(completed.data));
+    const stopped=await request('/api/point-alarm-management/control',adminToken,'POST',{action:'stop_all'});
     assert.equal(stopped.status,200);
-    const mine=await request('/api/alarm-tasks/mine',guardToken);
+    const mine=await request('/api/point-alarm-management/tasks/mine',guardToken);
     assert.equal(mine.status,200);
     assert.ok(!mine.data.some(task=>task.id===guardTask.id));
 
-    const disabled=await request('/api/alarm-management/settings',adminToken,'PUT',{...config,enabled:false});
-    assert.equal(disabled.status,200);
     const subscriptionOne={endpoint:'https://push.example.test/device-one',keys:{p256dh:'public-key-one',auth:'private-auth-one'}};
     const subscriptionTwo={endpoint:'https://push.example.test/device-two',keys:{p256dh:'public-key-two',auth:'private-auth-two'}};
     assert.equal((await request('/api/push/subscribe',guardToken,'POST',{subscription:subscriptionOne})).status,200);
     assert.equal((await request('/api/push/subscribe',guardToken,'POST',{subscription:subscriptionTwo})).status,200);
     assert.equal((await request('/api/push/subscribe',guardToken,'DELETE',{endpoint:subscriptionOne.endpoint})).status,200);
     const inspectDb=new sqlite3.Database(dbPath);
-    const completedRow=await dbGet(inspectDb,'SELECT status,photo,gps_coordinates,point_update_text FROM alarm_tasks WHERE id=?',[guardTask.id]);
-    const stoppedRow=await dbGet(inspectDb,'SELECT status FROM alarm_tasks WHERE id=?',[supervisorTask.id]);
-    const schedule=await dbGet(inspectDb,'SELECT enabled,generation FROM alarm_schedule_settings WHERE location_code=? AND shift=?',['ALARM-A','Day Shift']);
+    const completedTask=await dbGet(inspectDb,'SELECT status FROM point_alarm_tasks WHERE id=?',[guardTask.id]);
+    const submission=await dbGet(inspectDb,'SELECT photo,gps_coordinates,point_update_text FROM point_update_submissions WHERE task_id=?',[guardTask.id]);
+    const configRow=await dbGet(inspectDb,'SELECT enabled,generation FROM point_alarm_config WHERE location_code=?',['ALARM-A']);
     const retainedSubscription=await dbGet(inspectDb,'SELECT p256dh,auth FROM push_subscriptions WHERE staff_id=?',['AG-1']);
     const subscriptionCount=await dbGet(inspectDb,'SELECT COUNT(*) AS count FROM push_subscriptions WHERE staff_id=?',['AG-1']);
-    assert.equal(completedRow.status,'COMPLETED');
-    assert.ok(completedRow.photo&&completedRow.gps_coordinates&&completedRow.point_update_text);
-    assert.equal(stoppedRow.status,'STOPPED');
-    assert.equal(schedule.enabled,0);
-    assert.ok(schedule.generation>=2);
+    assert.equal(completedTask.status,'COMPLETED');
+    assert.ok(submission.photo&&submission.gps_coordinates&&submission.point_update_text);
+    assert.equal(configRow.enabled,0);
+    assert.ok(configRow.generation>=1);
     assert.match(retainedSubscription.p256dh,/^enc:v1:/);
     assert.match(retainedSubscription.auth,/^enc:v1:/);
     assert.equal(subscriptionCount.count,1);
     inspectDb.close();
-
-    const shiftTime=getLocalTime(new Date());
-    assert.match(getLocalDate(new Date()),/^\d{4}-\d{2}-\d{2}$/);
-    assert.match(shiftTime,/^\d{2}:\d{2}:\d{2}$/);
-    console.log('Scheduled alarm system integration tests passed.');
+    console.log('Unified point update and alarm management integration tests passed.');
   }finally{
     if(server)await stopServer(server);
     fs.rmSync(dataDir,{recursive:true,force:true});
