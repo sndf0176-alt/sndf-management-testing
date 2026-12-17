@@ -28,7 +28,111 @@
 .point-alarm-config-form label input[readonly] {
   background:#f1f5f8;
 }
+.point-alarm-config-form label {
+  position:relative;
+}
+.location-suggestion-list {
+  position:absolute;
+  z-index:30;
+  top:100%;
+  left:0;
+  right:0;
+  max-height:260px;
+  overflow:auto;
+  padding:6px;
+  border:1px solid #cbd6e0;
+  border-radius:8px;
+  background:#fff;
+  box-shadow:0 10px 24px rgba(8,40,79,.16);
+}
+.location-suggestion {
+  display:flex;
+  width:100%;
+  gap:10px;
+  padding:10px;
+  border:0;
+  border-radius:6px;
+  background:#fff;
+  color:#14283d;
+  text-align:left;
+  cursor:pointer;
+}
+.location-suggestion:hover,.location-suggestion:focus {
+  background:#edf5fb;
+}
+.location-suggestion span {
+  color:#607487;
+}
+.alarm-shift-picker {
+  position:relative;
+  flex:1 1 220px;
+  min-width:220px;
+}
+.alarm-shift-picker-toggle {
+  display:flex;
+  width:100%;
+  min-height:42px;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:9px 12px;
+  border:1px solid #cbd6e0;
+  border-radius:8px;
+  background:#fff;
+  color:#14283d;
+  text-align:left;
+  cursor:pointer;
+}
+.alarm-shift-dropdown {
+  position:absolute;
+  z-index:40;
+  top:calc(100% + 4px);
+  left:0;
+  width:min(420px,90vw);
+  max-height:300px;
+  overflow:auto;
+  padding:8px;
+  border:1px solid #cbd6e0;
+  border-radius:9px;
+  background:#fff;
+  box-shadow:0 10px 24px rgba(8,40,79,.18);
+}
+.alarm-shift-option {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:8px;
+  border-bottom:1px solid #edf1f5;
+}
+.alarm-shift-option>label:first-child {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+  margin:0;
+}
+.alarm-shift-option>label:first-child span,.alarm-shift-option>label:first-child small {
+  display:block;
+}
+.alarm-shift-option .alarm-first-time {
+  font-size:.85rem;
+  flex:0 0 135px;
+  margin:0;
+}
+.alarm-shift-option .alarm-first-time input {
+  width:100%;
+  min-height:34px;
+  padding:5px 7px;
+}
 @media(max-width:700px) {
+  .alarm-shift-picker {
+    flex-basis:100%;
+    min-width:100%;
+  }
+  .alarm-shift-dropdown {
+    width:100%;
+  }
   .point-alarm-desktop-list {
     display:none;
   }

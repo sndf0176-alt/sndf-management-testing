@@ -2159,6 +2159,12 @@ function renderAlarmLocationSuggestions(query=''){
   box.classList.toggle('hidden',!matches.length);
 }
 
+function updateAlarmShiftPickerSummary(){
+  const selected=$$('#alarmScheduleShiftOptions input[data-alarm-shift]:checked');
+  const summary=$('#alarmShiftPickerSummary');
+  if(summary)summary.textContent=selected.length?`${selected.length} shift${selected.length===1?'':'s'} selected`:'Select shift(s)';
+}
+
 async function lookupAlarmLocation(){
   const input=$('#alarmScheduleLocationId');
   const message=$('#alarmScheduleMessage');
@@ -2184,6 +2190,9 @@ async function lookupAlarmLocation(){
         </label>
       </div>`;
     }).join('')||'<p class="muted-note">No active shifts are configured for this location.</p>';
+    $('#alarmScheduleShiftOptions')?.classList.add('hidden');
+    $('#alarmShiftPickerToggle')?.setAttribute('aria-expanded','false');
+    updateAlarmShiftPickerSummary();
     if(saved.length){
       $('#alarmScheduleReminder').value=String(saved[0].reminder_minutes||15);
       const interval=Number(saved[0].repeat_minutes||60);
@@ -2198,6 +2207,7 @@ async function lookupAlarmLocation(){
     alarmLocationLookup=null;
     $('#alarmScheduleLocationName').value='';
     $('#alarmScheduleShiftOptions').innerHTML='<p class="muted-note">Find a valid location to load configured shifts.</p>';
+    updateAlarmShiftPickerSummary();
     if(message)message.textContent=error.message;
   }
 }
@@ -2274,11 +2284,24 @@ $('#alarmLocationSuggestionList')?.addEventListener('click',event=>{
   $('#alarmScheduleLocationId').value=option.dataset.alarmLocationCode;
   lookupAlarmLocation();
 });
+$('#alarmShiftPickerToggle')?.addEventListener('click',()=>{
+  const dropdown=$('#alarmScheduleShiftOptions');
+  if(!dropdown)return;
+  const opening=dropdown.classList.contains('hidden');
+  dropdown.classList.toggle('hidden',!opening);
+  $('#alarmShiftPickerToggle').setAttribute('aria-expanded',String(opening));
+});
 $('#alarmScheduleShiftOptions')?.addEventListener('change',event=>{
   const checkbox=event.target.closest('input[data-alarm-shift]');
   if(!checkbox)return;
   const first=$(`#alarmScheduleShiftOptions input[data-alarm-first="${checkbox.dataset.alarmShift}"]`);
   if(first)first.disabled=!checkbox.checked;
+  updateAlarmShiftPickerSummary();
+});
+document.addEventListener('click',event=>{
+  if(event.target.closest('.alarm-shift-picker'))return;
+  $('#alarmScheduleShiftOptions')?.classList.add('hidden');
+  $('#alarmShiftPickerToggle')?.setAttribute('aria-expanded','false');
 });
 $('#alarmScheduleRepeat')?.addEventListener('change',event=>{
   $('#alarmScheduleCustomWrap')?.classList.toggle('hidden',event.target.value!=='custom');

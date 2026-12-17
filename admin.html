@@ -880,12 +880,14 @@
               <label>Location Name
                 <input id="alarmScheduleLocationName" type="text" readonly placeholder="Location name">
               </label>
-              <fieldset class="alarm-shift-selection">
-                <legend>Select one or more configured shifts</legend>
-                <div id="alarmScheduleShiftOptions" class="alarm-shift-options">
+              <div class="alarm-shift-picker">
+                <button type="button" class="alarm-shift-picker-toggle" id="alarmShiftPickerToggle" aria-expanded="false" aria-controls="alarmScheduleShiftOptions">
+                  <span id="alarmShiftPickerSummary">Select shift(s)</span><span aria-hidden="true">▾</span>
+                </button>
+                <div id="alarmScheduleShiftOptions" class="alarm-shift-dropdown hidden" role="group" aria-label="Configured shifts">
                   <p class="muted-note">Find a location to load its shifts.</p>
                 </div>
-              </fieldset>
+              </div>
               <label>Point Update / Alarm Interval
                 <select id="alarmScheduleRepeat">
                   <option value="30">30 Minutes</option>
