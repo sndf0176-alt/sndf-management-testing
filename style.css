@@ -65,8 +65,13 @@
 }
 .alarm-shift-picker {
   position:relative;
-  flex:1 1 220px;
+  flex:0 1 300px;
+  width:300px;
   min-width:220px;
+}
+.alarm-shift-picker-label {
+  display:block;
+  margin:0 0 6px;
 }
 .alarm-shift-picker-toggle {
   display:flex;
@@ -128,6 +133,7 @@
 @media(max-width:700px) {
   .alarm-shift-picker {
     flex-basis:100%;
+    width:100%;
     min-width:100%;
   }
   .alarm-shift-dropdown {

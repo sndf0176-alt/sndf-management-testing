@@ -2207,6 +2207,8 @@ async function lookupAlarmLocation(){
     alarmLocationLookup=null;
     $('#alarmScheduleLocationName').value='';
     $('#alarmScheduleShiftOptions').innerHTML='<p class="muted-note">Find a valid location to load configured shifts.</p>';
+    $('#alarmScheduleShiftOptions')?.classList.add('hidden');
+    $('#alarmShiftPickerToggle')?.setAttribute('aria-expanded','false');
     updateAlarmShiftPickerSummary();
     if(message)message.textContent=error.message;
   }

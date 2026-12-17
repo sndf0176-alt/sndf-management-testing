@@ -881,7 +881,8 @@
                 <input id="alarmScheduleLocationName" type="text" readonly placeholder="Location name">
               </label>
               <div class="alarm-shift-picker">
-                <button type="button" class="alarm-shift-picker-toggle" id="alarmShiftPickerToggle" aria-expanded="false" aria-controls="alarmScheduleShiftOptions">
+                <span class="alarm-shift-picker-label" id="alarmShiftPickerLabel">Shift</span>
+                <button type="button" class="alarm-shift-picker-toggle" id="alarmShiftPickerToggle" aria-expanded="false" aria-controls="alarmScheduleShiftOptions" aria-labelledby="alarmShiftPickerLabel alarmShiftPickerSummary">
                   <span id="alarmShiftPickerSummary">Select shift(s)</span><span aria-hidden="true">▾</span>
                 </button>
                 <div id="alarmScheduleShiftOptions" class="alarm-shift-dropdown hidden" role="group" aria-label="Configured shifts">
