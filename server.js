@@ -24,6 +24,13 @@ const {
 const {ensureDutySchema, installDutyRoutes, seedLocationShiftDefaults} = require('./duty-scheduler-api');
 const {buildAttendanceMatrix,buildDailyAttendanceSheet} = require('./attendance-export');
 const {buildAlarmOccurrences,timeToMinutes} = require('./alarm-scheduler');
+const {
+  configuration: getPhotoStorageConfiguration,
+  parseStorageValue,
+  uploadPhoto,
+  signedPhotoUrl,
+  removePhoto
+} = require('./supabase-photo-storage');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -38,6 +45,12 @@ const db = new sqlite3.Database(dbPath);
 
 db.configure('busyTimeout', 5000);
 db.run('PRAGMA foreign_keys = ON');
+try {
+  const photoStorage = getPhotoStorageConfiguration();
+  console.info(`Photo storage: ${photoStorage.enabled ? `Supabase bucket ${photoStorage.bucket}` : 'legacy SQLite mode (Supabase not configured)'}`);
+} catch (error) {
+  console.error('Photo storage configuration error:', error.message);
+}
 
 function loadAuthTokenSecret(){
   const configured=String(process.env.AUTH_TOKEN_SECRET||'');
@@ -119,6 +132,14 @@ app.get('/api/deployment', (req,res)=>res.json({
   service:'SNDF backend',
   staffCreateFix:'sql-values-29-v1',
   storage: process.env.RAILWAY_VOLUME_MOUNT_PATH ? 'railway-volume' : 'local',
+  photoStorage:(()=>{
+    try{
+      const config=getPhotoStorageConfiguration();
+      return {configured:config.enabled,bucket:config.bucket};
+    }catch{
+      return {configured:false,bucket:null,configurationError:true};
+    }
+  })(),
   database: path.basename(dbPath)
 }));
 
@@ -142,6 +163,104 @@ function run(sql, params, res, success){ db.run(sql, params || [], function(err)
 // SECTION: FUNCTION get
 // =====================================================
 function get(sql, params, cb){ db.get(sql, params || [], cb); }
+
+function runDatabase(sql, params=[]){
+  return new Promise((resolve,reject)=>db.run(sql,params,function(error){
+    if(error)reject(error);else resolve(this);
+  }));
+}
+
+function recordStoredPhoto(entityType, entityId, fieldName, asset){
+  if(!asset?.uploaded)return Promise.resolve();
+  const photo=parseStorageValue(asset.value);
+  if(!photo)return Promise.reject(new Error('Uploaded photo did not produce a valid storage object path'));
+  const now=new Date().toISOString();
+  return runDatabase(`INSERT INTO photo_storage_assets
+    (entity_type,entity_id,field_name,bucket,object_path,mime_type,byte_size,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(entity_type,entity_id,field_name) DO UPDATE SET
+      bucket=excluded.bucket,object_path=excluded.object_path,mime_type=excluded.mime_type,
+      byte_size=excluded.byte_size,updated_at=excluded.updated_at`,
+  [entityType,String(entityId),fieldName,photo.bucket,photo.objectPath,asset.contentType,asset.byteSize,now,now]);
+}
+
+async function storePhotoFields(source, fields, context){
+  const values={...source};
+  const assets=[];
+  try{
+    for(const field of fields){
+      if(!values[field])continue;
+      const asset=await uploadPhoto(values[field],{...context,category:context.category||field});
+      values[field]=asset.value;
+      if(asset.uploaded)assets.push({field,asset});
+    }
+    return {values,assets};
+  }catch(error){
+    await Promise.all(assets.map(({asset})=>removePhoto(asset.value).catch(cleanupError=>
+      console.error('Supabase photo cleanup failed after upload error:',cleanupError.message))));
+    throw error;
+  }
+}
+
+async function signPhotoFields(rows, fields){
+  return Promise.all((rows||[]).map(async row=>{
+    const result={...row};
+    for(const field of fields){
+      if(!result[field]||!parseStorageValue(result[field]))continue;
+      try{
+        result[field]=await signedPhotoUrl(result[field]);
+      }catch(error){
+        console.error(`Photo display failed for ${fields.join(',')} record ${row.id||row.staff_id||'unknown'}:`,error.message);
+        result[`${field}_unavailable`]=true;
+        result[field]='';
+      }
+    }
+    return result;
+  }));
+}
+
+async function persistStaffPhotoFields(staff, incoming, fields, buildUpdate){
+  const photoInputs={};
+  for(const field of fields){
+    const value=typeof incoming[field]==='string'?incoming[field]:'';
+    if(value.startsWith('data:image/')&&value!==String(staff[field]||''))photoInputs[field]=value;
+  }
+  const stored=await storePhotoFields(photoInputs,fields,{
+    staffId:staff.staff_id,category:'staff-profile',recordId:staff.staff_id
+  });
+  const photos={};
+  for(const field of fields){
+    const value=typeof incoming[field]==='string'?incoming[field]:'';
+    if(stored.assets.some(entry=>entry.field===field))photos[field]=stored.values[field];
+    else if(parseStorageValue(staff[field])&&/^https?:\/\//i.test(value))photos[field]=staff[field];
+    else photos[field]=value||staff[field]||'';
+  }
+  const changed=fields.filter(field=>photos[field]!==String(staff[field]||''));
+  const cleanupNew=()=>Promise.all(stored.assets.map(({asset})=>removePhoto(asset.value).catch(cleanupError=>
+    console.error('Staff photo cleanup failed:',cleanupError.message))));
+  const {sql,params}=buildUpdate(photos);
+  try{
+    await runDatabase('BEGIN IMMEDIATE');
+    await runDatabase(sql,params);
+    for(const field of changed){
+      const asset=stored.assets.find(entry=>entry.field===field)?.asset;
+      if(asset)await recordStoredPhoto('staff',staff.staff_id,field,asset);
+      else await runDatabase('DELETE FROM photo_storage_assets WHERE entity_type=? AND entity_id=? AND field_name=?',
+        ['staff',staff.staff_id,field]);
+    }
+    await runDatabase('COMMIT');
+  }catch(error){
+    await runDatabase('ROLLBACK').catch(rollbackError=>
+      console.error('Staff profile database rollback failed:',rollbackError.message));
+    await cleanupNew();
+    throw error;
+  }
+  for(const field of changed){
+    if(parseStorageValue(staff[field]))removePhoto(staff[field]).catch(cleanupError=>
+      console.error('Replaced staff photo cleanup failed:',cleanupError.message));
+  }
+  return photos;
+}
 // END SECTION: FUNCTION get
 
 
@@ -157,7 +276,7 @@ const columns = {
     ['reliever_until','TEXT'],['reliever_original_location_code','TEXT'],
     ['assigned_shift','TEXT'],['assigned_duty_hours','INTEGER'],['assigned_by','TEXT'],['assigned_at','TEXT']
   ],
-  attendance: [['photo','TEXT'],['location','TEXT'],['duty_location_code','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['scheduled_checkout_at','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
+  attendance: [['photo','TEXT'],['check_out_photo','TEXT'],['location','TEXT'],['duty_location_code','TEXT'],['shift','TEXT'],['duty_hours','INTEGER DEFAULT 12'],['check_in','TEXT'],['check_in_at','TEXT'],['check_out','TEXT'],['scheduled_checkout_at','TEXT'],['hours_worked','REAL DEFAULT 0'],['attendance_status','TEXT DEFAULT \'Present\'']],
   fines: [], notices: [], help_requests: [], point_transfer_requests: []
 };
 
@@ -214,11 +333,25 @@ db.serialize(()=>{
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS attendance (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT, check_out_photo TEXT,
     location TEXT, duty_location_code TEXT, shift TEXT, duty_hours INTEGER DEFAULT 12, check_in TEXT, check_in_at TEXT, check_out TEXT, scheduled_checkout_at TEXT, hours_worked REAL DEFAULT 0,
     attendance_status TEXT DEFAULT 'Present'
   )`);
   columns.attendance.forEach(([c,t])=>db.run(`ALTER TABLE attendance ADD COLUMN ${c} ${t}`,()=>{}));
+  db.run(`CREATE TABLE IF NOT EXISTS photo_storage_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    field_name TEXT NOT NULL,
+    bucket TEXT NOT NULL,
+    object_path TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(entity_type,entity_id,field_name)
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_photo_assets_path ON photo_storage_assets(bucket,object_path)');
   db.run(`CREATE TABLE IF NOT EXISTS guard_assignment_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guard_id TEXT NOT NULL REFERENCES staff(staff_id) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -260,8 +393,9 @@ db.serialize(()=>{
   db.run(`CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, title TEXT NOT NULL,
     message TEXT NOT NULL, type TEXT DEFAULT 'info', is_read INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP, alert_id INTEGER
   )`);
+  db.run('ALTER TABLE notifications ADD COLUMN alert_id INTEGER',()=>{});
   db.run(`CREATE INDEX IF NOT EXISTS idx_notifications_staff ON notifications(staff_id,is_read)`);
 
   db.run(`CREATE TABLE IF NOT EXISTS notices (
@@ -291,7 +425,7 @@ db.serialize(()=>{
   db.run(`CREATE TABLE IF NOT EXISTS point_updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
     location_code TEXT, location TEXT NOT NULL, photo TEXT NOT NULL, shift TEXT NOT NULL,
-    captured_at TEXT NOT NULL, status TEXT DEFAULT 'On Time', attendance_id INTEGER
+    captured_at TEXT NOT NULL, status TEXT DEFAULT 'On Time', attendance_id INTEGER, upload_id TEXT
   )`);
   
 // WEB PUSH - one or more browser subscriptions per staff member.
@@ -684,7 +818,7 @@ function notifyPointAlert(alert,eventKey,eventType,done=()=>{}){
             target.recipient_type==='supervisor'?'/supervisor.html#point-update':
             target.recipient_type==='guard'?'/guard.html#point-update':'/field-officer.html';
           db.run(`INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
-            VALUES(?,?,?,?,0,?)`,[target.recipient_id,title,message,`point-${eventType}`,new Date().toISOString()],notificationError=>{
+            VALUES(?,?,?,?,0,?,?)`,[target.recipient_id,title,message,`point-${eventType}`,new Date().toISOString(),alert.id],notificationError=>{
             if(notificationError)console.error('Point alert notification insert failed:',notificationError.message);
           });
           sendPushToStaff(target.recipient_id,{
@@ -702,6 +836,36 @@ function notifyPointAlert(alert,eventKey,eventType,done=()=>{}){
         if(--remaining===0)done(null);
       });
     });
+  });
+}
+
+function dismissPointUpdateAlertsForAttendance(staffId,attendanceId){
+  db.all(`SELECT DISTINCT d.alert_id,d.recipient_id FROM point_alert_deliveries d
+    JOIN point_update_alerts a ON a.id=d.alert_id
+    WHERE a.staff_id=? AND a.attendance_id=?`,
+  [staffId,attendanceId],(error,deliveries)=>{
+    if(error){console.error('Point Update notification dismissal lookup failed:',error.message);return;}
+    const alertIds=[...new Set((deliveries||[]).map(row=>Number(row.alert_id)).filter(Number.isFinite))];
+    if(!alertIds.length)return;
+    const placeholders=alertIds.map(()=>'?').join(',');
+    db.run(`UPDATE notifications SET is_read=1 WHERE alert_id IN (${placeholders})`,alertIds,updateError=>{
+      if(updateError)console.error('Point Update notifications could not be marked read:',updateError.message);
+    });
+    const sent=new Set();
+    for(const row of deliveries||[]){
+      const key=`${row.recipient_id}:${row.alert_id}`;
+      if(sent.has(key))continue;
+      sent.add(key);
+      sendPushToStaff(row.recipient_id,{
+        type:'point-update-stop',
+        alert_id:Number(row.alert_id),
+        tag:`sndf-point-alert-${row.alert_id}`,
+        title:'SNDF Point Update Completed',
+        body:'A successful Point Update was submitted.'
+      },pushError=>{
+        if(pushError)console.error(`Point Update notification dismissal failed for alert ${row.alert_id}:`,pushError.message);
+      });
+    }
   });
 }
 
@@ -1415,21 +1579,29 @@ app.get('/api/staff',auth,(req,res)=>{
       age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
       assigned_shift,assigned_duty_hours,assigned_by,assigned_at,
       training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever`;
+  const respond=(sql,params)=>{
+    db.all(sql,params,(queryError,rows)=>{
+      if(queryError)return res.status(500).json({error:queryError.message});
+      signPhotoFields(rows||[],['dp','photo_front','photo_back','photo_left','photo_right'])
+        .then(signedRows=>res.json(signedRows))
+        .catch(photoError=>res.status(500).json({error:photoError.message}));
+    });
+  };
   applyDueGuardAssignments(error=>{
     if(error)return res.status(500).json({error:error.message});
-    if(['admin','master_admin'].includes(req.user.role))return all(`SELECT ${cols} FROM staff ORDER BY id DESC`,[],res);
+    if(['admin','master_admin'].includes(req.user.role))return respond(`SELECT ${cols} FROM staff ORDER BY id DESC`,[]);
     if(req.user.role==='field_officer'||req.user.role==='officer'){
-      return all(`SELECT ${cols} FROM staff WHERE location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) ORDER BY id DESC`,[req.user.staff_id],res);
+      return respond(`SELECT ${cols} FROM staff WHERE location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?) ORDER BY id DESC`,[req.user.staff_id]);
     }
     if(req.user.role==='supervisor'){
-      return all(`SELECT ${cols} FROM staff s WHERE s.staff_id=? OR
+      return respond(`SELECT ${cols} FROM staff s WHERE s.staff_id=? OR
         (s.role='guard' AND s.status='active' AND (s.parent_id=? OR EXISTS(
           SELECT 1 FROM guard_assignment_history h WHERE h.guard_id=s.staff_id AND h.assignment_type='TEMPORARY'
           AND h.to_supervisor_id=? AND h.status IN ('ACTIVE','PENDING')
           AND h.effective_date<=? AND h.end_date>=?))) ORDER BY s.id DESC`,
-      [req.user.staff_id,req.user.staff_id,req.user.staff_id,getLocalDate(new Date()),getLocalDate(new Date())],res);
+      [req.user.staff_id,req.user.staff_id,req.user.staff_id,getLocalDate(new Date()),getLocalDate(new Date())]);
     }
-    all(`SELECT ${cols} FROM staff WHERE staff_id=?`,[req.user.staff_id],res);
+    respond(`SELECT ${cols} FROM staff WHERE staff_id=?`,[req.user.staff_id]);
   });
 });
 
@@ -1826,12 +1998,32 @@ app.post('/api/staff',auth,roles('admin','master_admin','field_officer','officer
       if(existing)return res.status(409).json({error:'This Staff ID already exists'});
       bcrypt.hash(password,12,(he,hashed)=>{
       if(he)return res.status(500).json({error:'Password setup failed'});
-      run(`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [role,name,staffId,hashed,x.post||role,Number.isFinite(Number(x.salary))?Number(x.salary):0,location,parent,x.dob||'',x.department||'',x.contact_number||'',x.dp||'',
-         x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||'',0],res,row=>{
-          audit(req.user,'STAFF_CREATED',staffId,`${role} ${name} created`);
-          res.status(201).json({id:row.lastID,message:'Staff created'});
-        });
+      storePhotoFields(x,['dp','photo_front','photo_back','photo_left','photo_right'],{
+        staffId,category:'staff-profile'
+      }).then(stored=>{
+        const photos=stored.values;
+        db.run(`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,dob,department,contact_number,dp,age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [role,name,staffId,hashed,x.post||role,Number.isFinite(Number(x.salary))?Number(x.salary):0,location,parent,x.dob||'',x.department||'',x.contact_number||'',photos.dp||'',
+           x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',photos.photo_front||'',photos.photo_back||'',photos.photo_left||'',photos.photo_right||'',0],function(insertError){
+            if(insertError)return Promise.all(stored.assets.map(({asset})=>removePhoto(asset.value).catch(cleanupError=>
+              console.error('Staff photo cleanup failed:',cleanupError.message))))
+              .finally(()=>res.status(500).json({error:insertError.message}));
+            const staffRowId=this.lastID;
+            Promise.all(stored.assets.map(({field,asset})=>
+              recordStoredPhoto('staff',staffId,field,asset))).then(()=>{
+                audit(req.user,'STAFF_CREATED',staffId,`${role} ${name} created`);
+                res.status(201).json({id:staffRowId,message:'Staff created'});
+              }).catch(metadataError=>db.run('DELETE FROM staff WHERE id=?',[staffRowId],deleteError=>{
+                if(deleteError)console.error(`New staff record ${staffRowId} rollback failed:`,deleteError.message);
+                Promise.all(stored.assets.map(({asset})=>removePhoto(asset.value).catch(cleanupError=>
+                  console.error('Staff photo cleanup failed:',cleanupError.message))))
+                  .finally(()=>res.status(500).json({error:metadataError.message}));
+              }));
+          });
+      }).catch(uploadError=>{
+        console.error(`Staff profile photo upload failed for ${staffId}:`,uploadError.message);
+        res.status(uploadError.status||502).json({error:uploadError.message||'Staff photos could not be uploaded'});
+      });
       });
     });
   };
@@ -1899,20 +2091,27 @@ app.put('/api/staff/:id/profile',auth,roles('admin','master_admin'),(req,res)=>{
     // SECTION: FUNCTION save
     // =====================================================
     function save(){
-      const vals=[x.name||s.name,newRole,x.post||s.post,x.salary??s.salary,x.dob||'',x.department||'',location,parent,x.contact_number||'',x.dp||s.dp||'',
-        x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',
-        x.photo_front||s.photo_front||'',x.photo_back||s.photo_back||'',x.photo_left||s.photo_left||'',x.photo_right||s.photo_right||'',req.params.id];
       let sql='UPDATE staff SET name=?,role=?,post=?,salary=?,dob=?,department=?,location_code=?,parent_id=?,contact_number=?,dp=?,age=?,height=?,weight=?,blood_group=?,qualification=?,physical_level=?,medical_level=?,skills=?,police_verification=?,driving_license=?,training_details=?,work_experience=?,photo_front=?,photo_back=?,photo_left=?,photo_right=?';
-      const params=vals;
       const pwd=String(x.password||'').trim();
       const finishUpdate=(hashedPwd)=>{
-        let finalSql=sql, finalParams=params.slice();
-        if(hashedPwd){finalSql+=',password=?';finalParams.splice(finalParams.length-1,0,hashedPwd);}
-        if(location!==String(s.location_code||'')||newRole!==s.role)finalSql+=',assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL';
-        finalSql+=' WHERE id=?';
-        run(finalSql,finalParams,res,()=>{
+        const photoFields=['dp','photo_front','photo_back','photo_left','photo_right'];
+        persistStaffPhotoFields(s,Object.fromEntries(photoFields.map(field=>[field,x[field]])),photoFields,photos=>{
+          const params=[x.name||s.name,newRole,x.post||s.post,x.salary??s.salary,x.dob||'',x.department||'',
+            location,parent,x.contact_number||'',photos.dp,x.age||null,x.height||null,x.weight||null,
+            x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',x.skills||'',
+            x.police_verification||'',x.driving_license||'',x.training_details||'',x.work_experience||'',
+            photos.photo_front,photos.photo_back,photos.photo_left,photos.photo_right];
+          let finalSql=sql;
+          if(hashedPwd){finalSql+=',password=?';params.push(hashedPwd);}
+          if(location!==String(s.location_code||'')||newRole!==s.role)finalSql+=',assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL';
+          finalSql+=' WHERE id=?';params.push(req.params.id);
+          return {sql:finalSql,params};
+        }).then(()=>{
           audit(req.user,'PROFILE_UPDATED',s.staff_id,`Profile updated for ${s.staff_id}; password ${hashedPwd?'changed':'unchanged'}`);
           res.json({message:'Profile updated successfully'});
+        }).catch(error=>{
+          console.error(`Staff profile photo update failed for ${s.staff_id}:`,error.message);
+          res.status(error.status||500).json({error:error.message||'Profile could not be updated'});
         });
       };
       if(pwd){
@@ -1970,28 +2169,41 @@ app.put('/api/profile/me/password',auth,roles('admin','master_admin'),async(req,
 // Admin profile editing; all roles can update their own DP/contact only.
 app.get('/api/profile/me',auth,(req,res)=>{
   const {password,...safeUser}=req.user;
-  res.json({user:safeUser});
+  signPhotoFields([safeUser],['dp','photo_front','photo_back','photo_left','photo_right'])
+    .then(([user])=>res.json({user}))
+    .catch(photoError=>res.status(500).json({error:photoError.message}));
 });
 app.put('/api/profile/me',auth,(req,res)=>{
   const x=req.body||{};
   const role=req.user.role;
   if(role==='admin'){
-    return         run("UPDATE staff SET name=?,post=?,salary=?,dob=?,department=?,location_code=?,contact_number=?,dp=?,assigned_shift=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_shift END,assigned_duty_hours=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_duty_hours END,assigned_by=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_by END,assigned_at=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_at END WHERE id=?",
-        [x.name||req.user.name,x.post||req.user.post,x.salary||0,x.dob||'',x.department||'',x.location_code||'',x.contact_number||'',x.dp||'',x.location_code||'',x.location_code||'',x.location_code||'',x.location_code||'',req.user.id],res,()=>res.json({message:'Admin profile updated'}));
+    return persistStaffPhotoFields(req.user,{dp:x.dp},['dp'],photos=>({
+      sql:"UPDATE staff SET name=?,post=?,salary=?,dob=?,department=?,location_code=?,contact_number=?,dp=?,assigned_shift=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_shift END,assigned_duty_hours=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_duty_hours END,assigned_by=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_by END,assigned_at=CASE WHEN COALESCE(location_code,'')<>? THEN NULL ELSE assigned_at END WHERE id=?",
+      params:[x.name||req.user.name,x.post||req.user.post,x.salary||0,x.dob||'',x.department||'',
+        x.location_code||'',x.contact_number||'',photos.dp,x.location_code||'',x.location_code||'',
+        x.location_code||'',x.location_code||'',req.user.id]
+    })).then(()=>res.json({message:'Admin profile updated'})).catch(error=>{
+      console.error(`Admin profile photo update failed for ${req.user.staff_id}:`,error.message);
+      res.status(error.status||500).json({error:error.message||'Profile could not be updated'});
+    });
   }
-  const vals=[
-    x.name||req.user.name,x.dob||'',x.contact_number||'',x.dp||'',
-    x.age||null,x.height||null,x.weight||null,x.blood_group||'',x.qualification||'',
-    x.physical_level||'',x.medical_level||'',x.skills||'',x.police_verification||'No',
-    x.driving_license||'No',x.training_details||'',x.work_experience||'',
-    x.photo_front||'',x.photo_back||'',x.photo_left||'',x.photo_right||''
-  ];
-  run(`UPDATE staff SET name=?,dob=?,contact_number=?,dp=?,age=?,height=?,weight=?,blood_group=?,qualification=?,
+  const photoFields=['dp','photo_front','photo_back','photo_left','photo_right'];
+  persistStaffPhotoFields(req.user,Object.fromEntries(photoFields.map(field=>[field,x[field]])),photoFields,photos=>({
+    sql:`UPDATE staff SET name=?,dob=?,contact_number=?,dp=?,age=?,height=?,weight=?,blood_group=?,qualification=?,
        physical_level=?,medical_level=?,skills=?,police_verification=?,driving_license=?,training_details=?,work_experience=?,
        photo_front=?,photo_back=?,photo_left=?,photo_right=? WHERE id=?`,
-      [...vals,req.user.id],res,()=>{
+    params:[
+      x.name||req.user.name,x.dob||'',x.contact_number||'',photos.dp,x.age||null,x.height||null,
+      x.weight||null,x.blood_group||'',x.qualification||'',x.physical_level||'',x.medical_level||'',
+      x.skills||'',x.police_verification||'No',x.driving_license||'No',x.training_details||'',
+      x.work_experience||'',photos.photo_front,photos.photo_back,photos.photo_left,photos.photo_right,req.user.id
+    ]
+  })).then(()=>{
         audit(req.user,'PROFILE_SELF_UPDATED',req.user.staff_id,'Complete profile submitted');
         res.json({message:'Complete profile submitted to Admin'});
+      }).catch(error=>{
+        console.error(`Profile photo update failed for ${req.user.staff_id}:`,error.message);
+        res.status(error.status||500).json({error:error.message||'Profile could not be updated'});
       });
 });
 
@@ -2201,11 +2413,27 @@ app.post('/api/reliever-checkin',auth,roles('admin','master_admin'),(req,res)=>{
       if(existing)return res.status(409).json({error:'Reliever already has attendance today'});
       db.run("UPDATE staff SET location_code=? WHERE id=? AND role!='guard'",[location,s.id],(ue)=>{
         if(ue)return res.status(500).json({error:ue.message});
-        run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,date,x.photo||'',location,location,shift,time,iso,scheduledCheckoutAt,'Present - Reliever Check-In'],res,row=>{
-            audit(req.user,'RELIEVER_CHECKIN',s.staff_id,`${shift}; location=${location}`);
-            res.status(201).json({id:row.lastID,message:'Reliever check-in saved'});
-          });
+        uploadPhoto(String(x.photo||''),{staffId:s.staff_id,category:'attendance-check-in',recordId:date}).then(photoAsset=>{
+          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            [s.staff_id,s.name,date,photoAsset.value,location,location,shift,time,iso,scheduledCheckoutAt,'Present - Reliever Check-In'],function(insertError){
+              if(insertError)return removePhoto(photoAsset.value).catch(cleanupError=>
+                console.error('Reliever check-in photo cleanup failed:',cleanupError.message))
+                .finally(()=>res.status(500).json({error:insertError.message}));
+              const attendanceId=this.lastID;
+              recordStoredPhoto('attendance',attendanceId,'photo',photoAsset).then(()=>{
+                audit(req.user,'RELIEVER_CHECKIN',s.staff_id,`${shift}; location=${location}`);
+                res.status(201).json({id:attendanceId,message:'Reliever check-in saved'});
+              }).catch(metadataError=>db.run('DELETE FROM attendance WHERE id=?',[attendanceId],deleteError=>{
+                if(deleteError)console.error(`Reliever attendance ${attendanceId} rollback failed:`,deleteError.message);
+                removePhoto(photoAsset.value).catch(cleanupError=>
+                  console.error('Reliever check-in photo cleanup failed:',cleanupError.message))
+                  .finally(()=>res.status(500).json({error:metadataError.message}));
+              }));
+            });
+        }).catch(uploadError=>{
+          console.error(`Reliever check-in photo upload failed for staff ${s.staff_id}:`,uploadError.message);
+          res.status(uploadError.status||502).json({error:uploadError.message||'Reliever check-in photo could not be uploaded'});
+        });
       });
     });
   });
@@ -2227,21 +2455,31 @@ app.get('/api/team-attendance',auth,roles('field_officer','officer','supervisor'
           AND h.assignment_type='PERMANENT' AND h.effective_date<=a.date ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
         (SELECT h.from_supervisor_id FROM guard_assignment_history h WHERE h.guard_id=a.staff_id
           AND h.assignment_type='PERMANENT' ORDER BY h.effective_date,h.id LIMIT 1),s.parent_id)=?`;
-      return all(`SELECT a.*,s.role,${locationForAttendance} AS staff_location_code,
+      return db.all(`SELECT a.*,s.role,${locationForAttendance} AS staff_location_code,
         s.parent_id,s.reliever_parent_id FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
         WHERE s.role='guard' AND (${responsibility} OR EXISTS(
           SELECT 1 FROM guard_assignment_history t WHERE t.guard_id=a.staff_id
           AND t.assignment_type='TEMPORARY' AND t.to_supervisor_id=?
           AND t.effective_date<=a.date AND t.end_date>=a.date))
-        ORDER BY a.date DESC,a.id DESC`,[parent,parent],res);
+        ORDER BY a.date DESC,a.id DESC`,[parent,parent],(queryError,rows)=>{
+          if(queryError)return res.status(500).json({error:queryError.message});
+          signPhotoFields(rows||[],['photo','check_out_photo'])
+            .then(signedRows=>res.json(signedRows))
+            .catch(photoError=>res.status(500).json({error:photoError.message}));
+        });
     }
     const condition=req.user.role==='officer'
       ? `((s.role='supervisor' AND (s.parent_id=? OR s.reliever_parent_id=?)) OR (s.role='guard' AND (s.parent_id IN (SELECT staff_id FROM staff WHERE parent_id=?) OR s.reliever_parent_id IN (SELECT staff_id FROM staff WHERE parent_id=?))))`
       : `(s.location_code IN (SELECT location_code FROM location_assignments WHERE staff_id=?)) AND s.role IN ('officer','supervisor','guard')`;
     const params=req.user.role==='officer'?[parent,parent,parent,parent]:[parent];
-    all(`SELECT a.*,s.role,${locationForAttendance} AS staff_location_code,s.parent_id,s.reliever_parent_id
+    db.all(`SELECT a.*,s.role,${locationForAttendance} AS staff_location_code,s.parent_id,s.reliever_parent_id
       FROM attendance a JOIN staff s ON s.staff_id=a.staff_id WHERE ${condition}
-      ORDER BY a.date DESC,a.id DESC`,params,res);
+      ORDER BY a.date DESC,a.id DESC`,params,(queryError,rows)=>{
+        if(queryError)return res.status(500).json({error:queryError.message});
+        signPhotoFields(rows||[],['photo','check_out_photo'])
+          .then(signedRows=>res.json(signedRows))
+          .catch(photoError=>res.status(500).json({error:photoError.message}));
+      });
   });
 });
 
@@ -2510,6 +2748,10 @@ app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
   const photo=String(req.body?.photo||'');
   const location=String(req.body?.location||'').trim();
   const status=String(req.body?.status||'All OK').trim();
+  const uploadId=String(req.body?.upload_id||'').trim();
+  if(uploadId&&!/^[a-zA-Z0-9_-]{8,100}$/.test(uploadId)){
+    return res.status(400).json({error:'Invalid Point Update upload identifier'});
+  }
   const photoBuffer=profileImageBuffer(photo);
   if(!photoBuffer||photoBuffer.length>8*1024*1024){
     return res.status(400).json({error:'A valid captured photo is required (maximum 8 MB)'});
@@ -2529,6 +2771,20 @@ app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
     if(!isNightDutyShift(attendance.shift)){
       return res.status(409).json({error:'Hourly Point Updates are available during Night Shift only'});
     }
+    if(uploadId){
+      return get(`SELECT id,attendance_id,captured_at,due_at FROM point_updates
+        WHERE staff_id=? AND attendance_id=? AND upload_id=? LIMIT 1`,
+      [req.user.staff_id,attendance.id,uploadId],(duplicateError,existing)=>{
+        if(duplicateError)return res.status(500).json({error:duplicateError.message});
+        if(existing)return res.status(200).json({
+          id:existing.id,attendance_id:existing.attendance_id,captured_at:existing.captured_at,
+          due_at:existing.due_at,message:'Point Update photo was already saved'
+        });
+        savePointUpdatePhoto();
+      });
+    }
+    savePointUpdatePhoto();
+    function savePointUpdatePhoto(){
     const now=new Date();
     const shiftEnd=getAttendanceCheckoutDeadline(attendance);
     if(shiftEnd&&shiftEnd<=now)return res.status(409).json({error:'The assigned Night Shift has ended'});
@@ -2536,41 +2792,64 @@ app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
       if(settingError)return res.status(500).json({error:settingError.message});
       if(!enabled)return res.status(409).json({error:'Point Updates are disabled for this location and shift'});
       const capturedAt=now.toISOString();
+      uploadPhoto(photo,{staffId:req.user.staff_id,category:'point-update',recordId:attendance.id}).then(photoAsset=>{
       db.run('BEGIN IMMEDIATE',beginError=>{
-        if(beginError)return res.status(500).json({error:beginError.message});
+        if(beginError)return removePhoto(photoAsset.value).catch(cleanupError=>
+          console.error('Point Update photo cleanup failed:',cleanupError.message))
+          .finally(()=>res.status(500).json({error:beginError.message}));
         get(`SELECT id,check_out,shift FROM attendance WHERE id=? AND staff_id=?`,
           [attendance.id,req.user.staff_id],(lockedError,lockedAttendance)=>{
-            if(lockedError)return db.run('ROLLBACK',()=>res.status(500).json({error:lockedError.message}));
+            if(lockedError)return db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+              console.error('Point Update photo cleanup failed:',cleanupError.message))
+              .finally(()=>res.status(500).json({error:lockedError.message})));
             if(!lockedAttendance||lockedAttendance.check_out||!isNightDutyShift(lockedAttendance.shift)){
-              return db.run('ROLLBACK',()=>res.status(409).json({error:'Night Shift attendance ended before the photo could be saved'}));
+              return db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+                console.error('Point Update photo cleanup failed:',cleanupError.message))
+                .finally(()=>res.status(409).json({error:'Night Shift attendance ended before the photo could be saved'})));
             }
             db.run(`INSERT INTO point_updates
-              (staff_id,name,role,location_code,location,photo,shift,captured_at,date,due_at,status,attendance_id)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+              (staff_id,name,role,location_code,location,photo,shift,captured_at,date,due_at,status,attendance_id,upload_id)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             [req.user.staff_id,attendance.name,attendance.role,attendance.location_code||'',
-              location,photo,attendance.shift,capturedAt,getLocalDate(now),
-              new Date(now.getTime()+60*60000).toISOString(),status,attendance.id],function(insertError){
-              if(insertError)return db.run('ROLLBACK',()=>res.status(500).json({error:insertError.message}));
+              location,photoAsset.value,attendance.shift,capturedAt,getLocalDate(now),
+              new Date(now.getTime()+60*60000).toISOString(),status,attendance.id,uploadId||null],function(insertError){
+              if(insertError)return db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+                console.error('Point Update photo cleanup failed:',cleanupError.message))
+                .finally(()=>res.status(500).json({error:insertError.message})));
               const updateId=this.lastID;
-              db.run(`UPDATE point_update_alerts SET status='COMPLETED',completed_at=?,last_update_at=?,updated_at=?
-                WHERE staff_id=? AND attendance_id=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
-              [capturedAt,capturedAt,capturedAt,req.user.staff_id,attendance.id],alertError=>{
-                if(alertError)return db.run('ROLLBACK',()=>res.status(500).json({error:alertError.message}));
-                db.run('COMMIT',commitError=>{
-                  if(commitError)return res.status(500).json({error:commitError.message});
-                  audit(req.user,'POINT_UPDATE_SUBMITTED',String(updateId),
-                    `${attendance.location_code||''}; ${attendance.shift}; attendance=${attendance.id}`);
-                  res.status(201).json({
-                    id:updateId,attendance_id:attendance.id,captured_at:capturedAt,
-                    due_at:new Date(now.getTime()+60*60000).toISOString(),
-                    message:'Point Update photo submitted'
+              recordStoredPhoto('point_update',updateId,'photo',photoAsset).then(()=>{
+                db.run(`UPDATE point_update_alerts SET status='COMPLETED',completed_at=?,last_update_at=?,updated_at=?
+                  WHERE staff_id=? AND attendance_id=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
+                [capturedAt,capturedAt,capturedAt,req.user.staff_id,attendance.id],alertError=>{
+                  if(alertError)return db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+                    console.error('Point Update photo cleanup failed:',cleanupError.message))
+                    .finally(()=>res.status(500).json({error:alertError.message})));
+                  db.run('COMMIT',commitError=>{
+                    if(commitError)return db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+                      console.error('Point Update photo cleanup failed:',cleanupError.message))
+                      .finally(()=>res.status(500).json({error:commitError.message})));
+                    dismissPointUpdateAlertsForAttendance(req.user.staff_id,attendance.id);
+                    audit(req.user,'POINT_UPDATE_SUBMITTED',String(updateId),
+                      `${attendance.location_code||''}; ${attendance.shift}; attendance=${attendance.id}`);
+                    res.status(201).json({
+                      id:updateId,attendance_id:attendance.id,captured_at:capturedAt,
+                      due_at:new Date(now.getTime()+60*60000).toISOString(),
+                      message:'Point Update photo submitted'
+                    });
                   });
                 });
+              }).catch(metadataError=>db.run('ROLLBACK',()=>removePhoto(photoAsset.value).catch(cleanupError=>
+                console.error('Point Update photo cleanup failed:',cleanupError.message))
+                .finally(()=>res.status(500).json({error:metadataError.message}))));
               });
-            });
           });
       });
+      }).catch(uploadError=>{
+        console.error(`Point Update photo upload failed for staff ${req.user.staff_id}:`,uploadError.message);
+        res.status(uploadError.status||502).json({error:uploadError.message||'Point Update photo could not be uploaded'});
+      });
     });
+    }
   });
 });
 app.get('/api/point-updates',auth,roles('admin','master_admin'),(req,res)=>{
@@ -2653,7 +2932,8 @@ app.get('/api/point-updates/history',auth,roles('guard','supervisor','admin','ma
     ORDER BY event_at DESC,id DESC LIMIT 1000`;
   db.all(sql,[...submissionParams,...alertParams],(error,rows)=>{
     if(error)return res.status(500).json({error:error.message});
-    res.json({history:rows||[]});
+    signPhotoFields(rows||[],['photo']).then(history=>res.json({history}))
+      .catch(signError=>res.status(500).json({error:signError.message}));
   });
 });
 
@@ -3390,7 +3670,9 @@ app.get('/api/staff/:id/profile-view',auth,roles('admin','master_admin'),(req,re
       age,height,weight,blood_group,qualification,physical_level,medical_level,skills,police_verification,driving_license,
       training_details,work_experience,photo_front,photo_back,photo_left,photo_right,is_reliever FROM staff WHERE id=?`,[req.params.id],(e,row)=>{
     if(e)return res.status(500).json({error:e.message}); if(!row)return res.status(404).json({error:'Profile not found'});
-    res.json(row);
+    signPhotoFields([row],['dp','photo_front','photo_back','photo_left','photo_right'])
+      .then(([profile])=>res.json(profile))
+      .catch(photoError=>res.status(500).json({error:photoError.message}));
   });
 });
 
@@ -3557,7 +3839,12 @@ app.get('/api/attendance',auth,(req,res)=>{
     : `SELECT a.*,s.role,${actualLocation} AS staff_location_code FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.staff_id=? ORDER BY a.id DESC`;
   applyDueGuardAssignments(error=>{
     if(error)return res.status(500).json({error:error.message});
-    all(sql,isAdmin?[]:[req.user.staff_id],res);
+    db.all(sql,isAdmin?[]:[req.user.staff_id],(queryError,rows)=>{
+      if(queryError)return res.status(500).json({error:queryError.message});
+      signPhotoFields(rows||[],['photo','check_out_photo'])
+        .then(signedRows=>res.json(signedRows))
+        .catch(photoError=>res.status(500).json({error:photoError.message}));
+    });
   });
 });
 app.post('/api/attendance',auth,(req,res)=>{
@@ -3632,15 +3919,31 @@ app.post('/api/attendance',auth,(req,res)=>{
       get('SELECT id FROM attendance WHERE staff_id=? AND date=? AND shift=? ORDER BY id DESC LIMIT 1',[targetId,attendanceDate,shift],(de,existing)=>{
         if(de)return res.status(500).json({error:de.message});
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
-        run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-          [s.staff_id,s.name,attendanceDate,x.photo||'',x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],res,row=>{
-            audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
-            res.status(201).json({
-              id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,
-              duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,
-              message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`
+        uploadPhoto(x.photo,{staffId:s.staff_id,category:'attendance-check-in',recordId:attendanceDate}).then(photoAsset=>{
+          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            [s.staff_id,s.name,attendanceDate,photoAsset.value,x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],function(insertError){
+              if(insertError)return removePhoto(photoAsset.value).catch(cleanupError=>
+                console.error('Check-in photo cleanup failed:',cleanupError.message))
+                .finally(()=>res.status(500).json({error:insertError.message}));
+              const attendanceId=this.lastID;
+              recordStoredPhoto('attendance',attendanceId,'photo',photoAsset).then(()=>{
+                audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
+                res.status(201).json({
+                  id:attendanceId,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,
+                  duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,
+                  message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`
+                });
+              }).catch(metadataError=>db.run('DELETE FROM attendance WHERE id=?',[attendanceId],deleteError=>{
+                if(deleteError)console.error(`Attendance ${attendanceId} rollback failed:`,deleteError.message);
+                removePhoto(photoAsset.value).catch(cleanupError=>
+                  console.error('Check-in photo cleanup failed:',cleanupError.message))
+                  .finally(()=>res.status(500).json({error:metadataError.message}));
+              }));
             });
-          });
+        }).catch(uploadError=>{
+          console.error(`Check-in photo upload failed for staff ${s.staff_id}:`,uploadError.message);
+          res.status(uploadError.status||502).json({error:uploadError.message||'Check-in photo could not be uploaded'});
+        });
       });
     });
       });
@@ -3653,6 +3956,10 @@ app.post('/api/attendance',auth,(req,res)=>{
 app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
   const selfAttendanceRoles=['field_officer','officer','supervisor','guard'];
   if(!selfAttendanceRoles.includes(req.user.role)) return res.status(403).json({error:'Self check-out is not available for Admin or Master Admin accounts'});
+  const checkoutPhoto=String(req.body?.photo||'');
+  if(checkoutPhoto&&(!profileImageBuffer(checkoutPhoto)||profileImageBuffer(checkoutPhoto).length>8*1024*1024)){
+    return res.status(400).json({error:'Check-out photo must be JPG, JPEG, PNG or WEBP and no larger than 8 MB'});
+  }
   const lookup=(cb)=>{ if(req.params.id==='current') return get('SELECT a.*,s.role FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1',[req.user.staff_id],cb); get('SELECT a.*,s.role FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.id=?',[req.params.id],cb); };
   lookup((err,row)=>{
     if(err)return res.status(500).json({error:err.message}); if(!row)return res.status(404).json({error:'Attendance record not found'});
@@ -3664,9 +3971,18 @@ app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
     const checkoutAt=autoCheckout?deadline:now;
     const details=getAttendanceCheckoutDetails(row,checkoutAt);
     if(!details)return res.status(409).json({error:'Invalid check-in time'});
-    run('UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=? WHERE id=? AND check_out IS NULL',
-      [details.time,details.hours,details.status,row.id],res,result=>{
-        if(!result.changes)return res.status(409).json({error:'Already checked out'});
+    const saveCheckout=(photoAsset=null)=>{
+    db.run('UPDATE attendance SET check_out=?,hours_worked=?,attendance_status=?,check_out_photo=COALESCE(?,check_out_photo) WHERE id=? AND check_out IS NULL',
+      [details.time,details.hours,details.status,photoAsset?.value||null,row.id],function(updateError){
+        if(updateError)return photoAsset
+          ?removePhoto(photoAsset.value).catch(cleanupError=>console.error('Check-out photo cleanup failed:',cleanupError.message))
+            .finally(()=>res.status(500).json({error:updateError.message}))
+          :res.status(500).json({error:updateError.message});
+        if(!this.changes)return photoAsset
+          ?removePhoto(photoAsset.value).catch(cleanupError=>console.error('Check-out photo cleanup failed:',cleanupError.message))
+            .finally(()=>res.status(409).json({error:'Already checked out'}))
+          :res.status(409).json({error:'Already checked out'});
+        const finalizeCheckout=()=>{
         db.run(`UPDATE night_duty_photo_reminders SET status='STOPPED',updated_at=?
           WHERE attendance_id=? AND status IN ('PENDING','TRIGGERED')`,
         [now.toISOString(),row.id],stopError=>{
@@ -3674,6 +3990,23 @@ app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
         });
         audit(req.user,autoCheckout?'ATTENDANCE_AUTO_CHECKOUT':'ATTENDANCE_CHECKOUT',row.staff_id,`${details.hours} hours; duty=${details.dutyHours}; ${details.status}`);
         res.json({message:autoCheckout?'Automatic check-out time applied':'Check-out saved',hours_worked:details.hours,duty_hours:details.dutyHours,attendance_status:details.status,half_day:details.halfDay,auto_checkout:autoCheckout});
+        };
+        if(!photoAsset?.uploaded)return finalizeCheckout();
+        recordStoredPhoto('attendance',row.id,'check_out_photo',photoAsset).then(finalizeCheckout).catch(metadataError=>{
+          db.run(`UPDATE attendance SET check_out=NULL,hours_worked=?,attendance_status=?,
+            check_out_photo=NULL WHERE id=?`,[row.hours_worked||0,row.attendance_status||'Present',row.id],rollbackError=>{
+            if(rollbackError)console.error(`Check-out ${row.id} rollback failed:`,rollbackError.message);
+            removePhoto(photoAsset.value).catch(cleanupError=>console.error('Check-out photo cleanup failed:',cleanupError.message))
+              .finally(()=>res.status(500).json({error:metadataError.message}));
+          });
+        });
+      });
+    };
+    if(!checkoutPhoto)return saveCheckout();
+    uploadPhoto(checkoutPhoto,{staffId:row.staff_id,category:'attendance-check-out',recordId:row.id})
+      .then(saveCheckout).catch(uploadError=>{
+        console.error(`Check-out photo upload failed for staff ${row.staff_id}:`,uploadError.message);
+        res.status(uploadError.status||502).json({error:uploadError.message||'Check-out photo could not be uploaded'});
       });
   });
 });
@@ -3852,14 +4185,45 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
 });
 
 // FINES - Admin and Field Officer can issue fines to Guard or Supervisor. Others can view.
-app.get('/api/fines',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM fines ORDER BY id DESC' : 'SELECT * FROM fines WHERE guard_id=? ORDER BY id DESC'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id],res); });
+app.get('/api/fines',auth,(req,res)=>{
+  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  const sql=isAdmin?'SELECT * FROM fines ORDER BY id DESC':'SELECT * FROM fines WHERE guard_id=? ORDER BY id DESC';
+  db.all(sql,isAdmin?[]:[req.user.staff_id],(error,rows)=>{
+    if(error)return res.status(500).json({error:error.message});
+    signPhotoFields(rows||[],['photo']).then(signedRows=>res.json(signedRows))
+      .catch(photoError=>res.status(500).json({error:photoError.message}));
+  });
+});
 app.post('/api/fines',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   const x=req.body||{}; if(!x.target_id||!x.reason||Number(x.amount)<=0)return res.status(400).json({error:'Target ID, reason and positive fine amount are required'});
-  get('SELECT role FROM staff WHERE staff_id=?',[x.target_id],(err,s)=>{if(err)return res.status(500).json({error:err.message}); if(!s)return res.status(404).json({error:'Target staff not found'}); if(!['supervisor','guard'].includes(s.role))return res.status(403).json({error:'Fine can only be issued to Guard or Supervisor'}); run('INSERT INTO fines(guard_id,reason,amount,issued_by,created_at,photo) VALUES(?,?,?,?,?,?)',[x.target_id,x.reason,Number(x.amount),req.user.staff_id,new Date().toISOString(),String(x.photo||'')],res,row=>{
-    db.run(`INSERT INTO notifications(staff_id,title,message,type) VALUES(?,?,?,'fine')`,[x.target_id,'Fine Notification',`Fine of ₹${Number(x.amount)} issued for: ${x.reason}`]);
-    audit(req.user,'FINE_ISSUED',x.target_id,`₹${Number(x.amount)} - ${x.reason}`);
-    res.status(201).json({id:row.lastID,message:'Fine added and notification sent'});
-  });});
+  get('SELECT role FROM staff WHERE staff_id=?',[x.target_id],(err,s)=>{
+    if(err)return res.status(500).json({error:err.message});
+    if(!s)return res.status(404).json({error:'Target staff not found'});
+    if(!['supervisor','guard'].includes(s.role))return res.status(403).json({error:'Fine can only be issued to Guard or Supervisor'});
+    uploadPhoto(String(x.photo||''),{staffId:x.target_id,category:'fine'}).then(photoAsset=>{
+      db.run('INSERT INTO fines(guard_id,reason,amount,issued_by,created_at,photo) VALUES(?,?,?,?,?,?)',
+        [x.target_id,x.reason,Number(x.amount),req.user.staff_id,new Date().toISOString(),photoAsset.value],function(insertError){
+          if(insertError)return removePhoto(photoAsset.value).catch(cleanupError=>
+            console.error('Fine photo cleanup failed:',cleanupError.message))
+            .finally(()=>res.status(500).json({error:insertError.message}));
+          const fineId=this.lastID;
+          recordStoredPhoto('fine',fineId,'photo',photoAsset).then(()=>{
+            db.run(`INSERT INTO notifications(staff_id,title,message,type) VALUES(?,?,?,'fine')`,
+              [x.target_id,'Fine Notification',`Fine of ₹${Number(x.amount)} issued for: ${x.reason}`]);
+            audit(req.user,'FINE_ISSUED',x.target_id,`₹${Number(x.amount)} - ${x.reason}`);
+            res.status(201).json({id:fineId,message:'Fine added and notification sent'});
+          }).catch(metadataError=>db.run('DELETE FROM fines WHERE id=?',[fineId],deleteError=>{
+            if(deleteError)console.error(`Fine ${fineId} rollback failed:`,deleteError.message);
+            removePhoto(photoAsset.value).catch(cleanupError=>
+              console.error('Fine photo cleanup failed:',cleanupError.message))
+              .finally(()=>res.status(500).json({error:metadataError.message}));
+          }));
+        });
+    }).catch(uploadError=>{
+      console.error(`Fine photo upload failed for staff ${x.target_id}:`,uploadError.message);
+      res.status(uploadError.status||502).json({error:uploadError.message||'Fine photo could not be uploaded'});
+    });
+  });
 });
 
 app.get('/api/notifications',auth,(req,res)=>all('SELECT * FROM notifications WHERE staff_id=? ORDER BY id DESC LIMIT 100',[req.user.staff_id],res));
@@ -4548,7 +4912,10 @@ app.post('/api/login',(req,res)=>{
     if(user.status==='suspended'&&user.suspended_until&&new Date(user.suspended_until)>new Date())return res.status(403).json({error:`Account suspended until ${new Date(user.suspended_until).toLocaleString()}`});
     const redirect={master_admin:'admin.html',admin:'admin.html',field_officer:'field-officer.html',officer:'officer.html',supervisor:'supervisor.html',guard:'guard.html'}[user.role];
     audit({staff_id:user.staff_id,role:user.role},'LOGIN_SUCCESS',user.staff_id,'Successful login');
-    res.json({message:'Login successful',redirect,user,token:signAuthToken(user)});
+    const token=signAuthToken(user);
+    signPhotoFields([user],['dp','photo_front','photo_back','photo_left','photo_right'])
+      .then(([signedUser])=>res.json({message:'Login successful',redirect,user:signedUser,token}))
+      .catch(photoError=>res.status(500).json({error:photoError.message}));
   });
 });
 
@@ -5032,12 +5399,16 @@ function ensurePointMonitoringSchema(done){
         if(columnError)return done(columnError);
         const hasDueAt=(columns||[]).some(column=>column.name==='due_at');
         const hasSubmissionDate=(columns||[]).some(column=>column.name==='date');
+        const hasUploadId=(columns||[]).some(column=>column.name==='upload_id');
         const createIndexes=()=>{
           db.run(`UPDATE point_updates SET date=substr(captured_at,1,10)
             WHERE date IS NULL OR date=''`,backfillError=>{
           if(backfillError)return done(backfillError);
           db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_point_updates_due_key ON point_updates(staff_id,attendance_id,due_at)',indexError=>{
             if(indexError)return done(indexError);
+            db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_point_updates_upload_id
+              ON point_updates(staff_id,attendance_id,upload_id) WHERE upload_id IS NOT NULL`,uploadIndexError=>{
+            if(uploadIndexError)return done(uploadIndexError);
             db.run('CREATE INDEX IF NOT EXISTS idx_point_alert_status ON point_update_alerts(status,missed_at)',alertIndexError=>{
               if(alertIndexError)return done(alertIndexError);
               db.run(`INSERT OR IGNORE INTO point_monitoring_settings
@@ -5065,11 +5436,17 @@ function ensurePointMonitoringSchema(done){
             });
           });
           });
+          });
+        };
+        const ensureUploadId=()=>{
+          if(hasUploadId)return createIndexes();
+          db.run('ALTER TABLE point_updates ADD COLUMN upload_id TEXT',uploadAlterError=>
+            uploadAlterError?done(uploadAlterError):createIndexes());
         };
         const ensureSubmissionDate=()=>{
-          if(hasSubmissionDate)return createIndexes();
+          if(hasSubmissionDate)return ensureUploadId();
           db.run('ALTER TABLE point_updates ADD COLUMN date TEXT',dateAlterError=>
-            dateAlterError?done(dateAlterError):createIndexes());
+            dateAlterError?done(dateAlterError):ensureUploadId());
         };
         if(hasDueAt)return ensureSubmissionDate();
         db.run('ALTER TABLE point_updates ADD COLUMN due_at TEXT',alterError=>{

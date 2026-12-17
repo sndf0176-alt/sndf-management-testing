@@ -543,9 +543,9 @@ function renderAttendance(rows){
  // Detailed saved attendance records, including submitted live photo.
  if(detail){
    detail.innerHTML=filtered.map(a=>{
-     const photo=a.photo||'';
-     const photoCell=photo
-       ? `<img class="attendance-photo-thumb" src="${escape(photo)}" alt="Live attendance photo" title="Open live attendance photo" onclick="openAttendancePhoto('${escape(photo)}')">`
+     const photos=[['Check-in',a.photo],['Check-out',a.check_out_photo]].filter(([,src])=>src);
+     const photoCell=photos.length
+       ? photos.map(([label,src])=>`<img class="attendance-photo-thumb" src="${escape(src)}" alt="${label} attendance photo" title="Open ${label.toLowerCase()} photo" onclick="openAttendancePhoto('${escape(src)}')">`).join(' ')
        : '<span class="photo-missing">No photo</span>';
      return `<tr>
        <td>${photoCell}</td>
@@ -602,8 +602,10 @@ function renderDaily(rows){
  const duty=$('#dailyDutyHours')?.value||'all'; const shift=$('#dailyShift')?.value||'all'; const idSearch=($('#dailyIdSearch')?.value||'').trim().toLowerCase();
  const list=rows.filter(x=>x.date===d).filter(x=>(!idSearch||String(x.staff_id||'').toLowerCase().includes(idSearch))).filter(x=>(!loc||String(x.staff_location_code||x.location_code||'').toLowerCase()===loc||String(x.location||'').toLowerCase().includes(loc))&&(duty==='all'||String(x.duty_hours)===duty)&&(shift==='all'||x.shift===shift));
  b.innerHTML=list.map(x=>{
-  const photo=x.photo||'';
-  const photoCell=photo ? `<img class="attendance-photo-thumb" src="${escape(photo)}" alt="Live attendance photo" title="Open live attendance photo" onclick="openAttendancePhoto('${escape(photo)}')">` : '<span class="photo-missing">No photo</span>';
+  const photos=[['Check-in',x.photo],['Check-out',x.check_out_photo]].filter(([,src])=>src);
+  const photoCell=photos.length
+    ?photos.map(([label,src])=>`<img class="attendance-photo-thumb" src="${escape(src)}" alt="${label} attendance photo" title="Open ${label.toLowerCase()} photo" onclick="openAttendancePhoto('${escape(src)}')">`).join(' ')
+    :'<span class="photo-missing">No photo</span>';
   return `<tr><td>${photoCell}</td><td>${label(x.role)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.name)}</td><td>${escape(x.staff_location_code||x.location_code||'—')}</td><td>${escape(x.shift||'')}</td><td>${escape((Number(x.duty_hours)===8?8:12)+' Hours')}</td><td>${escape(x.check_in||'')}</td><td>${escape(x.check_out||'')}</td><td>${x.hours_worked||0}</td><td>${escape(x.attendance_status||'')}</td></tr>`;
  }).join('')||'<tr><td colspan="11">No attendance for selected date/location.</td></tr>';
 }
@@ -1171,11 +1173,12 @@ $('#checkIn')?.addEventListener('click',async()=>{
   try{
     const location=gpsCoords?`${gpsCoords.lat.toFixed(6)}, ${gpsCoords.lng.toFixed(6)} (±${Math.round(gpsCoords.accuracy)}m)`:'GPS unavailable';
     const d=await api('/attendance',{method:'POST',body:JSON.stringify({staff_id:user.staff_id,name:user.name,photo,location,shift:currentShift()})});
-    openAttendanceId=d.id; msg('Check In saved ✓'); refresh();
+    openAttendanceId=d.id;photo='';$('#captured')?.removeAttribute('src');msg('Check In saved ✓ Take a fresh photo before Check Out.');refresh();
   }catch(e){msg(e.message,'error')}
 });
 $('#checkOut')?.addEventListener('click',async()=>{
-  try{const d=await api('/attendance/current/checkout',{method:'PUT'});openAttendanceId=null;msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
+  if(!photo)return msg('Take a fresh photo before Check Out.','error');
+  try{const d=await api('/attendance/current/checkout',{method:'PUT',body:JSON.stringify({photo})});openAttendanceId=null;photo='';$('#captured')?.removeAttribute('src');msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
   catch(e){msg(e.message,'error')}
 });
 
@@ -1714,7 +1717,12 @@ $('#teamAttendanceMonth')?.addEventListener('change',loadTeamAttendance);
 // =====================================================
 // HOURLY POINT UPDATE UI
 // =====================================================
-let pointPhoto='', pointGPS='';
+let pointPhoto='', pointGPS='', pointPhotoUploadId='';
+function createPointPhotoUploadId(){
+  return globalThis.crypto?.randomUUID
+    ?globalThis.crypto.randomUUID()
+    :`point-${Date.now()}-${Math.random().toString(36).slice(2,12)}`;
+}
 // =====================================================
 // SECTION: FUNCTION getPointGPS
 // =====================================================
@@ -1749,7 +1757,7 @@ async function openPointCamera(){
 // =====================================================
 // SECTION: FUNCTION capturePointPhoto
 // =====================================================
-function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoWidth)return alert('Open the camera first and wait for the live preview.');pointPhoto=captureHorizontalFrame(v,1280,.84);if(!pointPhoto)return alert('Camera photo could not be captured. Reopen the camera and try again.');cameraManager.release();const img=$('#pointCaptured');if(img)img.src=pointPhoto;updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true}).catch(error=>console.error('Camera permission status could not be saved:',error.message));return pointPhoto;}
+function capturePointPhoto(){const v=$('#pointCamera');if(!v)return;if(!v.videoWidth)return alert('Open the camera first and wait for the live preview.');pointPhoto=captureHorizontalFrame(v,1280,.84);if(!pointPhoto)return alert('Camera photo could not be captured. Reopen the camera and try again.');pointPhotoUploadId=createPointPhotoUploadId();cameraManager.release();const img=$('#pointCaptured');if(img)img.src=pointPhoto;updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true}).catch(error=>console.error('Camera permission status could not be saved:',error.message));return pointPhoto;}
 
 async function captureLivePointPhoto(){
   const video=await openPointCamera();
@@ -1759,6 +1767,7 @@ async function captureLivePointPhoto(){
   if(!captured)throw Error('Camera photo could not be captured.');
   cameraManager.release();
   pointPhoto=captured;
+  pointPhotoUploadId=createPointPhotoUploadId();
   const preview=$('#pointCaptured');
   if(preview)preview.src=pointPhoto;
   await updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true});
@@ -1780,12 +1789,14 @@ async function submitPointUpdate(){
       method:'POST',
       body:JSON.stringify({
         photo:pointPhoto,
+        upload_id:pointPhotoUploadId,
         location:gps,
         status:$('#pointUpdateStatusInput')?.value.trim()||'All OK'
       })
     });
     if(!result.id||!result.captured_at)throw Error('The server did not confirm the Point Update upload.');
     pointPhoto='';
+    pointPhotoUploadId='';
     cameraManager.release();
     $('#pointCaptured')?.removeAttribute('src');
     stopPointAlarm();

@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const net=require('node:net');
+const http=require('node:http');
 const sqlite3=require('sqlite3').verbose();
 const bcrypt=require('bcryptjs');
 
@@ -15,6 +16,13 @@ const dbRun=(db,sql,args=[])=>new Promise((resolve,reject)=>{
 const dbGet=(db,sql,args=[])=>new Promise((resolve,reject)=>{
   db.get(sql,args,(error,row)=>error?reject(error):resolve(row));
 });
+const indiaDate=date=>{
+  const parts=new Intl.DateTimeFormat('en-CA',{
+    timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'
+  }).formatToParts(date);
+  const values=Object.fromEntries(parts.map(part=>[part.type,part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
 const getAvailablePort=()=>new Promise((resolve,reject)=>{
   const listener=net.createServer();
   listener.once('error',reject);
@@ -24,10 +32,62 @@ const getAvailablePort=()=>new Promise((resolve,reject)=>{
   });
 });
 
+const storageState={uploads:0,signedUrls:0,failNextUpload:false,objects:new Map()};
+async function startStorageMock(){
+  const server=http.createServer((request,response)=>{
+    const body=[];
+    request.on('data',chunk=>body.push(chunk));
+    request.on('end',()=>{
+      if(request.method==='POST'&&request.url.startsWith('/storage/v1/object/sign/')){
+        storageState.signedUrls++;
+        response.writeHead(200,{'Content-Type':'application/json'});
+        response.end(JSON.stringify({signedURL:`${request.url}?token=test-signed`}));
+        return;
+      }
+      if(request.method==='GET'&&request.url.startsWith('/storage/v1/object/sign/')){
+        const path=request.url.split('?')[0].replace(/^\/storage\/v1\/object\/sign\/[^/]+\//,'');
+        const image=storageState.objects.get(path);
+        if(!image){response.writeHead(404);response.end();return;}
+        response.writeHead(200,{'Content-Type':'image/jpeg'});
+        response.end(image);
+        return;
+      }
+      if(request.method==='POST'&&request.url.startsWith('/storage/v1/object/')){
+        storageState.uploads++;
+        if(storageState.failNextUpload){
+          storageState.failNextUpload=false;
+          response.writeHead(500,{'Content-Type':'application/json'});
+          response.end(JSON.stringify({message:'Temporary mock storage failure'}));
+          return;
+        }
+        const objectPath=request.url.split('?')[0].replace(/^\/storage\/v1\/object\/[^/]+\//,'');
+        storageState.objects.set(objectPath,Buffer.concat(body));
+        response.writeHead(200,{'Content-Type':'application/json'});
+        response.end('{}');
+        return;
+      }
+      if(request.method==='DELETE'){
+        response.writeHead(200,{'Content-Type':'application/json'});
+        response.end('{}');
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+  });
+  const port=await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(0,'127.0.0.1',()=>resolve(server.address().port));
+  });
+  return {server,url:`http://127.0.0.1:${port}`};
+}
+
 async function startServer(port){
   const child=spawn(process.execPath,['server.js'],{
     cwd:__dirname,
-    env:{...process.env,DB_DIR:dataDir,PORT:String(port),NODE_ENV:'development',ADMIN_PASSWORD:'Point-Update-Test-Admin-123!'},
+    env:{...process.env,DB_DIR:dataDir,PORT:String(port),NODE_ENV:'development',ADMIN_PASSWORD:'Point-Update-Test-Admin-123!',
+      SUPABASE_URL:process.env.TEST_SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key',
+      SUPABASE_BUCKET:'sndf-attendance-photos'},
     stdio:'ignore'
   });
   for(let attempt=0;attempt<80;attempt++){
@@ -49,6 +109,8 @@ async function stopServer(child){
 
 async function main(){
   const port=await getAvailablePort();
+  const storage=await startStorageMock();
+  process.env.TEST_SUPABASE_URL=storage.url;
   let server;
   try{
     server=await startServer(port);
@@ -60,11 +122,28 @@ async function main(){
       VALUES('POINT-A','Point Site','',0,0,500,12,1)`);
     await dbRun(db,`INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,status,assigned_shift,assigned_duty_hours)
       VALUES('supervisor','Point Supervisor','PS-1',?,'Supervisor',0,'POINT-A','adi123','active','Night Shift',12),
-      ('guard','Point Guard','PG-1',?,'Guard',0,'POINT-A','PS-1','active','Night Shift',12)`,[password,password]);
+      ('guard','Point Guard','PG-1',?,'Guard',0,'POINT-A','PS-1','active','Night Shift',12),
+      ('guard','Check-in Guard','PG-CI-1',?,'Guard',0,'POINT-A','PS-1','active','Night Shift',12)`,[password,password,password]);
+    const shiftStartDate=new Date(Date.now()+5*60000);
+    const shiftEndDate=new Date(shiftStartDate.getTime()+12*60*60000);
+    const hhmm=date=>new Intl.DateTimeFormat('en-GB',{
+      timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+    }).format(date);
+    await dbRun(db,`INSERT OR IGNORE INTO shift_types(name,start_time,end_time,active,created_by)
+      VALUES('Night Shift','22:00','06:00',1,'adi123')`);
+    const nightShift=await dbGet(db,`SELECT id FROM shift_types WHERE name='Night Shift'`);
+    await dbRun(db,`INSERT INTO location_shift_types(location_code,shift_type_id,start_time,end_time,active,created_by,updated_at)
+      VALUES('POINT-A',?,?,?,1,'adi123',?) ON CONFLICT(location_code,shift_type_id) DO UPDATE SET
+      start_time=excluded.start_time,end_time=excluded.end_time,active=1,updated_at=excluded.updated_at`,
+    [nightShift.id,hhmm(shiftStartDate),hhmm(shiftEndDate),new Date().toISOString()]);
+    await dbRun(db,`INSERT INTO regular_duty_assignments
+      (guard_id,location_code,shift_type_id,start_date,active,assigned_by,created_at)
+      VALUES('PG-CI-1','POINT-A',?,?,1,'adi123',?)`,
+    [nightShift.id,indiaDate(new Date()),new Date().toISOString()]);
     await dbRun(db,`INSERT INTO attendance
-      (staff_id,name,date,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status)
-      VALUES('PG-1','Point Guard',?,'POINT-A','Night Shift',12,'20:00:00',?,?,'Present - Shift Started')`,
-    [new Date(checkIn).toISOString().slice(0,10),checkIn,checkoutAt]);
+      (staff_id,name,date,photo,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status)
+      VALUES('PG-1','Point Guard',?,'data:image/jpeg;base64,b2xk','POINT-A','Night Shift',12,'20:00:00',?,?,'Present - Shift Started')`,
+    [indiaDate(new Date(checkIn)),checkIn,checkoutAt]);
     db.close();
 
     async function request(route,token,method='GET',body){
@@ -80,6 +159,12 @@ async function main(){
     });
     assert.equal(login.status,200);
     const adminToken=login.data.token;
+    const profilePhotoUpdate=await request('/api/profile/me',adminToken,'PUT',{
+      dp:'data:image/webp;base64,cHJvZmlsZQ=='
+    });
+    assert.equal(profilePhotoUpdate.status,200,JSON.stringify(profilePhotoUpdate.data));
+    const profile=await request('/api/profile/me',adminToken);
+    assert.match(profile.data.user.dp,/\/storage\/v1\/object\/sign\/sndf-attendance-photos\//);
     const guardLogin=await request('/api/login',null,'POST',{
       staff_id:'PG-1',role:'guard',password:'point-update-test-password'
     });
@@ -90,6 +175,10 @@ async function main(){
     });
     assert.equal(supervisorLogin.status,200);
     const supervisorToken=supervisorLogin.data.token;
+    const checkInLogin=await request('/api/login',null,'POST',{
+      staff_id:'PG-CI-1',role:'guard',password:'point-update-test-password'
+    });
+    assert.equal(checkInLogin.status,200);
 
     for(const route of [
       '/api/point-monitoring/settings',
@@ -127,10 +216,19 @@ async function main(){
     assert.ok(supervisorHistory.data.history.some(item=>item.staff_id==='PG-1'&&item.event_type==='MISSED'),
       'assigned Supervisors should see missed Point Updates');
 
-    const upload=await request('/api/point-updates',guardToken,'POST',{
-      photo:'data:image/jpeg;base64,Zm9v',location:'0.000000, 0.000000'
-    });
+    const uploadBody={
+      photo:'data:image/jpeg;base64,Zm9v',location:'0.000000, 0.000000',
+      upload_id:'point-update-upload-0001'
+    };
+    storageState.failNextUpload=true;
+    const failedUpload=await request('/api/point-updates',guardToken,'POST',uploadBody);
+    assert.equal(failedUpload.status,502,'a storage failure must not be reported as a successful update');
+    const upload=await request('/api/point-updates',guardToken,'POST',uploadBody);
     assert.equal(upload.status,201,JSON.stringify(upload.data));
+    const duplicateUpload=await request('/api/point-updates',guardToken,'POST',uploadBody);
+    assert.equal(duplicateUpload.status,200,'retrying a confirmed upload must not create another object');
+    assert.equal(duplicateUpload.data.id,upload.data.id);
+    assert.equal(storageState.uploads,3,'profile photo plus failed upload plus one successful upload; duplicate retry must not upload again');
     assert.equal(upload.data.attendance_id,beforeUpload.data.attendance_id);
     assert.equal(Date.parse(upload.data.due_at)-Date.parse(upload.data.captured_at),60*60000);
     const afterUpload=await request('/api/point-updates/status',guardToken);
@@ -139,12 +237,22 @@ async function main(){
     assert.equal(afterUpload.data.last_at,upload.data.captured_at);
     const history=await request('/api/point-updates/history',guardToken);
     assert.ok(history.data.history.some(item=>item.event_type==='SUBMITTED'&&item.status==='All OK'));
+    const submittedHistory=history.data.history.find(item=>item.event_type==='SUBMITTED');
+    assert.match(submittedHistory.photo,/storage\/v1\/object\/sign\/sndf-attendance-photos\//,
+      'history must return a private-bucket signed URL immediately after submission');
+    const openedPhoto=await fetch(submittedHistory.photo);
+    assert.equal(openedPhoto.status,200,'the signed history URL must open the uploaded photo');
+    assert.deepEqual(Buffer.from(await openedPhoto.arrayBuffer()),Buffer.from('foo'));
+    assert.ok(storageState.signedUrls>0);
     assert.ok(history.data.history.some(item=>item.event_type==='MISSED'&&item.alert_status==='COMPLETED'),
       'the overdue record should remain in history after the photo resolves the alert');
 
     const persistedDb=new sqlite3.Database(dbPath);
-    const submitted=await dbGet(persistedDb,`SELECT staff_id,location_code,attendance_id,date,captured_at,status
+    const submitted=await dbGet(persistedDb,`SELECT staff_id,location_code,attendance_id,date,captured_at,status,photo,upload_id
       FROM point_updates WHERE staff_id='PG-1' ORDER BY id DESC LIMIT 1`);
+    const photoAsset=await dbGet(persistedDb,`SELECT bucket,object_path,mime_type,byte_size
+      FROM photo_storage_assets WHERE entity_type='point_update' AND entity_id=? AND field_name='photo'`,
+    [String(upload.data.id)]);
     const alertCount=await dbGet(persistedDb,`SELECT COUNT(*) AS count FROM point_update_alerts
       WHERE staff_id='PG-1' AND attendance_id=?`,[beforeUpload.data.attendance_id]);
     const reminderCount=await dbGet(persistedDb,'SELECT COUNT(*) AS count FROM night_duty_photo_reminders');
@@ -153,11 +261,70 @@ async function main(){
     assert.equal(Number(submitted.attendance_id),Number(beforeUpload.data.attendance_id));
     assert.ok(submitted.date);
     assert.equal(submitted.status,'All OK');
+    assert.ok(submitted.photo.startsWith('supabase://sndf-attendance-photos/'));
+    assert.equal(submitted.upload_id,uploadBody.upload_id);
+    assert.equal(photoAsset.bucket,'sndf-attendance-photos');
+    assert.match(photoAsset.object_path,/^point-update\//);
+    assert.equal(photoAsset.mime_type,'image/jpeg');
+    assert.equal(photoAsset.byte_size,3);
     assert.equal(alertCount.count,1,'the same overdue interval must not create duplicate alert records');
     assert.equal(reminderCount.count,0,'the new monitor must not create scheduled reminder rows');
+
+    const checkout=await request('/api/attendance/current/checkout',guardToken,'PUT',{
+      photo:'data:image/jpeg;base64,Y2hlY2tvdXQ='
+    });
+    assert.equal(checkout.status,200,JSON.stringify(checkout.data));
+    const guardAttendance=await request('/api/attendance',guardToken);
+    assert.equal(guardAttendance.status,200);
+    const savedAttendance=guardAttendance.data.find(row=>Number(row.id)===Number(beforeUpload.data.attendance_id));
+    assert.equal(savedAttendance.photo,'data:image/jpeg;base64,b2xk','legacy SQLite photos must remain visible');
+    assert.match(savedAttendance.check_out_photo,/\/storage\/v1\/object\/sign\/sndf-attendance-photos\//);
+    const supervisorAttendance=await request('/api/team-attendance',supervisorToken);
+    assert.equal(supervisorAttendance.status,200);
+    const supervisorRow=supervisorAttendance.data.find(row=>Number(row.id)===Number(beforeUpload.data.attendance_id));
+    assert.match(supervisorRow.check_out_photo,/\/storage\/v1\/object\/sign\/sndf-attendance-photos\//);
+    const adminAttendance=await request('/api/attendance',adminToken);
+    assert.equal(adminAttendance.status,200);
+    const adminRow=adminAttendance.data.find(row=>Number(row.id)===Number(beforeUpload.data.attendance_id));
+    assert.match(adminRow.check_out_photo,/\/storage\/v1\/object\/sign\/sndf-attendance-photos\//);
+    const checkoutAssetDb=new sqlite3.Database(dbPath);
+    const checkoutAsset=await dbGet(checkoutAssetDb,`SELECT bucket,object_path,mime_type,byte_size
+      FROM photo_storage_assets WHERE entity_type='attendance' AND entity_id=? AND field_name='check_out_photo'`,
+    [String(beforeUpload.data.attendance_id)]);
+    checkoutAssetDb.close();
+    assert.equal(checkoutAsset.bucket,'sndf-attendance-photos');
+    assert.equal(checkoutAsset.mime_type,'image/jpeg');
+    assert.equal(checkoutAsset.byte_size,8);
+
+    const newCheckIn=await request('/api/attendance',checkInLogin.data.token,'POST',{
+      photo:'data:image/png;base64,Y2hlY2tpbg==',location:'0.000000, 0.000000'
+    });
+    assert.equal(newCheckIn.status,201,JSON.stringify(newCheckIn.data));
+    const checkInCheckout=await request(`/api/attendance/${newCheckIn.data.id}/checkout`,
+      checkInLogin.data.token,'PUT',{photo:'data:image/webp;base64,Y2hlY2tvdXQ='});
+    assert.equal(checkInCheckout.status,200,JSON.stringify(checkInCheckout.data));
+    const checkInDb=new sqlite3.Database(dbPath);
+    const checkInRow=await dbGet(checkInDb,`SELECT photo,check_out_photo FROM attendance WHERE id=?`,[newCheckIn.data.id]);
+    const checkInAssets=await dbGet(checkInDb,`SELECT COUNT(*) AS count FROM photo_storage_assets
+      WHERE entity_type='attendance' AND entity_id=?`,[String(newCheckIn.data.id)]);
+    checkInDb.close();
+    assert.match(checkInRow.photo,/^supabase:\/\/sndf-attendance-photos\//);
+    assert.match(checkInRow.check_out_photo,/^supabase:\/\/sndf-attendance-photos\//);
+    assert.equal(checkInAssets.count,2,'check-in and check-out paths and metadata must be stored in SQLite');
+    const profileDb=new sqlite3.Database(dbPath);
+    const profileAsset=await dbGet(profileDb,`SELECT bucket,mime_type,byte_size FROM photo_storage_assets
+      WHERE entity_type='staff' AND entity_id='adi123' AND field_name='dp'`);
+    assert.equal(profileAsset.bucket,'sndf-attendance-photos');
+    assert.equal(profileAsset.mime_type,'image/webp');
+    assert.equal(profileAsset.byte_size,7);
+    const unreadPointNotifications=await dbGet(profileDb,`SELECT COUNT(*) AS count FROM notifications
+      WHERE staff_id='PG-1' AND alert_id IS NOT NULL AND is_read=0`);
+    profileDb.close();
+    assert.equal(unreadPointNotifications.count,0,'successful Point Update must dismiss its dashboard notification');
     console.log('Attendance-based Point Update monitoring integration tests passed.');
   }finally{
     if(server)await stopServer(server);
+    await new Promise(resolve=>storage.server.close(resolve));
     fs.rmSync(dataDir,{recursive:true,force:true});
   }
 }
