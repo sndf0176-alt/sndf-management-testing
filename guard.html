@@ -291,19 +291,13 @@
         </section>
         <!-- END SECTION: SECTION -->
         <section id="point-update" class="view hidden">
-          <h2>
-            My Point Update Tasks
-          </h2>
-          <div class="panel">
-            <div class="alarm-task-panel">
-              <h3>Scheduled Alarm Tasks</h3>
-              <p class="muted-note">Only tasks for your assigned location and shift are shown. Capture a live photo, enter the point update, and submit to complete each task.</p>
-              <div id="myAlarmTasks"><p class="muted-note">Loading scheduled alarms…</p></div>
-            </div>
-            <div class="alarm-task-panel" id="nightDutyReminderPanel">
-              <h3>Night Duty Hourly Photo</h3>
-              <p class="muted-note">After Night Duty check-in, reminders repeat every 60 minutes and again every 5 minutes until each due photo is uploaded.</p>
-              <div id="nightDutyReminderRows">Checking assigned shift…</div>
+          <h2>Point Update</h2>
+          <div class="panel point-update-panel">
+            <p id="pointStatus" class="point-ok" role="status">Checking active Night Duty attendance…</p>
+            <div id="pointAlertBanner" class="point-update-alert hidden" role="alert">
+              <b>POINT UPDATE REQUIRED</b>
+              <span id="pointAlertMessage">The hourly Point Update is overdue.</span>
+              <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
             </div>
             <p id="alarmPushPermissionWarning" class="muted-note" role="status"></p>
             <div class="point-update-grid">
@@ -315,9 +309,7 @@
             </canvas>
             <p>
               Live Location:
-              <b id="pointLiveLocation">
-                Required when submitting a task
-              </b>
+              <b id="pointLiveLocation">Required for photo submission</b>
             </p>
             <div class="attendance-actions">
               <button type="button" class="action" id="openPointCameraButton" onclick="openPointCamera()">
@@ -326,10 +318,21 @@
               <button type="button" class="action primary-action" id="capturePointPhotoButton" onclick="capturePointPhoto()">
                 📷 Capture Photo
               </button>
-              <button type="button" class="action" id="enablePointNotifications">
-                🔔 Enable Alarm Notifications
+            </div>
+            <label for="pointUpdateStatusInput">Point Update Status</label>
+            <textarea id="pointUpdateStatusInput" maxlength="1000">All OK</textarea>
+            <div class="attendance-actions">
+              <button type="button" class="action primary-action" id="submitPointUpdateButton">
+                Submit Point Update
               </button>
             </div>
+          </div>
+          <div class="panel table-wrap">
+            <h3>Point Update History</h3>
+            <table>
+              <thead><tr><th>Photo</th><th>Submission Time</th><th>Location</th><th>Staff</th><th>Status</th></tr></thead>
+              <tbody id="pointUpdateHistoryRows"><tr><td colspan="5">Loading Point Update history…</td></tr></tbody>
+            </table>
           </div>
         </section>
         <!-- END SECTION: SECTION -->
@@ -886,6 +889,13 @@
         <!-- END SECTION: SECTION -->
       </main>
       <!-- END SECTION: MAIN -->
+    </div>
+    <div id="pointAlertOverlay" class="point-update-alert-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="pointAlertOverlayTitle">
+      <div>
+        <h2 id="pointAlertOverlayTitle">POINT UPDATE REQUIRED</h2>
+        <p id="pointAlertOverlayMessage">Your hourly Night Duty photo is overdue.</p>
+        <button type="button" class="action point-update-required-button" data-open-point-update>POINT UPDATE</button>
+      </div>
     </div>
     <script src="camera-manager.js">
     </script>

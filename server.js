@@ -969,7 +969,9 @@ function scanPointPushDue(){
     }
     const now=new Date();
     db.all(`SELECT s.staff_id,s.name,s.location_code FROM staff s
-      WHERE s.role='guard' AND s.status='active' AND trim(COALESCE(s.location_code,''))<>''`,[],(error,guards)=>{
+      WHERE s.role='guard' AND s.status='active' AND trim(COALESCE(s.location_code,''))<>''
+        AND EXISTS(SELECT 1 FROM attendance a WHERE a.staff_id=s.staff_id AND a.check_out IS NULL
+          AND a.shift IN ('Night Shift','Night Shift 8H'))`,[],(error,guards)=>{
       if(error){console.error('Active guard scan failed:',error.message);finish();return;}
       let index=0;
       const nextGuard=()=>{
@@ -981,7 +983,7 @@ function scanPointPushDue(){
           if(statusError){console.error('Point monitoring status failed:',statusError.message);return nextGuard();}
           if(!status?.required||!status.shift_active||!status.due||!status.missed_at||now<new Date(status.missed_at))return nextGuard();
           createPointMissedAlert(guard,status,settings,now,nextGuard);
-        },settings);
+        },settings,true);
       };
       nextGuard();
     });
@@ -2425,18 +2427,25 @@ function pointShiftFromAttendance(row){ return row?.shift==='Night Shift' ? 'Nig
 // =====================================================
 // SECTION: FUNCTION pointStatusForStaff
 // =====================================================
-function pointStatusForStaff(staffId, cb, suppliedSettings=null){
+function pointStatusForStaff(staffId, cb, suppliedSettings=null, nightDutyOnly=false){
   const withSettings=settings=>{
   get(`SELECT a.*,s.role,s.name,COALESCE(a.duty_location_code,s.location_code) AS location_code FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
        WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1`,[staffId],(e,att)=>{
     if(e)return cb(e);
-    if(!att) return cb(null,{required:false,reason:'Point update is required during an active attendance shift.'});
+    if(!att)return cb(null,{
+      required:false,
+      reason:nightDutyOnly?'Hourly Point Updates start after Night Duty check-in.':
+        'Point Update is available during an active attendance shift.'
+    });
+    if(nightDutyOnly&&!isNightDutyShift(att.shift)){
+      return cb(null,{required:false,shift:att.shift,reason:'Hourly Point Updates are enabled during Night Shift only.'});
+    }
     const calculateStatus=activeSettings=>{
     const now=new Date();
     const checkInValue=att.check_in_at||`${att.date}T${att.check_in||'00:00:00'}`;
     const checkIn=new Date(checkInValue);
     if(!Number.isFinite(checkIn.getTime()))return cb(new Error(`Invalid attendance check-in timestamp for ${staffId}`));
-    const shiftEnd=new Date(checkIn.getTime()+(Number(att.duty_hours)||12)*3600000);
+    const shiftEnd=getAttendanceCheckoutDeadline(att)||new Date(checkIn.getTime()+(Number(att.duty_hours)||12)*3600000);
     const shiftActive=now>=checkIn&&now<shiftEnd;
     get(`SELECT captured_at FROM point_updates WHERE staff_id=? AND attendance_id=? ORDER BY id DESC LIMIT 1`,[staffId,att.id],(pe,last)=>{
       if(pe)return cb(pe);
@@ -2491,10 +2500,78 @@ function pointStatusForStaff(staffId, cb, suppliedSettings=null){
 }
 // END SECTION: FUNCTION pointStatusForStaff
 
-app.get('/api/point-updates/status',auth,roles('guard','supervisor'),(req,res)=>
-  res.status(410).json({error:'Hourly point updates are retired. Submit tasks from the configured Point Update & Alarm Management schedule.'}));
+app.get('/api/point-updates/status',auth,roles('guard','supervisor'),(req,res)=>{
+  pointStatusForStaff(req.user.staff_id,(error,status)=>{
+    if(error)return res.status(500).json({error:error.message});
+    res.json(status);
+  },null,true);
+});
 app.post('/api/point-updates',auth,roles('guard','supervisor'),(req,res)=>{
-  res.status(410).json({error:'Hourly point updates are retired. Submit tasks from the configured Point Update & Alarm Management schedule.'});
+  const photo=String(req.body?.photo||'');
+  const location=String(req.body?.location||'').trim();
+  const status=String(req.body?.status||'All OK').trim();
+  const photoBuffer=profileImageBuffer(photo);
+  if(!photoBuffer||photoBuffer.length>8*1024*1024){
+    return res.status(400).json({error:'A valid captured photo is required (maximum 8 MB)'});
+  }
+  if(!/^-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?$/.test(location)){
+    return res.status(400).json({error:'A valid live GPS location is required'});
+  }
+  if(!status||status.length>1000){
+    return res.status(400).json({error:'Point Update status is required (maximum 1000 characters)'});
+  }
+  get(`SELECT a.*,s.name,s.role,COALESCE(a.duty_location_code,s.location_code) AS location_code
+    FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
+    WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1`,
+  [req.user.staff_id],(attendanceError,attendance)=>{
+    if(attendanceError)return res.status(500).json({error:attendanceError.message});
+    if(!attendance)return res.status(409).json({error:'An active Night Shift attendance is required'});
+    if(!isNightDutyShift(attendance.shift)){
+      return res.status(409).json({error:'Hourly Point Updates are available during Night Shift only'});
+    }
+    const now=new Date();
+    const shiftEnd=getAttendanceCheckoutDeadline(attendance);
+    if(shiftEnd&&shiftEnd<=now)return res.status(409).json({error:'The assigned Night Shift has ended'});
+    getPointShiftPhotoEnabled(attendance.location_code,attendance.shift,(settingError,enabled)=>{
+      if(settingError)return res.status(500).json({error:settingError.message});
+      if(!enabled)return res.status(409).json({error:'Point Updates are disabled for this location and shift'});
+      const capturedAt=now.toISOString();
+      db.run('BEGIN IMMEDIATE',beginError=>{
+        if(beginError)return res.status(500).json({error:beginError.message});
+        get(`SELECT id,check_out,shift FROM attendance WHERE id=? AND staff_id=?`,
+          [attendance.id,req.user.staff_id],(lockedError,lockedAttendance)=>{
+            if(lockedError)return db.run('ROLLBACK',()=>res.status(500).json({error:lockedError.message}));
+            if(!lockedAttendance||lockedAttendance.check_out||!isNightDutyShift(lockedAttendance.shift)){
+              return db.run('ROLLBACK',()=>res.status(409).json({error:'Night Shift attendance ended before the photo could be saved'}));
+            }
+            db.run(`INSERT INTO point_updates
+              (staff_id,name,role,location_code,location,photo,shift,captured_at,date,due_at,status,attendance_id)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [req.user.staff_id,attendance.name,attendance.role,attendance.location_code||'',
+              location,photo,attendance.shift,capturedAt,getLocalDate(now),
+              new Date(now.getTime()+60*60000).toISOString(),status,attendance.id],function(insertError){
+              if(insertError)return db.run('ROLLBACK',()=>res.status(500).json({error:insertError.message}));
+              const updateId=this.lastID;
+              db.run(`UPDATE point_update_alerts SET status='COMPLETED',completed_at=?,last_update_at=?,updated_at=?
+                WHERE staff_id=? AND attendance_id=? AND status IN ('ACTIVE','ACKNOWLEDGED')`,
+              [capturedAt,capturedAt,capturedAt,req.user.staff_id,attendance.id],alertError=>{
+                if(alertError)return db.run('ROLLBACK',()=>res.status(500).json({error:alertError.message}));
+                db.run('COMMIT',commitError=>{
+                  if(commitError)return res.status(500).json({error:commitError.message});
+                  audit(req.user,'POINT_UPDATE_SUBMITTED',String(updateId),
+                    `${attendance.location_code||''}; ${attendance.shift}; attendance=${attendance.id}`);
+                  res.status(201).json({
+                    id:updateId,attendance_id:attendance.id,captured_at:capturedAt,
+                    due_at:new Date(now.getTime()+60*60000).toISOString(),
+                    message:'Point Update photo submitted'
+                  });
+                });
+              });
+            });
+          });
+      });
+    });
+  });
 });
 app.get('/api/point-updates',auth,roles('admin','master_admin'),(req,res)=>{
   const role=String(req.query.role||'all'), location=String(req.query.location||'all'), date=String(req.query.date||'');
@@ -2506,6 +2583,107 @@ app.get('/api/point-updates',auth,roles('admin','master_admin'),(req,res)=>{
   if(where.length)sql+=' WHERE '+where.join(' AND ');
   sql+=' ORDER BY p.captured_at DESC,p.id DESC LIMIT 1000';
   all(sql,params,res);
+});
+
+function pointUpdateSupervisorScope(dateExpression,supervisorId){
+  return {
+    sql:`(s.staff_id=? OR (s.role='guard' AND (
+      s.parent_id=? OR s.reliever_parent_id=? OR
+      COALESCE(
+        (SELECT h.to_supervisor_id FROM guard_assignment_history h WHERE h.guard_id=s.staff_id
+          AND h.assignment_type='PERMANENT' AND h.effective_date<=${dateExpression}
+          ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
+        (SELECT h.from_supervisor_id FROM guard_assignment_history h WHERE h.guard_id=s.staff_id
+          AND h.assignment_type='PERMANENT' ORDER BY h.effective_date,h.id LIMIT 1),s.parent_id)=? OR
+      EXISTS(SELECT 1 FROM guard_assignment_history t WHERE t.guard_id=s.staff_id
+        AND t.assignment_type='TEMPORARY' AND t.to_supervisor_id=?
+        AND t.effective_date<=${dateExpression} AND t.end_date>=${dateExpression})
+    )))`,
+    params:[supervisorId,supervisorId,supervisorId,supervisorId,supervisorId]
+  };
+}
+
+app.get('/api/point-updates/history',auth,roles('guard','supervisor','admin','master_admin'),(req,res)=>{
+  const filterRole=String(req.query.role||'all');
+  const filterLocation=String(req.query.location||'all');
+  const filterDate=String(req.query.date||'');
+  const submissionsWhere=[];
+  const alertWhere=["a.status IN ('ACTIVE','ACKNOWLEDGED','COMPLETED','EXPIRED')"];
+  const submissionParams=[];
+  const alertParams=[];
+  if(['guard','supervisor'].includes(filterRole)){
+    submissionsWhere.push('p.role=?');submissionParams.push(filterRole);
+    alertWhere.push('s.role=?');alertParams.push(filterRole);
+  }
+  if(filterLocation!=='all'&&filterLocation){
+    submissionsWhere.push('p.location_code=?');submissionParams.push(filterLocation);
+    alertWhere.push('a.location_code=?');alertParams.push(filterLocation);
+  }
+  if(filterDate){
+    submissionsWhere.push('substr(p.captured_at,1,10)=?');submissionParams.push(filterDate);
+    alertWhere.push('substr(a.missed_at,1,10)=?');alertParams.push(filterDate);
+  }
+  if(req.user.role==='guard'){
+    submissionsWhere.push('p.staff_id=?');submissionParams.push(req.user.staff_id);
+    alertWhere.push('a.staff_id=?');alertParams.push(req.user.staff_id);
+  }else if(req.user.role==='supervisor'){
+    const submissionScope=pointUpdateSupervisorScope("COALESCE(att.date,substr(p.captured_at,1,10))",req.user.staff_id);
+    const alertScope=pointUpdateSupervisorScope('att.date',req.user.staff_id);
+    submissionsWhere.push(submissionScope.sql);
+    submissionParams.push(...submissionScope.params);
+    alertWhere.push(alertScope.sql);
+    alertParams.push(...alertScope.params);
+  }
+  const submissionsSql=`SELECT p.id,'SUBMITTED' AS event_type,p.staff_id,p.name,p.role,
+      p.location_code,l.name AS location_name,p.location,p.photo,p.shift,p.attendance_id,
+      p.captured_at AS event_at,p.captured_at,p.status,NULL AS alert_status,NULL AS due_at
+    FROM point_updates p LEFT JOIN locations l ON l.code=p.location_code
+    LEFT JOIN attendance att ON att.id=p.attendance_id
+    LEFT JOIN staff s ON s.staff_id=p.staff_id
+    ${submissionsWhere.length?'WHERE '+submissionsWhere.join(' AND '):''}`;
+  const alertsSql=`SELECT a.id,'MISSED' AS event_type,a.staff_id,s.name,s.role,
+      a.location_code,COALESCE(a.location_name,l.name) AS location_name,'' AS location,
+      '' AS photo,att.shift,a.attendance_id,a.missed_at AS event_at,a.missed_at AS captured_at,
+      'Missed' AS status,a.status AS alert_status,a.due_at
+    FROM point_update_alerts a JOIN staff s ON s.staff_id=a.staff_id
+    LEFT JOIN attendance att ON att.id=a.attendance_id
+    LEFT JOIN locations l ON l.code=a.location_code
+    ${alertWhere.length?'WHERE '+alertWhere.join(' AND '):''}`;
+  const sql=`SELECT * FROM (${submissionsSql} UNION ALL ${alertsSql})
+    ORDER BY event_at DESC,id DESC LIMIT 1000`;
+  db.all(sql,[...submissionParams,...alertParams],(error,rows)=>{
+    if(error)return res.status(500).json({error:error.message});
+    res.json({history:rows||[]});
+  });
+});
+
+app.get('/api/point-updates/team-status',auth,roles('supervisor','admin','master_admin'),(req,res)=>{
+  const activeDate=getLocalDate(new Date());
+  const supervisorScope=pointUpdateSupervisorScope('a.date',req.user.staff_id);
+  const scopeWhere=req.user.role==='supervisor'?`AND ${supervisorScope.sql}`:'';
+  const scopeParams=req.user.role==='supervisor'?supervisorScope.params:[];
+  db.all(`SELECT a.id AS attendance_id,a.staff_id,s.name,s.role,a.shift,a.date,
+      COALESCE(a.duty_location_code,s.location_code) AS location_code
+    FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
+    WHERE a.check_out IS NULL AND a.shift IN ('Night Shift','Night Shift 8H')
+      AND s.role='guard' ${scopeWhere}
+    ORDER BY a.date DESC,a.id DESC`,scopeParams,(error,guards)=>{
+      if(error)return res.status(500).json({error:error.message});
+      const statuses=[];
+      let index=0;
+      const next=()=>{
+        if(index>=guards.length)return res.json({date:activeDate,rows:statuses});
+        const guard=guards[index++];
+        pointStatusForStaff(guard.staff_id,(statusError,status)=>{
+          if(statusError)return res.status(500).json({error:statusError.message});
+          if(status?.required&&status.shift_active){
+            statuses.push({...guard,...status,monitoring_status:status.missed?'MISSED':status.due?'OVERDUE':'PENDING'});
+          }
+          next();
+        },null,true);
+      };
+      next();
+    });
 });
 
 app.use('/api/point-monitoring',auth,(req,res)=>
@@ -2782,15 +2960,16 @@ app.get('/api/point-monitoring/dashboard',auth,roles('admin','master_admin'),(re
             const rows=visible.map(row=>{
               const activeAlert=liveAlerts.find(alert=>alert.staff_id===row.staff_id&&Number(alert.attendance_id)===Number(row.attendance_id));
               const state=activeAlert?activeAlert.status==='ACKNOWLEDGED'?'ACKNOWLEDGED':'MISSED':
-                row.due?'PENDING':'COMPLETED';
+                row.due?'OVERDUE':'PENDING';
               return {...row,monitoring_status:state,updated_today:updatedToday.has(row.staff_id)};
             });
             const locations=new Set(visible.map(row=>row.location_code).filter(Boolean));
             const summary={
               active_guards:visible.length,
               assigned_locations:locations.size,
-              updates_completed:rows.filter(row=>row.monitoring_status==='COMPLETED').length,
+              updates_completed:rows.filter(row=>row.last_at&&!row.due).length,
               updates_pending:rows.filter(row=>row.monitoring_status==='PENDING').length,
+              overdue_updates:rows.filter(row=>row.monitoring_status==='OVERDUE').length,
               missed_updates:rows.filter(row=>row.monitoring_status==='MISSED'||row.monitoring_status==='ACKNOWLEDGED').length
             };
             const lastUpdate=updates.find(update=>visible.some(row=>row.staff_id===update.staff_id&&row.shift===update.shift));
@@ -3455,22 +3634,11 @@ app.post('/api/attendance',auth,(req,res)=>{
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
         run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
           [s.staff_id,s.name,attendanceDate,x.photo||'',x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],res,row=>{
-            const attendance={
-              id:row.lastID,staff_id:s.staff_id,duty_location_code:dutyLocationCode,shift,
-              check_in_at:iso,scheduled_checkout_at:scheduledCheckoutAt
-            };
-            insertNightDutyReminderTasks(attendance,reminderError=>{
-              if(reminderError)console.error(`Night Duty photo reminders could not be initialized for attendance ${row.lastID}:`,reminderError.message);
-              audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
-              const response={
-                id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,
-                duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,
-                message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`
-              };
-              if(isNightDutyShift(shift)&&reminderError){
-                response.reminder_warning='Night Duty photo reminders will be retried by the server scheduler.';
-              }
-              res.status(201).json(response);
+            audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
+            res.status(201).json({
+              id:row.lastID,shift,shift_time:`${SHIFT_SCHEDULES[shift].start} - ${SHIFT_SCHEDULES[shift].end}`,
+              duty_hours:effectiveDutyHours,location_code:dutyLocationCode,checkout_deadline:scheduledCheckoutAt,
+              message:`${shift} check-in saved (${effectiveDutyHours} hour duty)`
             });
           });
       });
@@ -3510,37 +3678,8 @@ app.put('/api/attendance/:id/checkout',auth,(req,res)=>{
   });
 });
 
-app.get('/api/night-duty/photo-reminders/mine',auth,roles('guard','supervisor'),(req,res)=>{
-  get(`SELECT a.*,COALESCE(a.duty_location_code,s.location_code) AS reminder_location_code
-    FROM attendance a JOIN staff s ON s.staff_id=a.staff_id
-    WHERE a.staff_id=? AND a.check_out IS NULL ORDER BY a.id DESC LIMIT 1`,
-  [req.user.staff_id],(attendanceError,attendance)=>{
-    if(attendanceError)return res.status(500).json({error:attendanceError.message});
-    const deadline=attendance?getAttendanceCheckoutDeadline(attendance):null;
-    const active=!!attendance&&isNightDutyShift(attendance.shift)&&
-      (!deadline||deadline>new Date());
-    if(!active)return res.json({active_shift:false,shift:null,location_code:null,reminders:[]});
-    insertNightDutyReminderTasks({
-      ...attendance,duty_location_code:attendance.reminder_location_code,
-      scheduled_checkout_at:deadline?.toISOString()||attendance.scheduled_checkout_at
-    },(scheduleError,remindersEnabled)=>{
-      if(scheduleError)return res.status(500).json({error:scheduleError.message});
-      db.all(`SELECT id,attendance_id,location_code,shift,scheduled_at,shift_end_at,status,
-          triggered_at,last_reminded_at,notification_attempts,captured_at
-        FROM night_duty_photo_reminders
-        WHERE attendance_id=? AND enabled=1 AND status IN ('PENDING','TRIGGERED','MISSED')
-        ORDER BY scheduled_at`,[attendance.id],(reminderError,reminders)=>{
-        if(reminderError)return res.status(500).json({error:reminderError.message});
-        res.json({
-          active_shift:true,shift:attendance.shift,location_code:attendance.reminder_location_code,
-          shift_end_at:deadline?.toISOString()||attendance.scheduled_checkout_at,
-          photo_reminders_enabled:remindersEnabled,
-          reminders:reminders||[]
-        });
-      });
-    });
-  });
-});
+app.get('/api/night-duty/photo-reminders/mine',auth,roles('guard','supervisor'),(req,res)=>
+  res.status(410).json({error:'Scheduled Night Duty reminder records are retired. Use the attendance-based Point Update monitor.'}));
 
 app.post('/api/night-duty/photo-reminders/:id/complete',auth,roles('guard','supervisor'),(req,res)=>{
   const reminderId=Number(req.params.id);
@@ -4665,6 +4804,10 @@ function ensurePointMonitoringSchema(done){
       updated_at TEXT NOT NULL,
       UNIQUE(staff_id,attendance_id,due_at)
     )`,
+    `CREATE INDEX IF NOT EXISTS idx_point_updates_attendance_time
+      ON point_updates(attendance_id,captured_at,id)`,
+    `CREATE INDEX IF NOT EXISTS idx_point_update_alerts_attendance
+      ON point_update_alerts(attendance_id,status,due_at)`,
     `CREATE TABLE IF NOT EXISTS point_alert_deliveries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       alert_id INTEGER NOT NULL,
@@ -4888,7 +5031,11 @@ function ensurePointMonitoringSchema(done){
       db.all('PRAGMA table_info(point_updates)',[],(columnError,columns)=>{
         if(columnError)return done(columnError);
         const hasDueAt=(columns||[]).some(column=>column.name==='due_at');
+        const hasSubmissionDate=(columns||[]).some(column=>column.name==='date');
         const createIndexes=()=>{
+          db.run(`UPDATE point_updates SET date=substr(captured_at,1,10)
+            WHERE date IS NULL OR date=''`,backfillError=>{
+          if(backfillError)return done(backfillError);
           db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_point_updates_due_key ON point_updates(staff_id,attendance_id,due_at)',indexError=>{
             if(indexError)return done(indexError);
             db.run('CREATE INDEX IF NOT EXISTS idx_point_alert_status ON point_update_alerts(status,missed_at)',alertIndexError=>{
@@ -4916,12 +5063,18 @@ function ensurePointMonitoringSchema(done){
                     });
                 });
             });
-            });
+          });
+          });
         };
-        if(hasDueAt)return createIndexes();
+        const ensureSubmissionDate=()=>{
+          if(hasSubmissionDate)return createIndexes();
+          db.run('ALTER TABLE point_updates ADD COLUMN date TEXT',dateAlterError=>
+            dateAlterError?done(dateAlterError):createIndexes());
+        };
+        if(hasDueAt)return ensureSubmissionDate();
         db.run('ALTER TABLE point_updates ADD COLUMN due_at TEXT',alterError=>{
           if(alterError)return done(alterError);
-          createIndexes();
+          ensureSubmissionDate();
         });
         });
       });
@@ -4987,6 +5140,12 @@ app.get('/api/locations', auth, (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     res.json(rows);
   });
+});
+
+// The old scheduled Alarm Task system is retired. Hourly monitoring is derived
+// only from active Night Duty attendance and point_updates server timestamps.
+app.use('/api/point-alarm-management',auth,(req,res)=>{
+  res.status(410).json({error:'Scheduled Alarm Tasks are retired. Use attendance-based hourly Point Updates.'});
 });
 
 function getPointAlarmLocationScope(user,callback){
@@ -5523,10 +5682,8 @@ app.delete('/api/locations/:id', adminOnly, (req, res) => {
 });
 
 function startPointMonitoringScheduler(){
-  setInterval(scanScheduledAlarms,15000);
-  setTimeout(scanScheduledAlarms,5000);
-  setInterval(scanNightDutyPhotoReminders,15000);
-  setTimeout(scanNightDutyPhotoReminders,5000);
+  setInterval(scanPointPushDue,15000);
+  setTimeout(scanPointPushDue,5000);
   setInterval(scanAttendanceAutoCheckout,10000);
   setTimeout(scanAttendanceAutoCheckout,5000);
   const expireRelievers=()=>expireRelieverAssignments(error=>{

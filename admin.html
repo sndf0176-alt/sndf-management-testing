@@ -61,9 +61,6 @@
         <button data-view="reliever">
           ♻ Reliever Management
         </button>
-        <button data-view="alarm-management">
-          📸 Point Update & Alarm Management
-        </button>
         <button data-view="account">
           ◉ Payroll & Accounts
         </button>
@@ -869,92 +866,6 @@
           </div>
         </section>
         <!-- END SECTION: SECTION -->
-        <section id="alarm-management" class="view hidden">
-          <h2>Point Update &amp; Alarm Management</h2>
-          <div class="panel">
-            <div class="download-toolbar">
-              <h3>Night Duty Missed Photo Reminders</h3>
-              <button type="button" class="action" id="refreshNightDutyMissed">Refresh</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Guard</th><th>ID</th><th>Location</th><th>Shift</th><th>Due</th><th>Reminders</th><th>Status</th></tr></thead>
-                <tbody id="nightDutyMissedRows"><tr><td colspan="7">Loading missed Night Duty photos…</td></tr></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="download-toolbar">
-              <h3>Registered Device Permissions</h3>
-              <button type="button" class="action" id="refreshRegisteredDevices">Refresh</button>
-            </div>
-            <p class="muted-note">Device identifiers are browser-generated and contain no password or authentication token.</p>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Staff</th><th>Role</th><th>Device ID</th><th>Camera</th><th>Notifications</th><th>Alarm</th><th>Push</th><th>Last Seen</th></tr></thead>
-                <tbody id="registeredDeviceRows"><tr><td colspan="8">Loading device permissions…</td></tr></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="panel">
-            <p class="muted-note">Search and choose a location, then select one or more shifts already configured in Shift Management. Saving applies to the selected shifts, removes unchecked shifts from this location's alarm setup, and leaves selected alarms OFF until enabled.</p>
-            <form id="alarmScheduleForm" class="download-toolbar point-alarm-config-form">
-              <label>Location ID
-                <input id="alarmScheduleLocationId" type="search" autocomplete="off" placeholder="Search location ID or name" aria-controls="alarmLocationSuggestionList" aria-autocomplete="list" required>
-                <div id="alarmLocationSuggestionList" class="location-suggestion-list hidden" role="listbox" aria-label="Location suggestions"></div>
-              </label>
-              <button class="action" id="lookupAlarmLocation" type="button">Find Location</button>
-              <label>Location Name
-                <input id="alarmScheduleLocationName" type="text" readonly placeholder="Location name">
-              </label>
-              <div class="alarm-shift-picker">
-                <span class="alarm-shift-picker-label" id="alarmShiftPickerLabel">Shift</span>
-                <button type="button" class="alarm-shift-picker-toggle" id="alarmShiftPickerToggle" aria-expanded="false" aria-controls="alarmScheduleShiftOptions" aria-labelledby="alarmShiftPickerLabel alarmShiftPickerSummary">
-                  <span id="alarmShiftPickerSummary">Select shift(s)</span><span aria-hidden="true">▾</span>
-                </button>
-                <div id="alarmScheduleShiftOptions" class="alarm-shift-dropdown hidden" role="group" aria-label="Configured shifts">
-                  <p class="muted-note">Find a location to load its shifts.</p>
-                </div>
-              </div>
-              <label>Point Update / Alarm Interval
-                <select id="alarmScheduleRepeat">
-                  <option value="30">30 Minutes</option>
-                  <option value="60" selected>1 Hour</option>
-                  <option value="120">2 Hours</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </label>
-              <label id="alarmScheduleCustomWrap" class="hidden">Custom Minutes
-                <input id="alarmScheduleCustom" type="number" min="1" max="720" value="60">
-              </label>
-              <label>Reminder Every (min)
-                <input id="alarmScheduleReminder" type="number" min="1" max="240" value="15" required>
-              </label>
-              <button class="action primary-action" type="submit">Save Location &amp; Shift Settings</button>
-              <span id="alarmScheduleMessage" class="muted-note" aria-live="polite"></span>
-            </form>
-          </div>
-          <div class="panel alarm-bulk-controls">
-            <button class="action success" type="button" id="startAllPointAlarms">START ALL ALARMS</button>
-            <button class="action danger" type="button" id="stopAllPointAlarms">STOP ALL ALARMS</button>
-            <button class="action" type="button" id="refreshScheduledAlarms">Refresh Status</button>
-          </div>
-          <div class="point-monitor-summary" id="scheduledAlarmSummary"></div>
-          <div class="panel table-wrap point-alarm-desktop-list">
-            <table>
-              <thead><tr><th>Location ID</th><th>Location Name</th><th>Selected Shift</th><th>Point Update Status</th><th>Alarm Status</th><th>Action</th></tr></thead>
-              <tbody id="alarmScheduleRows"><tr><td colspan="6">Loading saved location settings…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="point-alarm-mobile-cards" id="alarmScheduleCards"></div>
-          <div class="panel table-wrap">
-            <h3>Recent Point Update &amp; Alarm Tasks</h3>
-            <table>
-              <thead><tr><th>Staff</th><th>ID</th><th>Location</th><th>Shift</th><th>Scheduled</th><th>Last Photo / Update</th><th>Status</th></tr></thead>
-              <tbody id="scheduledAlarmTaskRows"><tr><td colspan="7">Loading task records…</td></tr></tbody>
-            </table>
-          </div>
-        </section>
         <section id="alarm-history" class="view hidden">
           <h2>Alarm History & Reports</h2>
           <div class="panel">

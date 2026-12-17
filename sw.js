@@ -10,6 +10,7 @@ self.addEventListener('push', event => {
   }
   const isScheduledAlarm = data.type === 'scheduled-alarm';
   const isNightDutyPhotoReminder = data.type === 'night-duty-photo-reminder';
+  const isPointUpdateAlert = String(data.type || '').startsWith('point-update-');
   const title = data.title || 'SNDF Point Update Due';
   const options = {
     body: data.body || 'Your Point Update is due.',
@@ -23,7 +24,7 @@ self.addEventListener('push', event => {
     data: { url: data.url || '/guard.html#point-update', type: data.type || 'general' },
     actions: isNightDutyPhotoReminder
       ? [{ action: 'upload-photo', title: 'Upload Photo' }]
-      : isScheduledAlarm || data.type === 'point-update-due'
+      : isScheduledAlarm || isPointUpdateAlert
         ? [{ action: 'update', title: '📷 Update Now' }]
         : []
   };

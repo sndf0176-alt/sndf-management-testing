@@ -121,57 +121,12 @@ async function main(){
       'one account may retain separate preferences for multiple devices');
     assert.equal(devices.data.some(device=>Object.prototype.hasOwnProperty.call(device,'password')),false);
 
-    let activeReminder;
-    for(let attempt=0;attempt<30;attempt++){
-      const result=await request('/api/night-duty/photo-reminders/mine',guardToken);
-      assert.equal(result.status,200);
-      activeReminder=(result.data.reminders||[]).find(item=>Number(item.attendance_id)>0);
-      if(activeReminder&&['TRIGGERED','MISSED'].includes(activeReminder.status))break;
-      await new Promise(resolve=>setTimeout(resolve,1000));
-    }
-    assert.ok(activeReminder,'an hourly reminder should be generated after Night Duty check-in');
-    assert.equal(activeReminder.status,'TRIGGERED','the due photo reminder should trigger on schedule');
-
-    await stopServer(server);
-    server=await startServer(port);
-    const restored=await request('/api/night-duty/photo-reminders/mine',guardToken);
-    assert.equal(restored.status,200);
-    assert.ok(restored.data.reminders.some(item=>item.id===activeReminder.id),
-      'pending Night Duty reminders should restore after server restart');
-
-    const forceMiss=new sqlite3.Database(dbPath);
-    await dbRun(forceMiss,`UPDATE night_duty_photo_reminders SET last_reminded_at=?
-      WHERE id=? AND status='TRIGGERED'`,
-    [new Date(Date.now()-6*60000).toISOString(),activeReminder.id]);
-    forceMiss.close();
-    let missed=[];
-    for(let attempt=0;attempt<25;attempt++){
-      const result=await request('/api/night-duty/photo-reminders/missed',adminToken);
-      assert.equal(result.status,200);
-      missed=result.data.filter(item=>item.id===activeReminder.id);
-      if(missed.length)break;
-      await new Promise(resolve=>setTimeout(resolve,1000));
-    }
-    assert.equal(missed.length,1,'an unsubmitted photo should be recorded as missed after five minutes');
-    const supervisorMissed=await request('/api/night-duty/photo-reminders/missed',supervisorToken);
-    assert.ok(supervisorMissed.data.some(item=>item.id===activeReminder.id),
-      'the assigned Supervisor should see missed photo reminders');
-    const notifyDb=new sqlite3.Database(dbPath);
-    const supervisorNotice=await dbGet(notifyDb,`SELECT id FROM notifications
-      WHERE staff_id='NS-1' AND type='night-duty-photo' LIMIT 1`);
-    const adminNotice=await dbGet(notifyDb,`SELECT id FROM notifications
-      WHERE staff_id='adi123' AND type='night-duty-photo' LIMIT 1`);
-    notifyDb.close();
-    assert.ok(supervisorNotice,'the assigned Supervisor should receive an in-app missed-photo alert');
-    assert.ok(adminNotice,'Admin should receive an in-app missed-photo alert');
-
-    const uploaded=await request(`/api/night-duty/photo-reminders/${activeReminder.id}/complete`,guardToken,'POST',{
-      photo:'data:image/jpeg;base64,Zm9v',client_captured_at:new Date().toISOString()
-    });
-    assert.equal(uploaded.status,200,JSON.stringify(uploaded.data));
-    assert.equal((await request(`/api/night-duty/photo-reminders/${activeReminder.id}/complete`,guardToken,'POST',{
-      photo:'data:image/jpeg;base64,Zm9v'
-    })).status,409,'duplicate photo uploads should not create duplicate completion records');
+    assert.equal((await request('/api/night-duty/photo-reminders/mine',guardToken)).status,410,
+      'the previous scheduled reminder list must not be used by the new monitor');
+    const retiredRows=new sqlite3.Database(dbPath);
+    const reminderCount=await dbGet(retiredRows,'SELECT COUNT(*) AS count FROM night_duty_photo_reminders');
+    retiredRows.close();
+    assert.equal(reminderCount.count,0,'Night Duty check-ins must not create scheduled reminder rows');
 
     const checkoutDb=new sqlite3.Database(dbPath);
     let checkedOut=await dbGet(checkoutDb,`SELECT check_out FROM attendance WHERE staff_id='CG-1'`);

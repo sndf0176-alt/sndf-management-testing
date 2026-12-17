@@ -152,8 +152,10 @@ document.addEventListener('keydown',event=>{
  if(event.key==='Escape')setDashboardSidebarOpen(false);
 });
 const initialSection=location.hash.slice(1);
-if(['point-update','alarm-management'].includes(initialSection)){
-  document.querySelector(`[data-view="${initialSection}"]`)?.click();
+if(initialSection==='alarm-management'){
+  document.querySelector(`[data-view="${isAdminRole?'point-updates':'point-update'}"]`)?.click();
+}else if(initialSection==='point-update'){
+  document.querySelector('[data-view="point-update"]')?.click();
 }
 // =====================================================
 // SECTION: FUNCTION api
@@ -449,7 +451,8 @@ function shiftPersonalAttendanceMonth(offset){
 }
 
 function renderPersonalAttendanceCalendar(rows){
- const rolePrefix=['guard','supervisor'].includes(role)?role:'';
+ const rolePrefixes={guard:'guard',supervisor:'supervisor',officer:'officer',field_officer:'fieldOfficer'};
+ const rolePrefix=rolePrefixes[role]||'';
  const calendar=$('#'+rolePrefix+'AttendanceCalendar');
  if(!calendar)return;
  if(!personalAttendanceMonth)personalAttendanceMonth=localDateInputValue().slice(0,7);
@@ -1332,6 +1335,10 @@ $('#guardAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttend
 $('#guardAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
 $('#supervisorAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(-1));
 $('#supervisorAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
+$('#officerAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(-1));
+$('#officerAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
+$('#fieldOfficerAttendancePrevMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(-1));
+$('#fieldOfficerAttendanceNextMonth')?.addEventListener('click',()=>shiftPersonalAttendanceMonth(1));
 
 $('#accountLocationSearch')?.addEventListener('input',renderAccountPayroll);
 $('#accountLocationSearch')?.addEventListener('change',renderAccountPayroll);
@@ -1761,7 +1768,33 @@ async function captureLivePointPhoto(){
 // SECTION: FUNCTION submitPointUpdate
 // =====================================================
 async function submitPointUpdate(){
-  try{const st=await api('/point-updates/status');if(st.photo_update_enabled===false||st.night_requirement_enabled===false)return alert(`Photo Update is OFF for ${st.location_name||st.location_code||'this Location'} • ${st.shift||'current shift'}.`);if(!st.required)return alert('Point Update is available during an active attendance shift.');if(!st.shift_active)return alert('An active attendance shift is required to submit a production Point Update.');if(!st.due)return alert(`Next update is due at ${new Date(st.due_at).toLocaleTimeString()}.`);if(!pointPhoto)capturePointPhoto();if(!pointPhoto)throw Error('Take the live photo first');await getPointGPS();if(!pointGPS)throw Error('Live GPS location is required');await api('/point-updates',{method:'POST',body:JSON.stringify({photo:pointPhoto,location:pointGPS})});msg('Hourly Point Update submitted ✓');stopPointAlarm();pointPhoto='';const img=$('#pointCaptured');if(img)img.src='';loadPointStatus();}catch(e){alert(e.message)}}
+  const button=$('#submitPointUpdateButton');
+  if(button)button.disabled=true;
+  try{
+    if(!pointPhoto)throw Error('Capture a live photo before submitting.');
+    const gps=await getPointGPS();
+    if(!gps)throw Error('Live GPS location is required.');
+    const result=await api('/point-updates',{
+      method:'POST',
+      body:JSON.stringify({
+        photo:pointPhoto,
+        location:gps,
+        status:$('#pointUpdateStatusInput')?.value.trim()||'All OK'
+      })
+    });
+    if(!result.id||!result.captured_at)throw Error('The server did not confirm the Point Update upload.');
+    pointPhoto='';
+    cameraManager.release();
+    $('#pointCaptured')?.removeAttribute('src');
+    stopPointAlarm();
+    msg(`Point Update submitted at ${new Date(result.captured_at).toLocaleTimeString()} ✓`);
+    await Promise.all([loadPointStatus(),loadPointUpdateHistory()]);
+  }catch(error){
+    alert(error.message);
+  }finally{
+    if(button)button.disabled=false;
+  }
+}
 // END SECTION: FUNCTION submitPointUpdate
 
 let scheduledAlarmAudio=null;
@@ -1970,20 +2003,34 @@ async function loadPointStatus(){
   try{
     const st=await api('/point-updates/status');
     const disabledByLocation=st.photo_update_enabled===false||st.night_requirement_enabled===false;
-    ['openPointCameraButton','capturePointPhotoButton','submitPointUpdateButton'].forEach(id=>{
-      const button=$('#'+id);if(button)button.disabled=disabledByLocation;
-    });
+    const active=!!st.required&&!!st.shift_active;
+    const due=active&&!!st.due;
+    const submitButton=$('#submitPointUpdateButton');
+    if(submitButton)submitButton.disabled=!active||disabledByLocation;
     const statusText=disabledByLocation
       ? `Photo Update & Alarm is OFF for ${st.location_name||st.location_code||'this Location'} • ${st.shift||'current shift'}.`
-      : !st.required?'Point Update is available during an active attendance shift.':
-      !st.shift_active?`No active attendance shift. ${st.last_at?`Last successful update: ${new Date(st.last_at).toLocaleString()}.`:''}`:
-      st.due?`⚠ ${st.location_name||st.location_code||'Location'} • ${st.shift||'Shift'} — Point Update DUE NOW. Grace ${st.grace_minutes} min. Last photo: ${st.last_at?new Date(st.last_at).toLocaleTimeString():'Shift started'}.`:
-      `${st.location_name||st.location_code||'Location'} • ${st.shift||'Shift'} — next photo due ${new Date(st.due_at).toLocaleTimeString()}. Last photo: ${st.last_at?new Date(st.last_at).toLocaleTimeString():'Shift started'}`;
+      : !st.required?st.reason||'Hourly Point Updates start after Night Duty check-in.':
+      !st.shift_active?`No active Night Duty check-in. ${st.last_at?`Last successful update: ${new Date(st.last_at).toLocaleString()}.`:''}`:
+      due?`Night Shift • ${st.location_name||st.location_code||'Assigned location'} — overdue by ${st.overdue_minutes} minute(s).`:
+      `Night Shift • ${st.location_name||st.location_code||'Assigned location'} — next Point Update due ${new Date(st.due_at).toLocaleTimeString()}.`;
     $('#pointStatus').textContent=statusText;
-    $('#pointStatus').className=st.required&&st.shift_active&&st.due?'point-due':'point-ok';
-    if(st.required&&st.shift_active&&st.due) notifyPointDue(st);
+    $('#pointStatus').className=due?'point-due':'point-ok';
+    const banner=$('#pointAlertBanner');
+    const overlay=$('#pointAlertOverlay');
+    const pointSection=$('#point-update');
+    const onPointSection=!!pointSection&&!pointSection.classList.contains('hidden');
+    if(st.attendance_id&&st.shift_end_at&&!st.shift_active&&onPointSection)cameraManager.release();
+    const alertText=`${st.location_name||st.location_code||'Assigned location'} • ${st.shift||'Night Shift'}: last successful photo ${st.last_at?new Date(st.last_at).toLocaleTimeString():'not yet submitted'}.`;
+    if($('#pointAlertMessage'))$('#pointAlertMessage').textContent=alertText;
+    if($('#pointAlertOverlayMessage'))$('#pointAlertOverlayMessage').textContent=alertText;
+    banner?.classList.toggle('hidden',!due);
+    overlay?.classList.toggle('hidden',!due||onPointSection||pointAlarmPromptDismissed);
+    if(due)showPointAlarmPopup(st);
     else stopPointAlarm();
-  }catch(e){}
+  }catch(error){
+    $('#pointStatus').textContent=`Unable to check Point Update status: ${error.message}`;
+    $('#pointStatus').className='point-ok';
+  }
 }
 // END SECTION: FUNCTION loadPointStatus
 
@@ -1993,6 +2040,7 @@ let pointAlarmContext=null;
 let pointAlarmEnabled=false;
 let pointAlarmAudio=null;
 let pointAlarmPromptDismissed=false;
+let pointAudioPlaybackBlocked=false;
 
 
 // =====================================================
@@ -2158,8 +2206,7 @@ async function initWebPush(preferences=devicePreferences){
 
 
 function playPointAlarmBeep(){
-  if(!pointAlarmEnabled)return;
-
+  if(pointAudioPlaybackBlocked)return;
   try{
     if(!pointAlarmAudio){
       pointAlarmAudio=new Audio('/purge_siren.mp3');
@@ -2169,14 +2216,15 @@ function playPointAlarmBeep(){
 
     if(pointAlarmAudio.paused){
       pointAlarmAudio.currentTime=0;
-
       pointAlarmAudio.play().catch(error=>{
-        console.log('Siren playback error:',error);
+        pointAudioPlaybackBlocked=true;
+        const warning=$('#alarmPushPermissionWarning');
+        if(warning)warning.textContent='Browser audio is blocked until you interact with the page. Tap POINT UPDATE to enable the audible alarm.';
+        console.info('Point Update audio requires a user gesture:',error.message);
       });
     }
-
-  }catch(e){
-    console.log('Siren error:',e);
+  }catch(error){
+    console.error('Point Update audio could not be started:',error.message);
   }
 }
 
@@ -2191,12 +2239,17 @@ function playPointAlarmBeep(){
 // =====================================================
 
 function showPointAlarmPopup(status){
+  const alertKey=`${status?.attendance_id||''}:${status?.due_at||''}`;
   const modal=$('#pointAlarmModal');
   if(modal&&!pointAlarmPromptDismissed){
     modal.classList.add('show');
     const message=$('#pointAlarmMessage');
     if(message)message.textContent=`${status?.location_name||status?.location_code||'Location'} • ${status?.shift||'Shift'}: photo update is due. Submit a live photo and GPS; the alarm continues until submission.`;
   }
+  const onPointSection=!$('#point-update')?.classList.contains('hidden');
+  $('#pointAlertOverlay')?.classList.toggle('hidden',onPointSection||pointAlarmPromptDismissed);
+  if(pointAlarmContext===alertKey)return;
+  pointAlarmContext=alertKey;
   playPointAlarmBeep();
   clearInterval(pointAlarmTimer);
   pointAlarmTimer=setInterval(()=>playPointAlarmBeep(),5000);
@@ -2204,12 +2257,17 @@ function showPointAlarmPopup(status){
 
 // END SECTION: FUNCTION showPointAlarmPopup
 
-function openPointUpdateFromAlarm(){
+async function openPointUpdateFromAlarm(){
   pointAlarmPromptDismissed=true;
   $('#pointAlarmModal')?.classList.remove('show');
-  const section=$('#point-update');
-  section?.classList.remove('hidden');
-  section?.scrollIntoView({behavior:'smooth'});
+  $('#pointAlertOverlay')?.classList.add('hidden');
+  pointAudioPlaybackBlocked=false;
+  playPointAlarmBeep();
+  const navigation=$('[data-view="point-update"]');
+  if(navigation)navigation.click();
+  else $('#point-update')?.classList.remove('hidden');
+  $('#point-update')?.scrollIntoView({behavior:'smooth'});
+  await openPointCamera();
 }
 
 // =====================================================
@@ -2234,6 +2292,9 @@ function stopPointAlarm(){
   if(modal){
     modal.classList.remove('show');
   }
+  $('#pointAlertBanner')?.classList.add('hidden');
+  $('#pointAlertOverlay')?.classList.add('hidden');
+  pointAlarmContext=null;
   pointAlarmPromptDismissed=false;
 }
 
@@ -2247,19 +2308,7 @@ function stopPointAlarm(){
 // =====================================================
 
 function notifyPointDue(status){
-  const now=Date.now();
-  if(now-lastPointNotification<15*60*1000){
-    showPointAlarmPopup(status);
-    return;
-  }
-  lastPointNotification=now;
   showPointAlarmPopup(status);
-  if('Notification' in window){
-    if(Notification.permission==='default')Notification.requestPermission();
-    if(Notification.permission==='granted')new Notification('SNDF Point Update Due',{
-      body:`${status?.location_name||status?.location_code||'Location'} • ${status?.shift||'Active shift'}: submit a live photo and GPS location.`
-    });
-  }
 }
 
 // END SECTION: FUNCTION notifyPointDue
@@ -2269,8 +2318,76 @@ function notifyPointDue(status){
 // =====================================================
 async function loadPointUpdates(){
   if(!isAdminRole||!$('#pointUpdateRows'))return;
-  try{const q=new URLSearchParams();const r=$('#pointUpdateRoleFilter')?.value||'all',l=$('#pointUpdateLocationFilter')?.value||'all',d=$('#pointUpdateDate')?.value||'';if(r!=='all')q.set('role',r);if(l!=='all')q.set('location',l);if(d)q.set('date',d);const rows=await api('/point-updates?'+q.toString());$('#pointUpdateRows').innerHTML=rows.map(x=>`<tr><td><img class="attendance-photo-thumb" src="${escape(x.photo)}" alt="Point photo" onclick="openAttendancePhoto('${escape(x.photo)}')"></td><td>${escape(new Date(x.captured_at).toLocaleTimeString())}</td><td>${escape(new Date(x.captured_at).toLocaleDateString())}</td><td>${escape(label(x.role))}</td><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_name||x.location_code||'—')}<small>${escape(x.location_code||'')}</small></td><td>${escape(x.location||'—')}</td><td>${escape(x.shift)}</td><td>${escape(x.status)}</td></tr>`).join('')||'<tr><td colspan="10">No Point Updates found.</td></tr>';}catch(e){console.log(e.message)}}
+  try{
+    const q=new URLSearchParams();
+    const roleFilter=$('#pointUpdateRoleFilter')?.value||'all';
+    const locationFilter=$('#pointUpdateLocationFilter')?.value||'all';
+    const date=$('#pointUpdateDate')?.value||'';
+    if(roleFilter!=='all')q.set('role',roleFilter);
+    if(locationFilter!=='all')q.set('location',locationFilter);
+    if(date)q.set('date',date);
+    const result=await api('/point-updates/history?'+q.toString());
+    $('#pointUpdateRows').innerHTML=(result.history||[]).map(item=>{
+      const eventAt=new Date(item.event_at||item.captured_at);
+      const photo=item.photo
+        ?`<img class="attendance-photo-thumb" src="${escape(item.photo)}" alt="Point photo">`
+        :'<span>—</span>';
+      const state=item.event_type==='MISSED'
+        ?`MISSED${item.alert_status?` • ${escape(item.alert_status)}`:''}`
+        :escape(item.status||'All OK');
+      return `<tr><td>${photo}</td><td>${escape(eventAt.toLocaleTimeString())}</td>
+        <td>${escape(eventAt.toLocaleDateString())}</td><td>${escape(label(item.role))}</td>
+        <td>${escape(item.name)}</td><td>${escape(item.staff_id)}</td>
+        <td>${escape(item.location_name||item.location_code||'—')}<small>${escape(item.location_code||'')}</small></td>
+        <td>${escape(item.location||'—')}</td><td>${escape(item.shift||'—')}</td><td>${state}</td></tr>`;
+    }).join('')||'<tr><td colspan="10">No Point Update history found.</td></tr>';
+  }catch(error){
+    $('#pointUpdateRows').innerHTML=`<tr><td colspan="10">${escape(error.message)}</td></tr>`;
+  }
+}
 // END SECTION: FUNCTION loadPointUpdates
+
+async function loadPointUpdateHistory(){
+  const rows=$('#pointUpdateHistoryRows');
+  if(!rows)return;
+  try{
+    const data=await api('/point-updates/history');
+    rows.innerHTML=(data.history||[]).map(item=>{
+      const time=new Date(item.event_at||item.captured_at).toLocaleString();
+      const photo=item.photo
+        ?`<img class="point-history-thumb" src="${escape(item.photo)}" alt="Point Update photo">`
+        :'<span>—</span>';
+      const status=item.event_type==='MISSED'
+        ?`MISSED${item.alert_status?` • ${escape(item.alert_status)}`:''}`
+        :escape(item.status||'All OK');
+      return `<tr><td>${photo}</td><td>${escape(time)}</td>
+        <td>${escape(item.location_name||item.location_code||'—')}<small>${escape(item.location_code||'')}</small></td>
+        <td>${escape(item.name)}<small>${escape(item.staff_id)} • ${escape(label(item.role))}</small></td>
+        <td>${status}</td></tr>`;
+    }).join('')||'<tr><td colspan="5">No Point Update history found.</td></tr>';
+  }catch(error){
+    rows.innerHTML=`<tr><td colspan="5">${escape(error.message)}</td></tr>`;
+  }
+}
+
+async function loadPointUpdateTeamStatus(){
+  const rows=$('#pointUpdateTeamRows');
+  if(!rows||role!=='supervisor')return;
+  try{
+    const data=await api('/point-updates/team-status');
+    rows.innerHTML=(data.rows||[]).map(item=>{
+      const status=item.monitoring_status==='MISSED'
+        ?'MISSED'
+        :item.monitoring_status==='OVERDUE'?'OVERDUE':'PENDING';
+      return `<tr><td>${escape(item.name)}</td><td>${escape(item.staff_id)}</td>
+        <td>${escape(item.location_name||item.location_code||'—')}</td><td>${escape(item.shift)}</td>
+        <td>${escape(item.last_at?new Date(item.last_at).toLocaleString():'No photo yet')}</td>
+        <td>${escape(new Date(item.due_at).toLocaleString())}</td><td><b>${status}</b></td></tr>`;
+    }).join('')||'<tr><td colspan="7">No currently active Night Duty Guards are assigned to you.</td></tr>';
+  }catch(error){
+    rows.innerHTML=`<tr><td colspan="7">${escape(error.message)}</td></tr>`;
+  }
+}
 
 function populatePointMonitorFilters(){
   const fill=(selector,roles,placeholder)=>{
@@ -2636,7 +2753,8 @@ async function loadPointMonitoringDashboard(){
     if(summaryBox)summaryBox.innerHTML=[
       ['Active Guards',summary.active_guards],['Assigned Locations',summary.assigned_locations],
       ['Updates Completed',summary.updates_completed],['Updates Pending',summary.updates_pending],
-      ['Missed Updates',summary.missed_updates],['Active Alarms',(data.alerts||[]).filter(alert=>['ACTIVE','ACKNOWLEDGED'].includes(alert.status)).length],
+      ['Overdue Updates',summary.overdue_updates],['Missed Updates',summary.missed_updates],
+      ['Active Alarms',(data.alerts||[]).filter(alert=>['ACTIVE','ACKNOWLEDGED'].includes(alert.status)).length],
       ['Last Update',data.last_update_at?new Date(data.last_update_at).toLocaleTimeString():'—'],
       ['Next Due',data.next_update_due_at?new Date(data.next_update_due_at).toLocaleTimeString():'—']
     ].map(([title,value])=>`<div class="point-monitor-stat"><small>${escape(title)}</small><b>${escape(value??0)}</b></div>`).join('');
@@ -2935,9 +3053,22 @@ $('#pointUpdateDate')?.addEventListener('change',()=>{loadPointUpdates();loadPoi
 if(['guard','supervisor'].includes(role)){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
   $('#enableAlarmPushFromHome')?.addEventListener('click',enablePointAlarm);
-  loadMyAlarmTasks();syncQueuedAlarmTasks();setInterval(loadMyAlarmTasks,15000);
-  loadNightDutyPhotoReminders();setInterval(loadNightDutyPhotoReminders,15000);
+  $('#submitPointUpdateButton')?.addEventListener('click',submitPointUpdate);
+  document.querySelectorAll('[data-open-point-update]').forEach(button=>
+    button.addEventListener('click',openPointUpdateFromAlarm));
+  loadPointStatus();
+  setInterval(loadPointStatus,15000);
+  loadPointUpdateHistory();
+  setInterval(loadPointUpdateHistory,60000);
+  if(role==='supervisor'){
+    loadPointUpdateTeamStatus();
+    setInterval(loadPointUpdateTeamStatus,30000);
+  }
   updatePushPermissionWarning();
+}
+if(isAdminRole){
+  loadPointUpdates();
+  setInterval(loadPointUpdates,60000);
 }
 if(role==='officer'){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);

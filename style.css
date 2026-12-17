@@ -3492,6 +3492,70 @@ body {
   border-radius:10px;
 }
 /* END CSS SECTION */
+.point-update-alert {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:12px;
+  padding:24px;
+  margin:16px 0;
+  border-radius:12px;
+  color:#fff;
+  background:#b5121b;
+  text-align:center;
+  box-shadow:0 8px 24px rgba(80,0,0,.25);
+}
+.point-update-alert.hidden {
+  display:none;
+}
+.point-update-alert b {
+  font-size:clamp(24px,5vw,40px);
+  letter-spacing:.04em;
+}
+.point-update-alert-overlay {
+  position:fixed;
+  inset:0;
+  z-index:3000;
+  display:grid;
+  place-items:center;
+  padding:24px;
+  color:#fff;
+  background:rgba(132,0,0,.97);
+  text-align:center;
+}
+.point-update-alert-overlay.hidden {
+  display:none;
+}
+.point-update-alert-overlay>div {
+  max-width:680px;
+}
+.point-update-alert-overlay h2 {
+  font-size:clamp(32px,8vw,64px);
+}
+.point-update-required-button {
+  min-width:220px;
+  min-height:64px;
+  background:#fff;
+  color:#9c1018;
+  font-size:22px;
+  font-weight:900;
+}
+.point-update-panel textarea {
+  width:100%;
+  min-height:72px;
+  margin:8px 0 12px;
+}
+.point-update-panel .point-due {
+  color:#fff;
+  background:#b5121b;
+}
+.point-history-thumb {
+  width:76px;
+  height:56px;
+  object-fit:cover;
+  border-radius:5px;
+}
+/* END CSS SECTION */
 .profile-view-page {
   max-width:1200px;
   margin:0 auto;
