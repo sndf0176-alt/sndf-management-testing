@@ -365,7 +365,63 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;populateDailyAttendanceLocations(a);renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadAlarmManagement();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadDirectTransferPoints();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+
+window._attendanceRows=a;
+populateDailyAttendanceLocations(a);
+renderStaff(s);
+
+if(isAdminRole){
+  fillGuardAssignmentOptions(s);
+  loadGuardAssignmentHistory();
+  loadAlarmManagement();
+}
+
+renderProfileRecords(s);
+fillCreateParent(s);
+fillSuspendMembers(s);
+renderAttendance(a);
+renderPersonalAttendanceCalendar(a);
+renderFines(f);
+renderAccount(ac);
+
+$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);
+
+loadPremiumDashboard(stats);
+fillTargets(s);
+fillAdvanceTargets(s);
+
+// Advance Payment History
+if(isAdminRole){
+  loadAdvanceHistory(s);
+}
+
+renderDaily(a);
+loadNotices();
+loadHelp();
+loadPointTransfers();
+loadTaskTargets();
+loadTasks();
+
+if(!isAdminRole)loadTransferPoints();
+if(isAdminRole||role==='field_officer')loadRelievers();
+
+if(isAdminRole){
+  loadPayroll();
+  loadReports();
+  loadDirectTransferPoints();
+}
+
+if(['admin','master_admin','field_officer'].includes(role))
+  loadShiftAssignments();
+
+if(['supervisor','officer','field_officer'].includes(role)){
+  loadTeamAttendance();
+  loadTeamPointMonitoring();
+}
+
+}catch(e){
+  console.log(e.message);
+}
 
 // END SECTION: FUNCTION refresh
 
@@ -754,6 +810,49 @@ function fillCreateParent(list){
 // =====================================================
 function fillAdvanceTargets(list){const sel=$('#advanceTarget');if(sel)sel.innerHTML='<option value="">Select Staff</option>'+list.filter(s=>['field_officer','officer','supervisor','guard'].includes(s.role)).map(s=>`<option value="${s.staff_id}">${escape(s.name)} — ${s.staff_id} (${label(s.role)})</option>`).join('')}
 // END SECTION: FUNCTION fillAdvanceTargets
+// ADVANCE PAYMENT HISTORY
+async function loadAdvanceHistory(staffList = staff) {
+  const tbody = $('#advanceHistoryRows');
+  if (!tbody || !isAdminRole) return;
+
+  try {
+    const rows = await api('/advances');
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="6">No Advance Payment History Found</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map(item => {
+      const person = (staffList || []).find(
+        s => s.staff_id === item.staff_id
+      );
+
+      const date = item.created_at
+        ? new Date(item.created_at).toLocaleString('en-IN')
+        : '—';
+
+      return `
+        <tr>
+          <td>${escape(date)}</td>
+          <td>${escape(person?.name || 'Unknown')}</td>
+          <td>${escape(item.staff_id || '—')}</td>
+          <td>₹${Number(item.amount || 0).toLocaleString('en-IN')}</td>
+          <td>${escape(item.note || '—')}</td>
+          <td>${escape(item.given_by || '—')}</td>
+        </tr>
+      `;
+    }).join('');
+
+  } catch (error) {
+    tbody.innerHTML =
+      '<tr><td colspan="6">History load failed: ' +
+      escape(error.message) + '</td></tr>';
+  }
+}
+// END ADVANCE PAYMENT HISTORY
+
 
 // =====================================================
 // SECTION: FUNCTION loadPayroll
