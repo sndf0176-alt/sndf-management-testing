@@ -4964,6 +4964,41 @@ app.put('/api/point-transfers/:id/reject',auth,roles('admin','master_admin'),(re
 // Notice / Help.
 app.get('/api/notices',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM notices ORDER BY id DESC LIMIT 200' : "SELECT * FROM notices WHERE to_role=? OR to_role='all' OR from_role=? ORDER BY id DESC LIMIT 200"; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role,req.user.role],res); });
 app.post('/api/notices',auth,roles('admin','master_admin'),(req,res)=>{const x=req.body||{},message=String(x.message||'').trim(); if(!x.to_role||!message)return res.status(400).json({error:'Recipient and message required'}); run('INSERT INTO notices(from_role,to_role,message,created_at) VALUES(?,?,?,?)',[req.user.role,x.to_role,message,new Date().toISOString()],res,()=>res.status(201).json({message:'Notice sent'}));});
+
+// EDIT NOTICE API
+app.put('/api/notices/:id',auth,roles('admin','master_admin'),(req,res)=>{
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({error:'Notice message is required'});
+
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0)
+    return res.status(400).json({error:'Invalid notice ID'});
+
+  db.run('UPDATE notices SET message=? WHERE id=?',
+    [message,id], function(e) {
+      if (e) return res.status(500).json({error:e.message});
+      if (!this.changes) return res.status(404).json({error:'Notice not found'});
+
+      audit(req.user,'NOTICE_UPDATED',String(id),message);
+      res.json({message:'Notice updated successfully'});
+    });
+});
+
+// DELETE NOTICE API
+app.delete('/api/notices/:id',auth,roles('admin','master_admin'),(req,res)=>{
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0)
+    return res.status(400).json({error:'Invalid notice ID'});
+
+  db.run('DELETE FROM notices WHERE id=?',[id],function(e) {
+    if (e) return res.status(500).json({error:e.message});
+    if (!this.changes) return res.status(404).json({error:'Notice not found'});
+
+    audit(req.user,'NOTICE_DELETED',String(id),'Notice deleted');
+    res.json({message:'Notice deleted successfully'});
+  });
+});
+
 app.get('/api/help',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM help_requests ORDER BY id DESC LIMIT 200':'SELECT * FROM help_requests WHERE from_id=? OR (from_id IS NULL AND from_role=?) ORDER BY id DESC LIMIT 200'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id,req.user.role],res); });
 app.post('/api/help',auth,(req,res)=>{const message=String(req.body?.message||'').trim(); if(!message)return res.status(400).json({error:'Help message required'}); run('INSERT INTO help_requests(from_role,from_id,message,created_at) VALUES(?,?,?,?)',[req.user.role,req.user.staff_id,message,new Date().toISOString()],res,()=>res.status(201).json({message:'Help request sent'}));});
 app.put('/api/help/:id/reply',auth,roles('admin','master_admin'),(req,res)=>{
