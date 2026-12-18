@@ -42,13 +42,11 @@
         <button data-view="daily">
           ◷ Daily Attendance
         </button>
-         <button data-view="attendance">
-          ▤ Attendance & Downloads
-        </button>
-        <button data-view="reliever">
+        
+       
+        
           ♻ Reliever Management
         </button>
-       
         <button data-view="account">
           ◉ My Account
         </button>
@@ -403,64 +401,85 @@
             <div class="attendance-calendar" id="fieldOfficerAttendanceCalendar"></div>
           </div>
           <div class="panel">
-            <p>
-              Download separate attendance sheets:
+            <h3>All Staff Monthly Attendance</h3>
+            <div class="download-toolbar">
+              <label>
+                Attendance Type
+                <select id="attendanceRoleFilter">
+                  <option value="all">All Staff</option>
+                  <option value="admin">Admin</option>
+                  <option value="master_admin">Master Admin</option>
+                  <option value="field_officer">Field Officer</option>
+                  <option value="officer">Officer</option>
+                  <option value="supervisor">Supervisor</option>
+                  <option value="guard">Guard</option>
+                </select>
+              </label>
+              <label>
+                Location
+                <select id="attendanceLocation">
+                  <option value="all">All Locations</option>
+                </select>
+              </label>
+              <label>
+                Duty Hours
+                <select id="attendanceDutyHours">
+                  <option value="all">All Duty Hours</option>
+                  <option value="8">8 Hours — 3 Shifts</option>
+                  <option value="12">12 Hours — 2 Shifts</option>
+                </select>
+              </label>
+              <label>
+                Shift
+                <select id="attendanceShift">
+                  <option value="all">All Shifts</option>
+                </select>
+              </label>
+              <label>
+                Attendance Month
+                <input id="attendanceMonth" type="month">
+              </label>
+              <label>
+                Search by ID
+                <input id="attendanceIdSearch" type="search" placeholder="Enter Staff ID">
+              </label>
+              <button class="action primary-action" id="downloadAttendanceMatrix">
+                ⬇ Download Attendance Sheet (.xlsx)
+              </button>
+            </div>
+            <p class="muted-note">
+              P = Present, A = Absent. Duty Count mein completed duty days (Half Day = 0.5), aur Shift Count mein completed shifts.
             </p>
-            <button class="action" onclick="downloadAttendance('admin')">
-              Admin Sheet
-            </button>
-            <button class="action" onclick="downloadAttendance('field_officer')">
-              Field Officer Sheet
-            </button>
-            <button class="action" onclick="downloadAttendance('supervisor')">
-              Supervisor Sheet
-            </button>
-            <button class="action" onclick="downloadAttendance('guard')">
-              Guard Sheet
-            </button>
           </div>
-          <div class="panel table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>
-                    ID
-                  </th>
-                  <th>
-                    Date
-                  </th>
-                  <th>
-                    Role
-                  </th>
-                  <th>
-                    Staff ID
-                  </th>
-                  <th>
-                    Name
-                  </th>
-                  <th>
-                    Shift
-                  </th>
-                  <th>
-                    In
-                  </th>
-                  <th>
-                    Out
-                  </th>
-                  <th>
-                    Hours
-                  </th>
-                  <th>
-                    Status
-                  </th>
-                  <th>
-                    Action
-                  </th>
-                </tr>
-              </thead>
-              <tbody id="attendanceRows">
-              </tbody>
+          <div class="panel table-wrap attendance-matrix-wrap">
+            <table class="attendance-matrix">
+              <thead id="attendanceMatrixHead"></thead>
+              <tbody id="attendanceMatrixRows"></tbody>
             </table>
+          </div>
+          <div class="panel">
+            <h3>Attendance Details — Live Submitted Records</h3>
+            <div class="table-wrap attendance-detail-wrap">
+              <table class="attendance-detail-table">
+                <thead>
+                  <tr>
+                    <th>Photo</th>
+                    <th>Name</th>
+                    <th>ID</th>
+                    <th>Role</th>
+                    <th>Location Code</th>
+                    <th>Attendance Location / GPS</th>
+                    <th>Shift</th>
+                    <th>Duty Hours</th>
+                    <th>Check In</th>
+                    <th>Check Out</th>
+                    <th>Hours</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="attendanceDetailRows"></tbody>
+              </table>
+            </div>
           </div>
         </section>
         <!-- END SECTION: SECTION -->

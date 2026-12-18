@@ -1978,7 +1978,7 @@ app.post('/api/shift-assignments',auth,roles('admin','master_admin','field_offic
 });
 // PROFILE UPDATE SHEET - Admin only. Exports current profile records as CSV.
 app.get('/api/profile-update-sheet',auth,roles('admin','master_admin'),(req,res)=>{
-  const allowed=['admin','field_officer','officer','supervisor','guard'];
+  const allowed=['admin','master_admin','field_officer','officer','supervisor','guard'];
   const role=String(req.query.role||'all');
   const location=String(req.query.location||'all');
   const params=[];
@@ -3963,20 +3963,20 @@ function getAttendanceCheckoutDetails(row,checkoutAt){
 }
 
 app.get('/api/attendance',auth,(req,res)=>{
-  // Admins can review all attendance. Every non-admin account sees only its own
-  // personal attendance here; team records are served separately by /api/team-attendance.
-  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  // Admins and Field Officers can review all attendance. Other accounts see
+  // only personal records here; team records are served separately.
+  const canReviewAll=['admin','master_admin','field_officer'].includes(req.user.role);
   const actualLocation=`COALESCE(a.duty_location_code,
     (SELECT h.to_location_code FROM guard_assignment_history h WHERE h.guard_id=a.staff_id
       AND h.assignment_type='PERMANENT' AND h.effective_date<=a.date ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
     (SELECT h.from_location_code FROM guard_assignment_history h WHERE h.guard_id=a.staff_id
       AND h.assignment_type='PERMANENT' ORDER BY h.effective_date,h.id LIMIT 1),s.location_code)`;
-  const sql=isAdmin
+  const sql=canReviewAll
     ? `SELECT a.*,s.role,${actualLocation} AS staff_location_code FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id ORDER BY a.id DESC`
     : `SELECT a.*,s.role,${actualLocation} AS staff_location_code FROM attendance a LEFT JOIN staff s ON s.staff_id=a.staff_id WHERE a.staff_id=? ORDER BY a.id DESC`;
   applyDueGuardAssignments(error=>{
     if(error)return res.status(500).json({error:error.message});
-    db.all(sql,isAdmin?[]:[req.user.staff_id],(queryError,rows)=>{
+    db.all(sql,canReviewAll?[]:[req.user.staff_id],(queryError,rows)=>{
       if(queryError)return res.status(500).json({error:queryError.message});
       signPhotoFields(rows||[],['photo','check_out_photo'])
         .then(signedRows=>res.json(signedRows))
@@ -4252,7 +4252,7 @@ function scanAttendanceAutoCheckout(){
 }
 
 app.delete('/api/attendance/:id',auth,roles('admin','master_admin'),(req,res)=>run('DELETE FROM attendance WHERE id=?',[req.params.id],res,()=>res.json({message:'Attendance deleted'})));
-app.get('/api/attendance/export',auth,roles('admin','master_admin'),(req,res)=>{
+app.get('/api/attendance/export',auth,roles('admin','master_admin','field_officer'),(req,res)=>{
   const wanted=req.query.role;
   const allowed=['admin','field_officer','officer','supervisor','guard'];
   const roleFilter=allowed.includes(wanted)?wanted:null;
