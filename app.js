@@ -88,14 +88,17 @@ function setDashboardSidebarOpen(open){
  toggle.setAttribute('aria-expanded',String(open));
 }
 $$('[data-view]').forEach((b,i)=>{
- b.onclick=()=>{
+ b.addEventListener('click',event=>{
+  event.preventDefault();
   cameraManager?.release();
+  const view=document.getElementById(b.dataset.view);
+  if(!view)return;
   $$('.view').forEach(v=>v.classList.add('hidden'));
-  $('#'+b.dataset.view)?.classList.remove('hidden');
+  view.classList.remove('hidden');
   $$('.sidebar [data-view],.sidebar [data-dashboard-page],.sidebar-nav-toggle').forEach(z=>z.classList.remove('active'));
   b.classList.add('active');
   setDashboardSidebarOpen(false);
- };
+ });
  if(i===0)b.classList.add('active');
 });
 $$('[data-dashboard-page]').forEach(link=>link.addEventListener('click',event=>{event.preventDefault();openDashboardPage(link.dataset.dashboardPage,link)}));
@@ -1111,13 +1114,18 @@ function fillAutoAttendance(){
 // SECTION: FUNCTION startLiveCamera
 // =====================================================
 async function startLiveCamera(){
-  try{
-    const v=$('#camera');
-    if(!v)return;
-    await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280,min:640},height:{ideal:720,min:360},aspectRatio:{ideal:16/9}});
-    return v;
+  const permission=await getCameraPermissionState();
+  if(permission==='denied'){
+    throw new Error('Camera access is blocked. Allow Camera from this site’s browser permissions, then try again.');
   }
-  catch(e){msg(e.message||'Camera permission is required. Allow access in browser settings and try again.','error');throw e;}
+  const v=$('#camera');
+  if(!v)return;
+  await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280,min:640},height:{ideal:720,min:360},aspectRatio:{ideal:16/9}});
+  if(permission!=='granted'||!devicePreferences.camera_setup_complete){
+    updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true})
+      .catch(error=>console.error('Camera permission status could not be saved:',error.message));
+  }
+  return v;
 }
 // END SECTION: FUNCTION startLiveCamera
 
@@ -1162,10 +1170,9 @@ $('#capturePhoto')?.addEventListener('click',async()=>{
     photo=captureHorizontalFrame(v,1280,.84);
     cameraManager.release();
     const img=$('#captured');if(img)img.src=photo;msg('Horizontal photo captured ✓');
-    await updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true});
-  }catch(error){cameraManager.release();alert(error.message);}
+  }catch(error){cameraManager.release();msg(error.message,'error');}
 });
-$('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){alert(error.message);}});
+$('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){msg(error.message,'error');}});
 $('#checkIn')?.addEventListener('click',async()=>{
   if(!currentShift())return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.','error');
   if(!photo)return msg('Check In se pehle photo lena zaroori hai.','error');
