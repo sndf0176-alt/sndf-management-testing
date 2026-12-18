@@ -1665,6 +1665,120 @@ async function loadNotifications(){
 if(isAdminRole)loadNotifications();
 // END SECTION: FUNCTION loadNotifications
 
+// =====================================================
+// SNDF SIDEBAR LIVE NOTIFICATION DOT SYSTEM
+// Fine, Notice and Task notifications
+// =====================================================
+
+const sndfMenuAlerts = {
+  fine: 0,
+  notice: 0,
+  tasks: 0
+};
+
+const sndfSeenKey = 'sndf_menu_seen_' + (user?.staff_id || 'unknown');
+
+function sndfGetSeen() {
+  try {
+    return JSON.parse(localStorage.getItem(sndfSeenKey) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function sndfSaveSeen(data) {
+  localStorage.setItem(sndfSeenKey, JSON.stringify(data));
+}
+
+function sndfAddMenuDot(viewName) {
+  const menu = document.querySelector(
+    `.sidebar [data-view="${viewName}"]`
+  );
+
+  if (!menu) return;
+
+  let dot = menu.querySelector('.sndf-notification-dot');
+
+  if (!dot) {
+    dot = document.createElement('span');
+    dot.className = 'sndf-notification-dot hidden';
+    dot.setAttribute('aria-label', 'New notification');
+    menu.appendChild(dot);
+  }
+
+  return dot;
+}
+
+const sndfMenuViews = {
+  fine: 'fine',
+  notice: 'notice',
+  tasks: 'tasks'
+};
+
+Object.keys(sndfMenuViews).forEach(key => {
+  sndfAddMenuDot(key);
+});
+
+function sndfUpdateMenuDot(type, latestId) {
+  const dot = sndfAddMenuDot(type);
+  if (!dot) return;
+
+  const seen = sndfGetSeen();
+  const lastSeen = Number(seen[type] || 0);
+
+  dot.classList.toggle(
+    'hidden',
+    Number(latestId || 0) <= lastSeen
+  );
+}
+
+async function sndfCheckMenuNotifications() {
+  try {
+    const [fines, notices, tasks] = await Promise.all([
+      api('/fines'),
+      api('/notices'),
+      api('/tasks')
+    ]);
+
+    const latestFine = Math.max(0, ...fines.map(x => Number(x.id) || 0));
+    const latestNotice = Math.max(0, ...notices.map(x => Number(x.id) || 0));
+    const latestTask = Math.max(0, ...tasks.map(x => Number(x.id) || 0));
+
+    sndfMenuAlerts.fine = latestFine;
+    sndfMenuAlerts.notice = latestNotice;
+    sndfMenuAlerts.tasks = latestTask;
+
+    sndfUpdateMenuDot('fine', latestFine);
+    sndfUpdateMenuDot('notice', latestNotice);
+    sndfUpdateMenuDot('tasks', latestTask);
+
+  } catch (error) {
+    console.error('SNDF menu notification error:', error);
+  }
+}
+
+// Menu open होने पर उस section का Dot हटाएँ
+document.querySelectorAll('.sidebar [data-view]').forEach(menu => {
+  menu.addEventListener('click', () => {
+    const type = menu.dataset.view;
+
+    if (!['fine', 'notice', 'tasks'].includes(type)) return;
+
+    const seen = sndfGetSeen();
+    seen[type] = sndfMenuAlerts[type] || 0;
+    sndfSaveSeen(seen);
+
+    menu.querySelector('.sndf-notification-dot')
+      ?.classList.add('hidden');
+  });
+});
+
+// तुरंत चेक और हर 30 सेकंड में अपडेट
+sndfCheckMenuNotifications();
+window.setInterval(sndfCheckMenuNotifications, 30000);
+
+// END SNDF SIDEBAR LIVE NOTIFICATION DOT SYSTEM
+
 
 function updateRelieverReturnLocation(s){
   const field=$('#relieverReturnLocationField'),select=$('#relieverReturnLocation');
