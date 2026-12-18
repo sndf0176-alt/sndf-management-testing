@@ -4370,7 +4370,22 @@ app.get('/api/notifications',auth,(req,res)=>all('SELECT * FROM notifications WH
 app.put('/api/notifications/:id/read',auth,(req,res)=>run('UPDATE notifications SET is_read=1 WHERE id=? AND staff_id=?',[req.params.id,req.user.staff_id],res,()=>res.json({ok:true})));
 
 // ADVANCE - Admin only.
-app.get('/api/advances',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role)?'SELECT * FROM advances ORDER BY id DESC':'SELECT * FROM advances WHERE staff_id=? ORDER BY id DESC'; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.staff_id],res); });
+app.get('/api/advances',auth,(req,res)=>{
+  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  const sql=isAdmin
+    ? `SELECT a.*, s.name AS staff_name, g.name AS given_by_name
+       FROM advances a
+       LEFT JOIN staff s ON s.staff_id=a.staff_id
+       LEFT JOIN staff g ON g.staff_id=a.given_by
+       ORDER BY a.id DESC`
+    : `SELECT a.*, s.name AS staff_name, g.name AS given_by_name
+       FROM advances a
+       LEFT JOIN staff s ON s.staff_id=a.staff_id
+       LEFT JOIN staff g ON g.staff_id=a.given_by
+       WHERE a.staff_id=?
+       ORDER BY a.id DESC`;
+  all(sql,isAdmin?[]:[req.user.staff_id],res);
+});
 app.post('/api/advances',auth,roles('admin','master_admin'),(req,res)=>{const x=req.body||{}; if(!x.staff_id||Number(x.amount)<=0)return res.status(400).json({error:'Staff ID and positive advance are required'}); run('INSERT INTO advances(staff_id,amount,note,given_by,created_at) VALUES(?,?,?,?,?)',[x.staff_id,Number(x.amount),x.note||'',req.user.staff_id,new Date().toISOString()],res,row=>{audit(req.user,'ADVANCE_ADDED',x.staff_id,`₹${x.amount}`);res.status(201).json({id:row.lastID,message:'Advance recorded'});});});
 
 app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>{
