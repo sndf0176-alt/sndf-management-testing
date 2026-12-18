@@ -365,7 +365,7 @@ async function loadPremiumDashboard(stats){
 async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
 if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
 
-window._attendanceRows=a;renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadAlarmManagement();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadDirectTransferPoints();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+window._attendanceRows=a;populateDailyAttendanceLocations(a);renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadAlarmManagement();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadDirectTransferPoints();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
 
 // END SECTION: FUNCTION refresh
 
@@ -604,6 +604,22 @@ function renderDaily(rows){
  const loc=($('#dailyLocation')?.value||'').trim().toLowerCase();
  const duty=$('#dailyDutyHours')?.value||'all'; const shift=$('#dailyShift')?.value||'all'; const idSearch=($('#dailyIdSearch')?.value||'').trim().toLowerCase();
  const list=rows.filter(x=>x.date===d).filter(x=>(!idSearch||String(x.staff_id||'').toLowerCase().includes(idSearch))).filter(x=>(!loc||String(x.staff_location_code||x.location_code||'').toLowerCase()===loc||String(x.location||'').toLowerCase().includes(loc))&&(duty==='all'||String(x.duty_hours)===duty)&&(shift==='all'||x.shift===shift));
+ const summary=$('#dailyLocationSummary');
+ if(summary){
+  const people=new Set(),byLocation=new Map();
+  list.forEach(row=>{
+   const staffId=String(row.staff_id||'').trim();
+   if(!staffId)return;
+   people.add(staffId);
+   const location=String(row.staff_location_code||row.location_code||row.location||'—');
+   if(!byLocation.has(location))byLocation.set(location,new Set());
+   byLocation.get(location).add(staffId);
+  });
+  summary.innerHTML=`<div class="attendance-summary-card"><span>Unique Staff</span><b>${people.size}</b></div>`+
+   [...byLocation.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([location,staffIds])=>
+    `<div class="attendance-summary-card"><span>${escape(location)}</span><b>${staffIds.size}</b></div>`
+   ).join('');
+ }
  b.innerHTML=list.map(x=>{
   const photos=[['Check-in',x.photo],['Check-out',x.check_out_photo]].filter(([,src])=>src);
   const photoCell=photos.length
@@ -1077,6 +1093,18 @@ function populateLocationSelects(){
 }
 // END SECTION: FUNCTION populateLocationSelects
 
+function populateDailyAttendanceLocations(attendanceRows){
+  const list=$('#dailyLocationList');
+  if(!list)return;
+  const locations=new Map(Object.values(locationConfigs||{}).map(location=>[String(location.code),String(location.name||'')]));
+  (attendanceRows||[]).forEach(row=>{
+    const code=String(row.staff_location_code||row.location_code||'').trim();
+    if(code&&!locations.has(code))locations.set(code,'');
+  });
+  list.innerHTML=[...locations.entries()].sort(([a],[b])=>a.localeCompare(b))
+    .map(([code,name])=>`<option value="${escape(code)}">${escape(name)}</option>`).join('');
+}
+
 
 // =====================================================
 
@@ -1337,7 +1365,19 @@ function updateShiftDropdown(id,dutyId){const sel=$(id), duty=$(dutyId)?.value||
 // =====================================================
 // SECTION: FUNCTION setupAttendanceFilters
 // =====================================================
-function setupAttendanceFilters(){updateShiftDropdown('#attendanceShift','#attendanceDutyHours');updateShiftDropdown('#dailyShift','#dailyDutyHours');$('#attendanceDutyHours')?.addEventListener('change',()=>updateShiftDropdown('#attendanceShift','#attendanceDutyHours'));$('#dailyDutyHours')?.addEventListener('change',()=>updateShiftDropdown('#dailyShift','#dailyDutyHours'));$('#attendanceLocation')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));$('#attendanceDutyHours')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));$('#attendanceShift')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));$('#dailyDutyHours')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyShift')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));}
+function setupAttendanceFilters(){
+  updateShiftDropdown('#attendanceShift','#attendanceDutyHours');
+  updateShiftDropdown('#dailyShift','#dailyDutyHours');
+  $('#attendanceDutyHours')?.addEventListener('change',()=>updateShiftDropdown('#attendanceShift','#attendanceDutyHours'));
+  $('#dailyDutyHours')?.addEventListener('change',()=>{
+    updateShiftDropdown('#dailyShift','#dailyDutyHours');
+    renderDaily(window._attendanceRows||[]);
+  });
+  $('#attendanceLocation')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));
+  $('#attendanceDutyHours')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));
+  $('#attendanceShift')?.addEventListener('change',()=>renderAttendance(window._attendanceRows||[]));
+  $('#dailyShift')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));
+}
 // END SECTION: FUNCTION setupAttendanceFilters
 
 setupAttendanceFilters();

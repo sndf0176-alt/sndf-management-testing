@@ -603,8 +603,46 @@
           <h2>
             Daily Attendance
           </h2>
+          <div class="panel">
+            <div class="download-toolbar">
+              <label>
+                Attendance Date
+                <input id="dailyDate" type="date">
+              </label>
+              <label>
+                Search by ID
+                <input id="dailyIdSearch" type="search" placeholder="Enter Staff ID">
+              </label>
+              <label>
+                Location Code
+                <input id="dailyLocation" list="dailyLocationList" type="text" placeholder="Enter location">
+              </label>
+              <datalist id="dailyLocationList"></datalist>
+              <label>
+                Duty Hours
+                <select id="dailyDutyHours">
+                  <option value="all">All Duty Hours</option>
+                  <option value="8">8 Hours — 3 Shifts</option>
+                  <option value="12">12 Hours — 2 Shifts</option>
+                </select>
+              </label>
+              <label>
+                Shift
+                <select id="dailyShift">
+                  <option value="all">All Shifts</option>
+                </select>
+              </label>
+              <button class="action primary-action" id="downloadDaily" type="button">
+                ⬇ Download Daily Attendance Sheet (.xlsx)
+              </button>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>Location-wise Staff Count</h3>
+            <div class="attendance-calendar-summary" id="dailyLocationSummary"></div>
+          </div>
           <div class="panel table-wrap">
-            <table>
+            <table class="daily-attendance-table">
               <thead>
                 <tr>
                   <th>
@@ -620,7 +658,13 @@
                     Name
                   </th>
                   <th>
+                    Location
+                  </th>
+                  <th>
                     Shift
+                  </th>
+                  <th>
+                    Duty Hours
                   </th>
                   <th>
                     In
