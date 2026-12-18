@@ -8,6 +8,13 @@ self.addEventListener('push', event => {
     }));
     return;
   }
+  if(data.type==='point-update-stop'){
+    event.waitUntil(self.registration.getNotifications().then(notifications=>{
+      notifications.filter(notification=>Number(notification.data?.alert_id)===Number(data.alert_id))
+        .forEach(notification=>notification.close());
+    }));
+    return;
+  }
   const isScheduledAlarm = data.type === 'scheduled-alarm';
   const isNightDutyPhotoReminder = data.type === 'night-duty-photo-reminder';
   const isPointUpdateAlert = String(data.type || '').startsWith('point-update-');
@@ -21,7 +28,7 @@ self.addEventListener('push', event => {
     requireInteraction: true,
     silent: false,
     vibrate: data.vibrate || (isScheduledAlarm ? [500, 250, 500, 250, 1000] : [300, 150, 300]),
-    data: { url: data.url || '/guard.html#point-update', type: data.type || 'general' },
+    data: { url: data.url || '/guard.html#point-update', type: data.type || 'general', alert_id: data.alert_id || null },
     actions: isNightDutyPhotoReminder
       ? [{ action: 'upload-photo', title: 'Upload Photo' }]
       : isScheduledAlarm || isPointUpdateAlert

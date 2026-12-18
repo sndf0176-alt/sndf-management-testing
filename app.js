@@ -1000,93 +1000,68 @@ async function loadProfile(){
 }
 // END SECTION: FUNCTION loadProfile
 
-
 // =====================================================
 // SECTION: FUNCTION loadNotices
 // =====================================================
 async function loadNotices(){
-  const b = $('#noticeRows');
-  if (!b) return;
-
-  try {
-    const rows = await api('/notices');
-
-    const mine = rows.filter(n =>
-      n.to_role === role ||
-      n.to_role === 'all' ||
-      n.from_role === role
-    );
-
-    b.innerHTML = mine.map(n => {
-      const canManage = isAdminRole &&
-        ['admin', 'master_admin'].includes(n.from_role);
-
-      return `
-        <div class="notice-item">
-          <b>${label(n.from_role)} → ${escape(n.to_role)}</b>
-          <p>${escape(n.message)}</p>
-          <small>${new Date(n.created_at).toLocaleString()}</small>
-
-          ${canManage ? `
-            <div class="notice-actions">
-              <button class="action" type="button"
-                onclick="editNotice(${Number(n.id)})">Edit</button>
-
-              <button class="action danger" type="button"
-                onclick="deleteNotice(${Number(n.id)})">Delete</button>
-            </div>
-          ` : ''}
-        </div>
-      `;
-    }).join('') || '<p>No notices.</p>';
-
-  } catch(e) {
-    b.innerHTML = `<p class="muted-note">${escape(e.message)}</p>`;
-  }
+  const b=$('#noticeRows');if(!b)return;
+  try{
+    const rows=await api('/notices');
+    const mine=rows.filter(n=>n.to_role===role||n.to_role==='all'||n.from_role===role);
+    b.innerHTML=mine.map(n=>`<div class="notice-item">
+      <b>${escape(label(n.from_role))} → ${escape(n.to_role)}</b>
+      <p>${escape(n.message)}</p>
+      <small>${new Date(n.created_at).toLocaleString()}</small>
+      ${isAdminRole?`<div class="notice-actions" style="display:flex;gap:8px;margin-top:10px">
+        <button class="action" type="button" onclick="editNotice(${Number(n.id)})">Edit</button>
+        <button class="action danger" type="button" onclick="deleteNotice(${Number(n.id)})">Delete</button>
+      </div>`:''}
+    </div>`).join('')||'<p>No notices.</p>';
+  }catch(e){b.innerHTML=`<p class="muted-note">${escape(e.message)}</p>`}
 }
-
-window.editNotice = async function(id) {
-  try {
-    const rows = await api('/notices');
-    const notice = rows.find(n => Number(n.id) === Number(id));
-
-    if (!notice) throw Error('Notice not found');
-
-    const message = prompt('Edit notice message:', notice.message || '');
-
-    if (message === null) return;
-    if (!message.trim()) throw Error('Notice cannot be empty');
-
-    const result = await api(`/notices/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ message: message.trim() })
-    });
-
-    msg(result.message || 'Notice updated');
-    await loadNotices();
-
-  } catch(e) {
-    alert(e.message);
-  }
-};
-
-window.deleteNotice = async function(id) {
-  if (!confirm('Are you sure you want to delete this notice?')) return;
-
-  try {
-    const result = await api(`/notices/${id}`, {
-      method: 'DELETE'
-    });
-
-    msg(result.message || 'Notice deleted');
-    await loadNotices();
-
-  } catch(e) {
-    alert(e.message);
-  }
-};
+async function editNotice(id){
+  const current=$(`#noticeRows [onclick="editNotice(${Number(id)})"]`)?.closest('.notice-item')?.querySelector('p')?.textContent||'';
+  const message=prompt('Edit notice message:',current);
+  if(message===null)return;
+  if(!message.trim())return alert('Notice message cannot be empty');
+  try{const result=await api(`/notices/${Number(id)}`,{method:'PUT',body:JSON.stringify({message:message.trim()})});msg(result.message||'Notice updated');await loadNotices();}
+  catch(e){alert(e.message)}
+}
+async function deleteNotice(id){
+  if(!confirm('Are you sure you want to delete this notice?'))return;
+  try{const result=await api(`/notices/${Number(id)}`,{method:'DELETE'});msg(result.message||'Notice deleted');await loadNotices();}
+  catch(e){alert(e.message)}
+}
+window.editNotice=editNotice;
+window.deleteNotice=deleteNotice;
 // END SECTION: FUNCTION loadNotices
 
+// =====================================================
+// SECTION: FUNCTION loadHelp
+// =====================================================
+async function loadHelp(){const b=$('#helpRows');if(!b)return;try{const rows=await api('/help');b.innerHTML=rows.map(n=>`<div class="notice-item"><b>${escape(label(n.from_role))} • ID: ${escape(n.from_id||'—')}</b><p>${escape(n.message)}</p><small>${new Date(n.created_at).toLocaleString()}</small>${n.response?`<p class="help-response"><b>Admin reply:</b> ${escape(n.response)}</p>`:''}${isAdminRole?`<form class="help-reply-form" data-help-reply="${n.id}"><textarea name="response" placeholder="Reply to this message" required></textarea><button class="action success" type="submit">Reply</button></form>`:''}</div>`).join('')||'<p>No help records.</p>'}catch(e){b.innerHTML=`<p class="muted-note">${escape(e.message)}</p>`}}
+// END SECTION: FUNCTION loadHelp
+
+// =====================================================
+// SECTION: FUNCTION downloadAttendance
+// =====================================================
+function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='all',layout='records',staffId=''){
+ const qs=new URLSearchParams();
+ if(r&&r!=='all')qs.set('role',r);
+ if(date)qs.set('date',date);
+ if(month)qs.set('month',month);
+ if(location&&location!=='all')qs.set('location',location);
+ if(dutyHours&&dutyHours!=='all')qs.set('duty_hours',dutyHours);
+ if(shift&&shift!=='all')qs.set('shift',shift);
+ if(layout==='matrix'||layout==='daily')qs.set('layout',layout);
+ if(layout!=='records'&&staffId)qs.set('staff_id',staffId);
+ qs.set('format','xlsx');
+ const url=API_URL+'/attendance/export?'+qs.toString();
+ fetch(url,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
+  .then(async response=>{
+   if(!response.ok){let data={};try{data=await response.json()}catch{}throw Error(data.error||'Download failed')}
+   return response.blob();
+  })
   .then(blob=>{
    const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');
    link.href=objectUrl;
@@ -1719,120 +1694,6 @@ async function loadNotifications(){
 }
 if(isAdminRole)loadNotifications();
 // END SECTION: FUNCTION loadNotifications
-
-// =====================================================
-// SNDF SIDEBAR LIVE NOTIFICATION DOT SYSTEM
-// Fine, Notice and Task notifications
-// =====================================================
-
-const sndfMenuAlerts = {
-  fine: 0,
-  notice: 0,
-  tasks: 0
-};
-
-const sndfSeenKey = 'sndf_menu_seen_' + (user?.staff_id || 'unknown');
-
-function sndfGetSeen() {
-  try {
-    return JSON.parse(localStorage.getItem(sndfSeenKey) || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function sndfSaveSeen(data) {
-  localStorage.setItem(sndfSeenKey, JSON.stringify(data));
-}
-
-function sndfAddMenuDot(viewName) {
-  const menu = document.querySelector(
-    `.sidebar [data-view="${viewName}"]`
-  );
-
-  if (!menu) return;
-
-  let dot = menu.querySelector('.sndf-notification-dot');
-
-  if (!dot) {
-    dot = document.createElement('span');
-    dot.className = 'sndf-notification-dot hidden';
-    dot.setAttribute('aria-label', 'New notification');
-    menu.appendChild(dot);
-  }
-
-  return dot;
-}
-
-const sndfMenuViews = {
-  fine: 'fine',
-  notice: 'notice',
-  tasks: 'tasks'
-};
-
-Object.keys(sndfMenuViews).forEach(key => {
-  sndfAddMenuDot(key);
-});
-
-function sndfUpdateMenuDot(type, latestId) {
-  const dot = sndfAddMenuDot(type);
-  if (!dot) return;
-
-  const seen = sndfGetSeen();
-  const lastSeen = Number(seen[type] || 0);
-
-  dot.classList.toggle(
-    'hidden',
-    Number(latestId || 0) <= lastSeen
-  );
-}
-
-async function sndfCheckMenuNotifications() {
-  try {
-    const [fines, notices, tasks] = await Promise.all([
-      api('/fines'),
-      api('/notices'),
-      api('/tasks')
-    ]);
-
-    const latestFine = Math.max(0, ...fines.map(x => Number(x.id) || 0));
-    const latestNotice = Math.max(0, ...notices.map(x => Number(x.id) || 0));
-    const latestTask = Math.max(0, ...tasks.map(x => Number(x.id) || 0));
-
-    sndfMenuAlerts.fine = latestFine;
-    sndfMenuAlerts.notice = latestNotice;
-    sndfMenuAlerts.tasks = latestTask;
-
-    sndfUpdateMenuDot('fine', latestFine);
-    sndfUpdateMenuDot('notice', latestNotice);
-    sndfUpdateMenuDot('tasks', latestTask);
-
-  } catch (error) {
-    console.error('SNDF menu notification error:', error);
-  }
-}
-
-// Menu open होने पर उस section का Dot हटाएँ
-document.querySelectorAll('.sidebar [data-view]').forEach(menu => {
-  menu.addEventListener('click', () => {
-    const type = menu.dataset.view;
-
-    if (!['fine', 'notice', 'tasks'].includes(type)) return;
-
-    const seen = sndfGetSeen();
-    seen[type] = sndfMenuAlerts[type] || 0;
-    sndfSaveSeen(seen);
-
-    menu.querySelector('.sndf-notification-dot')
-      ?.classList.add('hidden');
-  });
-});
-
-// तुरंत चेक और हर 30 सेकंड में अपडेट
-sndfCheckMenuNotifications();
-window.setInterval(sndfCheckMenuNotifications, 30000);
-
-// END SNDF SIDEBAR LIVE NOTIFICATION DOT SYSTEM
 
 
 function updateRelieverReturnLocation(s){

@@ -68,6 +68,8 @@ Reliever assignments support up to 31 consecutive days per submission; each date
 
 Temporary Duty and Permanent Transfer use dated assignment history, supervisor-scoped attendance, and an attendance duty-location snapshot. Admin and Master Admin can manage assignments and view the full history from **Create / Manage Members**. See [GUARD_DUAL_SUPERVISOR_TRANSFERS.md](./GUARD_DUAL_SUPERVISOR_TRANSFERS.md) for the data and API behavior.
 
+Field Officers can review all staff attendance from the monthly attendance view, including live attendance details and photos, and export the filtered monthly matrix. Other non-admin roles continue to see their own attendance and their separately authorized team records.
+
 ## Attendance-based Point Updates
 Use **Point Update Alarm Setup** in the Admin dashboard to search by Point Name or Point ID, select multiple points, and choose one or more configured shifts for each. Only saved point/shift combinations are monitored; existing SQLite settings and history tables are reused without deleting records. Monitoring supports active Guard and Supervisor attendance in any selected shift.
 

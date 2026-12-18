@@ -65,10 +65,12 @@ async function main() {
     await dbRun(db, `INSERT INTO locations(code,name,address,latitude,longitude,radius_meters,duty_hours)
       VALUES('LOC-A','Location A','',0,0,1000,12),('LOC-B','Location B','',0,0,1000,12),('LOC-C','Location C','',0,0,1000,12)`);
     for (const [role, id, location, parent] of [
+      ['field_officer', 'FO-TEST', 'LOC-A', ''],
       ['supervisor', 'SUP-A', 'LOC-A', 'FO-TEST'],
       ['supervisor', 'SUP-B', 'LOC-B', 'FO-TEST'],
       ['supervisor', 'SUP-C', 'LOC-C', 'FO-TEST'],
-      ['guard', 'G-TEST', 'LOC-A', 'SUP-A']
+      ['guard', 'G-TEST', 'LOC-A', 'SUP-A'],
+      ['guard', 'G-RELIEVER', 'LOC-A', 'SUP-A']
     ]) {
       await dbRun(db, `INSERT INTO staff(role,name,staff_id,password,post,salary,location_code,parent_id,status)
         VALUES(?,?,?,?,?,?,?,?,?)`, [role, id, id, password, role, 0, location, parent, 'active']);
@@ -93,6 +95,7 @@ async function main() {
     }
 
     const admin = await login('adi123', 'master_admin', 'Test-Admin-Password-123!');
+    const fieldOfficer = await login('FO-TEST', 'field_officer');
     const rolelessLogin = await request('/api/login', null, 'POST', {
       staff_id: 'G-TEST',
       password: 'test-password-123'
@@ -103,6 +106,38 @@ async function main() {
     const supervisorB = await login('SUP-B', 'supervisor');
     const supervisorC = await login('SUP-C', 'supervisor');
     const guard = await login('G-TEST', 'guard');
+    const relieverGuard = await login('G-RELIEVER', 'guard');
+    const allLocations = (await request('/api/locations', admin)).data;
+    const assignedLocationIds = allLocations
+      .filter(location => ['LOC-A', 'LOC-B'].includes(location.code))
+      .map(location => location.id);
+    const locationAssignment = await request('/api/location-assignments', admin, 'POST', {
+      staff_id: 'FO-TEST',
+      location_ids: assignedLocationIds
+    });
+    assert.equal(locationAssignment.status, 200, 'Field Officer test locations are assigned');
+    const selectedReliever = await request('/api/relievers/assign', fieldOfficer, 'POST', {
+      staff_id: 'G-RELIEVER',
+      location_code: 'LOC-B',
+      end_date: tomorrow,
+      duty_hours: 8,
+      shift: 'Night Shift 8H'
+    });
+    assert.equal(selectedReliever.status, 200, 'Field Officer can assign a reliever shift');
+    const relieverShift = await request('/api/shift-assignment/me', relieverGuard);
+    assert.equal(relieverShift.data.assigned_shift, 'Night Shift 8H');
+    assert.equal(relieverShift.data.duty_hours, 8);
+    assert.equal(relieverShift.data.location_code, 'LOC-B');
+    const allAttendanceForFieldOfficer = await request('/api/attendance', fieldOfficer);
+    assert.ok(allAttendanceForFieldOfficer.data.some(row => row.staff_id === 'G-TEST'),
+      'Field Officer can review another staff member attendance');
+    const guardAttendance = await request('/api/attendance', guard);
+    assert.ok(guardAttendance.data.length > 0 && guardAttendance.data.every(row => row.staff_id === 'G-TEST'),
+      'Guard attendance remains limited to personal records');
+    const fieldOfficerExport = await fetch(`http://127.0.0.1:${port}/api/attendance/export?layout=matrix&month=${yesterday.slice(0, 7)}`, {
+      headers: { Authorization: `Bearer ${fieldOfficer}` }
+    });
+    assert.equal(fieldOfficerExport.status, 200, 'Field Officer can export the all-staff attendance matrix');
     const temporary = {
       assignment_type: 'TEMPORARY',
       guard_id: 'G-TEST',
@@ -169,7 +204,7 @@ async function main() {
     assert.ok(!oldAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === today));
     assert.ok(newAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === today));
     assert.ok(!newAttendance.data.some(row => row.staff_id === 'G-TEST' && row.date === yesterday));
-    assert.equal(history.data.length, 2);
+    assert.equal(history.data.filter(row => row.guard_id === 'G-TEST').length, 2);
     const expireDb = new sqlite3.Database(path.join(base, 'sndf.db'));
     await dbRun(expireDb, `UPDATE guard_assignment_history SET end_date=?
       WHERE assignment_type='TEMPORARY' AND guard_id='G-TEST'`, [yesterday]);

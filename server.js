@@ -4965,36 +4965,28 @@ app.put('/api/point-transfers/:id/reject',auth,roles('admin','master_admin'),(re
 app.get('/api/notices',auth,(req,res)=>{ const sql=['admin','master_admin'].includes(req.user.role) ? 'SELECT * FROM notices ORDER BY id DESC LIMIT 200' : "SELECT * FROM notices WHERE to_role=? OR to_role='all' OR from_role=? ORDER BY id DESC LIMIT 200"; all(sql,['admin','master_admin'].includes(req.user.role)?[]:[req.user.role,req.user.role],res); });
 app.post('/api/notices',auth,roles('admin','master_admin'),(req,res)=>{const x=req.body||{},message=String(x.message||'').trim(); if(!x.to_role||!message)return res.status(400).json({error:'Recipient and message required'}); run('INSERT INTO notices(from_role,to_role,message,created_at) VALUES(?,?,?,?)',[req.user.role,x.to_role,message,new Date().toISOString()],res,()=>res.status(201).json({message:'Notice sent'}));});
 
-// EDIT NOTICE API
+// Edit an existing notice (Admin / Master Admin only).
 app.put('/api/notices/:id',auth,roles('admin','master_admin'),(req,res)=>{
-  const message = String(req.body?.message || '').trim();
-  if (!message) return res.status(400).json({error:'Notice message is required'});
-
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0)
-    return res.status(400).json({error:'Invalid notice ID'});
-
-  db.run('UPDATE notices SET message=? WHERE id=?',
-    [message,id], function(e) {
-      if (e) return res.status(500).json({error:e.message});
-      if (!this.changes) return res.status(404).json({error:'Notice not found'});
-
-      audit(req.user,'NOTICE_UPDATED',String(id),message);
-      res.json({message:'Notice updated successfully'});
-    });
+  const id=Number(req.params.id);
+  const message=String(req.body?.message||'').trim();
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Invalid notice ID'});
+  if(!message)return res.status(400).json({error:'Notice message is required'});
+  db.run('UPDATE notices SET message=? WHERE id=?',[message,id],function(err){
+    if(err)return res.status(500).json({error:err.message});
+    if(!this.changes)return res.status(404).json({error:'Notice not found'});
+    if(typeof audit==='function')audit(req.user,'NOTICE_UPDATED',String(id),message);
+    res.json({message:'Notice updated successfully'});
+  });
 });
 
-// DELETE NOTICE API
+// Delete an existing notice (Admin / Master Admin only).
 app.delete('/api/notices/:id',auth,roles('admin','master_admin'),(req,res)=>{
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0)
-    return res.status(400).json({error:'Invalid notice ID'});
-
-  db.run('DELETE FROM notices WHERE id=?',[id],function(e) {
-    if (e) return res.status(500).json({error:e.message});
-    if (!this.changes) return res.status(404).json({error:'Notice not found'});
-
-    audit(req.user,'NOTICE_DELETED',String(id),'Notice deleted');
+  const id=Number(req.params.id);
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Invalid notice ID'});
+  db.run('DELETE FROM notices WHERE id=?',[id],function(err){
+    if(err)return res.status(500).json({error:err.message});
+    if(!this.changes)return res.status(404).json({error:'Notice not found'});
+    if(typeof audit==='function')audit(req.user,'NOTICE_DELETED',String(id),'Notice deleted');
     res.json({message:'Notice deleted successfully'});
   });
 });

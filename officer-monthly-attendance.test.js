@@ -6,6 +6,14 @@ const fieldOfficerHtml = fs.readFileSync(path.join(__dirname, 'field-officer.htm
 const officerHtml = fs.readFileSync(path.join(__dirname, 'officer.html'), 'utf8');
 const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 
+assert.match(fieldOfficerHtml, /<button type="button" data-view="reliever" aria-controls="reliever">[\s\S]*?Reliever Management\s*<\/button>/,
+  'Field Officer Reliever Management navigation button is missing');
+for (const id of ['dailyDate', 'dailyIdSearch', 'dailyLocation', 'dailyLocationList', 'dailyDutyHours', 'dailyShift', 'dailyLocationSummary']) {
+  assert.ok(fieldOfficerHtml.includes(`id="${id}"`), `Field Officer daily attendance filter ${id} is missing`);
+}
+assert.ok(!fieldOfficerHtml.includes('id="manualAttendanceForm"'),
+  'Field Officer daily attendance must not include manual attendance controls');
+
 for (const [html, prefix] of [
   [fieldOfficerHtml, 'fieldOfficerAttendance'],
   [officerHtml, 'officerAttendance']

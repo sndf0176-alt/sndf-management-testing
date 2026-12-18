@@ -4459,28 +4459,3 @@ input:focus, select:focus, textarea:focus {
     font-size:18px;
   }
 }
-
-
-/* SNDF Sidebar Notification Red Dot */
-.sndf-notification-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  min-width: 9px;
-  background: #ff2020;
-  border-radius: 50%;
-  margin-left: 9px;
-  vertical-align: middle;
-  box-shadow: 0 0 0 3px rgba(255, 32, 32, 0.13);
-  animation: sndfDotPulse 1.5s infinite;
-}
-
-.sndf-notification-dot.hidden {
-  display: none !important;
-}
-
-@keyframes sndfDotPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
-
