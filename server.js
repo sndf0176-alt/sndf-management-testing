@@ -1816,7 +1816,7 @@ app.get('/api/shift-assignment/me',auth,(req,res)=>{
   const today=getLocalDate(new Date());
   applyDueGuardAssignments(syncError=>{
     if(syncError)return res.status(500).json({error:syncError.message});
-    get(`SELECT duty_shift,duty_hours,effective_date FROM guard_assignment_history
+    get(`SELECT duty_shift,duty_hours,effective_date,to_location_code FROM guard_assignment_history
       WHERE guard_id=? AND assignment_type='TEMPORARY' AND status='ACTIVE'
       AND effective_date<=? AND end_date>=? ORDER BY effective_date DESC,id DESC LIMIT 1`,
     [req.user.staff_id,today,today],(temporaryError,temporaryAssignment)=>{
@@ -1825,6 +1825,7 @@ app.get('/api/shift-assignment/me',auth,(req,res)=>{
         return res.json({
           assigned_shift:temporaryAssignment.duty_shift,
           duty_hours:Number(temporaryAssignment.duty_hours)||null,
+          location_code:temporaryAssignment.to_location_code,
           assigned_at:temporaryAssignment.effective_date
         });
       }
@@ -1834,10 +1835,11 @@ app.get('/api/shift-assignment/me',auth,(req,res)=>{
         return res.json({
           assigned_shift:req.user.reliever_shift||null,
           duty_hours:Number(req.user.reliever_duty_hours)||null,
+          location_code:req.user.location_code||null,
           assigned_at:req.user.assigned_at||null
         });
       }
-      get(`SELECT st.name AS assigned_shift,l.duty_hours,lst.start_time,lst.end_time,a.created_at
+      get(`SELECT st.name AS assigned_shift,a.location_code,l.duty_hours,lst.start_time,lst.end_time,a.created_at
         FROM regular_duty_assignments a
         JOIN shift_types st ON st.id=a.shift_type_id
         JOIN locations l ON l.code=a.location_code
@@ -1849,6 +1851,7 @@ app.get('/api/shift-assignment/me',auth,(req,res)=>{
         res.json({
           assigned_shift:(assignment&&assignment.assigned_shift)||req.user.assigned_shift||null,
           duty_hours:assignment?Number(assignment.duty_hours):Number(req.user.assigned_duty_hours)||null,
+          location_code:assignment?.location_code||req.user.location_code||null,
           shift_start:assignment&&assignment.start_time||null,
           shift_end:assignment&&assignment.end_time||null,
           assigned_at:(assignment&&assignment.created_at)||req.user.assigned_at||null

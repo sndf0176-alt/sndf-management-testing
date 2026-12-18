@@ -561,7 +561,7 @@ function renderAttendance(rows){
        <td>${escape(a.hours_worked||0)}</td>
        <td>${escape(a.attendance_status||'—')}</td>
      </tr>`;
-   }).join('')||'<tr><td colspan="11">No attendance details found for selected month/role.</td></tr>';
+   }).join('')||'<tr><td colspan="12">No attendance details found for selected month/role.</td></tr>';
  }
 }
 
@@ -1055,7 +1055,7 @@ async function loadLocationConfigs(){try{const rows=await api('/locations'); loc
 // =====================================================
 // SECTION: FUNCTION currentDutyHours
 // =====================================================
-function currentDutyHours(){if(Number(currentShiftAssignment?.duty_hours)===8)return 8;const code=String(user?.location_code||''); return Number(locationConfigs[code]?.duty_hours)===8?8:12;}
+function currentDutyHours(){const assignedHours=Number(currentShiftAssignment?.duty_hours);if(assignedHours===8||assignedHours===12)return assignedHours;const code=String(currentShiftAssignment?.location_code||user?.location_code||''); return Number(locationConfigs[code]?.duty_hours)===8?8:12;}
 // END SECTION: FUNCTION currentDutyHours
 
 // =====================================================
@@ -1102,7 +1102,7 @@ async function loadCurrentShiftAssignment(){
 // =====================================================
 function fillAutoAttendance(){
   const shift=currentShift();
-  const map={autoName:user?.name,autoStaffId:user?.staff_id,autoRole:label(user?.role),autoLocationCode:user?.location_code||'—',autoParentId:user?.parent_id||'—',autoShift:shift?`${shift} • ${currentDutyHours()} Hours Duty`:'Shift not assigned',autoDutyHours:currentDutyHours()+' Hours'};
+  const map={autoName:user?.name,autoStaffId:user?.staff_id,autoRole:label(user?.role),autoLocationCode:currentShiftAssignment?.location_code||user?.location_code||'—',autoParentId:user?.parent_id||'—',autoShift:shift?`${shift} • ${currentDutyHours()} Hours Duty`:'Shift not assigned',autoDutyHours:currentDutyHours()+' Hours'};
   Object.entries(map).forEach(([id,v])=>{const x=$('#'+id);if(x)x.textContent=v||'—'});
 }
 // END SECTION: FUNCTION fillAutoAttendance
@@ -3206,7 +3206,7 @@ loadProfile();refresh();
 if($('#p_staff_id')) $('#p_staff_id').value=user.staff_id;
 if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#profile-records')?.remove(); }
 if(!['admin','master_admin','field_officer'].includes(role))$('#suspend')?.remove();
-if(!isAdminRole) $$('[onclick^="downloadAttendance"]').forEach(b=>b.remove());
+if(!isAdminRole&&role!=='field_officer') $$('[onclick^="downloadAttendance"]').forEach(b=>b.remove());
 if(!['admin','field_officer','officer'].includes(role)) $('#fine')?.querySelector('.fine-form')?.remove();
 if(isAdminRole) $('#fine')?.querySelector('.fine-form')?.insertAdjacentHTML('afterend','<p>Admin may fine Guard or Supervisor.</p>');
 // Admin controls admin profile; Field Officer, Supervisor and Guard can submit their complete profile.
