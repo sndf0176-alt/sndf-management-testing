@@ -4829,26 +4829,61 @@ function buildSalaryWorkbook(period,reportLabel,locationCode,rows,headers,values
 }
 
 function buildAttendanceWorkbook(headers,values){
-  const rowXml=(rowIndex,items)=>`<row r="${rowIndex}">${items.map((value,index)=>{
-    const ref=`${excelColumnName(index+1)}${rowIndex}`;
-    return typeof value==='number'&&Number.isFinite(value)
-      ?`<c r="${ref}"><v>${value}</v></c>`
-      :`<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${excelXml(value)}</t></is></c>`;
-  }).join('')}</row>`;
+  const cellXml=(value,rowIndex,colIndex)=>{
+    const ref=`${excelColumnName(colIndex+1)}${rowIndex}`;
+    let style=0;
+    if(rowIndex===1) style=1;
+    else if(colIndex===0||colIndex===1||colIndex===2) style=2;
+    else if(colIndex===headers.length-1) style=6;
+    else if(value==='P') style=3;
+    else if(value==='H') style=4;
+    else if(value==='A') style=5;
+    if(typeof value==='number'&&Number.isFinite(value))return `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
+    return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${excelXml(value)}</t></is></c>`;
+  };
+  const rowXml=(rowIndex,items)=>`<row r="${rowIndex}" ht="${rowIndex===1?28:22}" customHeight="1">${items.map((value,index)=>cellXml(value,rowIndex,index)).join('')}</row>`;
   const lastColumn=excelColumnName(headers.length),lastRow=Math.max(1,values.length+1);
+  const widths=headers.map((header,index)=>index<3?(index===0?24:index===1?16:18):(index===headers.length-1?19:5.5));
+  const cols=`<cols>${widths.map((width,index)=>`<col min="${index+1}" max="${index+1}" width="${width}" customWidth="1"/>`).join('')}</cols>`;
   const worksheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
       <dimension ref="A1:${lastColumn}${lastRow}"/>
-      <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+      <sheetViews><sheetView workbookViewId="0"><pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>
+      ${cols}<sheetFormatPr defaultRowHeight="20"/>
       <sheetData>${rowXml(1,headers)}${values.map((row,index)=>rowXml(index+2,row)).join('')}</sheetData>
       <autoFilter ref="A1:${lastColumn}${lastRow}"/>
     </worksheet>`;
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <fonts count="3">
+        <font><sz val="10"/><name val="Calibri"/></font>
+        <font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font>
+        <font><b/><sz val="10"/><name val="Calibri"/></font>
+      </fonts>
+      <fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FF23844B"/><bgColor indexed="64"/></patternFill></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FFFFE699"/><bgColor indexed="64"/></patternFill></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FFF4CCCC"/><bgColor indexed="64"/></patternFill></fill>
+      </fills>
+      <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9E2D9"/></left><right style="thin"><color rgb="FFD9E2D9"/></right><top style="thin"><color rgb="FFD9E2D9"/></top><bottom style="thin"><color rgb="FFD9E2D9"/></bottom><diagonal/></border></borders>
+      <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+      <cellXfs count="7">
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
+        <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" />
+        <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>
+        <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" />
+        <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" />
+        <xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" />
+        <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>
+      </cellXfs>
+    </styleSheet>`;
   const files=[
-    {name:'[Content_Types].xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'},
+    {name:'[Content_Types].xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'},
     {name:'_rels/.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
     {name:'xl/workbook.xml',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Attendance" sheetId="1" r:id="rId1"/></sheets></workbook>'},
-    {name:'xl/_rels/workbook.xml.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'},
-    {name:'xl/worksheets/sheet1.xml',contents:worksheet}
+    {name:'xl/_rels/workbook.xml.rels',contents:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'},
+    {name:'xl/worksheets/sheet1.xml',contents:worksheet},
+    {name:'xl/styles.xml',contents:styles}
   ];
   return makeZip(files);
 }
