@@ -4538,25 +4538,31 @@ function getPayrollRows(period,cb){
      rows=(rows||[]).map(row=>{
        const monthlyGross=Math.max(0,Number(row.salary||0));
        const dailyRate=calendarDays?monthlyGross/calendarDays:0;
+       // Pay only for recorded duty days (including a weekly-off day if duty was actually worked).
+       // Half days are already represented as 0.5 in duty_days by the attendance query.
+       const dutyDays=Math.min(calendarDays,Math.max(0,Number(row.duty_days||0)));
+       const payableDays=dutyDays;
+       const earnedGross=Math.round(dailyRate*payableDays*100)/100;
        const weeklyOffWorkedDays=Math.max(0,Number(row.weekly_off_worked_days||0));
-       const weeklyOffOT=Math.round(dailyRate*2*weeklyOffWorkedDays*100)/100;
-       const basic=Math.round(monthlyGross*(10021/22000)*100)/100;
-       const da=Math.round(monthlyGross*(4134/22000)*100)/100;
-       const hra=Math.round(monthlyGross*(4225/22000)*100)/100;
-       const conveyance=Math.round(monthlyGross*(1100/22000)*100)/100;
-       const washing=Math.round(monthlyGross*(660/22000)*100)/100;
-       const bonusLeave=Math.round((monthlyGross-basic-da-hra-conveyance-washing)*100)/100;
+       const weeklyOffOT=0; // No automatic double-rate addition; pay is based on actual payable duty days.
+       const proration=calendarDays?payableDays/calendarDays:0;
+       const basic=Math.round(monthlyGross*(10021/22000)*proration*100)/100;
+       const da=Math.round(monthlyGross*(4134/22000)*proration*100)/100;
+       const hra=Math.round(monthlyGross*(4225/22000)*proration*100)/100;
+       const conveyance=Math.round(monthlyGross*(1100/22000)*proration*100)/100;
+       const washing=Math.round(monthlyGross*(660/22000)*proration*100)/100;
+       const bonusLeave=Math.round((earnedGross-basic-da-hra-conveyance-washing)*100)/100;
        const pfWages=basic+da;
        const employeePF=Math.round(pfWages*0.12);
-       const employeeESIC=monthlyGross<=21000?Math.round(monthlyGross*0.0075):0;
-       const employerESIC=monthlyGross<=21000?Math.round(monthlyGross*0.0325):0;
-       const professionalTax=month===2?300:200;
+       const employeeESIC=earnedGross<=21000?Math.round(earnedGross*0.0075):0;
+       const employerESIC=earnedGross<=21000?Math.round(earnedGross*0.0325):0;
+       const professionalTax=earnedGross>0?(month===2?300:200):0;
        const fine=Number(row.fine||0),advance=Number(row.advance||0),paid=Number(row.paid||0);
-       const grossWithOT=monthlyGross+weeklyOffOT;
+       const grossWithOT=earnedGross;
        const totalDeductions=employeePF+employeeESIC+professionalTax+fine+advance;
        const netPayable=Math.max(0,grossWithOT-totalDeductions);
        const remaining=Math.max(0,netPayable-paid);
-       return {...row,calendar_days:calendarDays,daily_rate:Math.round(dailyRate*100)/100,
+       return {...row,payable_days:payableDays,calendar_days:calendarDays,daily_rate:Math.round(dailyRate*100)/100,
          basic_salary:basic,da_vda:da,hra,conveyance_allowance:conveyance,washing_allowance:washing,
          bonus_leave_wages:bonusLeave,pf_wages:Math.round(pfWages*100)/100,
          employee_pf:employeePF,employer_pf:employeePF,employee_esic:employeeESIC,
