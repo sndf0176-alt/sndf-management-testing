@@ -4469,3 +4469,11 @@ input:focus, select:focus, textarea:focus {
   object-position:center !important;
   background:#081b2b;
 }
+/* Half-day attendance is highlighted yellow across monthly attendance sheets. */
+.half-day-cell,
+.attendance-calendar-date.attendance-half-day {
+  font-weight:800;
+  color:#765600;
+  background:#fff0a8;
+  border-color:#e3c64f;
+}

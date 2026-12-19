@@ -3915,12 +3915,12 @@ app.get('/api/staff/:id/profile-pdf',auth,roles('admin','master_admin'),(req,res
 });
 
 // ATTENDANCE - Two 12-hour shifts: Day 08:00-20:00 / Night 20:00-08:00.
-// Full shift = 12 hours. Checkout before 8 hours is automatically Half Day.
+// 12-hour shift attendance rule: under 6h = Absent (0 pay); 6h to under 12h = Half Day (0.5 pay); 12h+ = Present (1 pay).
 // Field Officer, Supervisor and Guard can mark/view ONLY their own attendance.
 const SHIFT_SCHEDULES = {
   // 12-hour locations: 2 shifts
-  'Day Shift': { start: '08:00', end: '20:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
-  'Night Shift': { start: '20:00', end: '08:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 8 },
+  'Day Shift': { start: '08:00', end: '20:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 6 },
+  'Night Shift': { start: '20:00', end: '08:00', targetHours: 12, dutyHours: 12, halfDayThreshold: 6 },
   // 8-hour locations: 3 shifts
   'Morning Shift': { start: '06:00', end: '14:00', targetHours: 8, dutyHours: 8 },
   'Evening Shift': { start: '14:00', end: '22:00', targetHours: 8, dutyHours: 8 },
@@ -3955,12 +3955,17 @@ function getAttendanceCheckoutDetails(row,checkoutAt){
   if(hours<0 || hours>24)return null;
   hours=Number(hours.toFixed(2));
   const dutyHours=Number(row.duty_hours)===8?8:12;
-  const halfDay=dutyHours===12 && hours<8;
+  const halfDay=dutyHours===12 && hours>=6 && hours<12;
+  const absent=dutyHours===12 && hours<6;
+  const overtimeHours=dutyHours===12 ? Math.max(0,Number((hours-12).toFixed(2))) : Math.max(0,Number((hours-dutyHours).toFixed(2)));
+  const status=absent?'Absent - Less Than 6 Hours':halfDay?'Half Day - 6 To Under 12 Hours':`Present - Shift Completed${overtimeHours>0?` + OT (${overtimeHours}h)`:''}`;
   return {
     hours,
     dutyHours,
     halfDay,
-    status:halfDay?'Half Day - Early Leave (< 8 Hours)':'Present - Shift Completed',
+    absent,
+    overtimeHours,
+    status,
     time:getLocalTime(checkoutAt)
   };
 }
@@ -4509,7 +4514,7 @@ function getPayrollRows(period,cb){
         ${locationAtPeriod} AS location_code,
         COALESCE((SELECT SUM(f.amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0) fine,
         COALESCE((SELECT SUM(a.amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0) advance,
-        COALESCE((SELECT SUM(CASE WHEN at.attendance_status LIKE 'Half Day%' THEN 0.5 ELSE 1 END)
+        COALESCE((SELECT SUM(CASE WHEN at.attendance_status LIKE 'Half Day%' THEN 0.5 WHEN at.attendance_status LIKE 'Absent%' THEN 0 ELSE 1 END)
           FROM attendance at WHERE at.staff_id=s.staff_id AND at.check_out IS NOT NULL AND substr(at.date,1,7)=?),0) duty_days,
         COALESCE((SELECT COUNT(*) FROM attendance at
           WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) attendance_marked_days,

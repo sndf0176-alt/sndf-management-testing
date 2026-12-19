@@ -488,12 +488,21 @@ function renderPersonalAttendanceCalendar(rows){
    const hasCheckIn=!!(entry?.records||[]).some(record=>record.check_in||record.check_in_at);
    let kind='absent',label='A - Absent';
 
+   const completed=(entry?.records||[]).filter(record=>record.check_out||record.check_out_at);
+   const payableForDate=completed.reduce((sum,record)=>{
+     const status=String(record.attendance_status||'').toLowerCase();
+     if(status.startsWith('absent'))return sum;
+     if(status.startsWith('half day'))return sum+0.5;
+     const hours=Number(record.hours_worked||0);
+     return sum+(hours>=12?1:hours>=6?0.5:0);
+   },0);
    if(/weekly\s*off|weekoff|off\s*day/.test(statusText)){
      kind='weekly-off';label='WO - Weekly Off';weeklyOff++;
    }else if(/leave/.test(statusText)){
      kind='leave';label='L - Leave';leave++;
-   }else if(hasCheckIn){
-     kind='present';label='P - Present';present++;
+   }else if(completed.length && payableForDate>0){
+     if(payableForDate>=1){kind='present';label=`P - Full Day${completed.some(r=>Number(r.hours_worked||0)>12)?' + OT':''}`;present++;}
+     else {kind='half-day';label='H - Half Day (0.5)';present+=0.5;}
    }else if(date>today){
      kind='future';label='Upcoming';
    }else{
@@ -540,7 +549,7 @@ function renderAttendance(rows){
      if(a.check_out){x.p+=a.attendance_status?.startsWith('Half Day')?0.5:1;x.shifts++;}
    });
    head.innerHTML='<tr><th>Name</th><th>ID</th><th>Location</th>'+Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')+'<th>Duty Count</th><th>Shift Count</th></tr>';
-   body.innerHTML=[...map.values()].map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const d=i+1,items=x.days[d]||[];if(!items.length)return '<td class="absent-cell">A</td>';const count=items.length;const labels=items.map(v=>String(v.shift).replace(' Shift','')).join(' + ');return `<td class="present-cell duplicate-attendance-cell" title="${escape(labels)}">${count>1?'P × '+count:'P'}${count>1?`<small class="shift-count-note">${escape(labels)}</small>`:''}</td>`}).join('')+`<td><b>${x.p}</b></td><td><b>${x.shifts}</b></td></tr>`).join('')||`<tr><td colspan="${days+5}">No attendance found for selected month/role.</td></tr>`;
+   body.innerHTML=[...map.values()].map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const d=i+1,items=x.days[d]||[];if(!items.length)return '<td class="absent-cell">A</td>';const count=items.length;const labels=items.map(v=>String(v.shift).replace(' Shift','')).join(' + ');const payable=items.reduce((sum,v)=>{const st=String(v.status||'').toLowerCase();if(st.startsWith('absent'))return sum;if(st.startsWith('half day'))return sum+.5;const h=Number(v.hours||0);return sum+(h>=12?1:h>=6?.5:0);},0);const half=payable>0&&payable<1;const full=payable>=1;return `<td class="${half?'half-day-cell':full?'present-cell':'absent-cell'} duplicate-attendance-cell" title="${escape(labels)} • ${payable} payable day(s)">${half?'H (0.5)':full?'P':'A'}${count>1?`<small class="shift-count-note">${escape(labels)}</small>`:''}</td>`}).join('')+`<td><b>${x.p}</b></td><td><b>${x.shifts}</b></td></tr>`).join('')||`<tr><td colspan="${days+5}">No attendance found for selected month/role.</td></tr>`;
  }
 
  // Detailed saved attendance records, including submitted live photo.
