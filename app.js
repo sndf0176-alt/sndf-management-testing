@@ -1840,22 +1840,30 @@ async function loadTeamAttendance(){
     const teamDayCount=new Date(teamYear,teamMonth,0).getDate();
     const filtered=rows.filter(x=>String(x.date||'').startsWith(month)), map=new Map();
     filtered.forEach(x=>{
-      if(!map.has(x.staff_id))map.set(x.staff_id,{name:x.name,staff_id:x.staff_id,days:{},p:0,uniqueDates:new Set()});
-      let g=map.get(x.staff_id);
+      if(!map.has(x.staff_id))map.set(x.staff_id,{name:x.name,staff_id:x.staff_id,days:{},hoursByDay:{},full:0,half:0,total:0});
+      const g=map.get(x.staff_id);
       const day=Number(String(x.date).slice(-2));
       const status=String(x.attendance_status||'').toLowerCase();
-      const hasCheckIn=!!(x.check_in||x.check_in_at);
-      if(/leave/.test(status)){g.days[day]='L';}
-      else if(/weekly\s*off|weekoff|off\s*day/.test(status)){g.days[day]='WO';}
-      else if(hasCheckIn){g.days[day]='P';}
-      if(g.days[day]==='P'&&!g.uniqueDates.has(day)){g.p+=1;g.uniqueDates.add(day);}
-      if(g.days[day]==='L'&&!g.uniqueDates.has(day)){g.uniqueDates.add(day);}
-      if(g.days[day]==='WO'&&!g.uniqueDates.has(day)){g.uniqueDates.add(day);}
+      const hours=Number(x.hours_worked ?? x.total_hours ?? 0) || 0;
+      g.hoursByDay[day]=(g.hoursByDay[day]||0)+hours;
+      // One calendar cell per date: 6-<12 hours = H; 12+ hours = P; below 6 = A.
+      // When the API supplies multiple shift rows for a date, their hours are combined.
+      const dayHours=g.hoursByDay[day];
+      let code=dayHours>=12?'P':dayHours>=6?'H':'A';
+      if(/absent|missed|incomplete/.test(status)&&dayHours<6)code='A';
+      if(!g.days[day] || (code==='P') || (code==='H' && g.days[day]!=='P'))g.days[day]=code;
     });
     [...map.values()].forEach(g=>{
-      for(let day=1;day<=teamDayCount;day++)if(!g.days[day])g.days[day]='A';
+      for(let day=1;day<=teamDayCount;day++){
+        const code=g.days[day]||'A';
+        g.days[day]=code;
+        if(code==='P')g.full+=1;
+        else if(code==='H')g.half+=1;
+      }
+      g.total=g.full+(g.half*0.5);
     });
-    $('#teamMonthlyRows').innerHTML=[...map.values()].map(g=>`<tr><td>${escape(g.name)}</td><td>${escape(g.staff_id)}</td>${Array.from({length:teamDayCount},(_,i)=>`<td>${escape(g.days[i+1]||'A')}</td>`).join('')}<td><b>${g.p}</b></td></tr>`).join('')||`<tr><td colspan="${teamDayCount+3}">No monthly attendance.</td></tr>`;
+    const cellStyle=code=>code==='P'?'background:#d9f2df;color:#176b38;font-weight:700':code==='H'?'background:#fff0a8;color:#765600;font-weight:700':'background:#ffe1e1;color:#a72b2b;font-weight:700';
+    $('#teamMonthlyRows').innerHTML=[...map.values()].map(g=>`<tr><td>${escape(g.name)}</td><td>${escape(g.staff_id)}</td>${Array.from({length:teamDayCount},(_,i)=>{const code=g.days[i+1]||'A';return `<td style="${cellStyle(code)};text-align:center">${code}</td>`;}).join('')}<td><b>${g.total.toFixed(1).replace(/\.0$/,'')}</b></td></tr>`).join('')||`<tr><td colspan="${teamDayCount+3}">No monthly attendance.</td></tr>`;
   }catch(e){console.log(e.message)}
 }
 // END SECTION: FUNCTION loadTeamAttendance
