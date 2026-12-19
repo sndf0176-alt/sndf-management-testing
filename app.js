@@ -927,11 +927,22 @@ function renderSalarySlipSearch(){
  b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">Print slip</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
 }
 function printSalarySlip(staffId){
- const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
- const fine=Number(s.fine||0),advance=Number(s.advance||0),paid=Number(s.paid||0),salary=Number(s.salary||0),net=Math.max(0,salary-fine-advance),remaining=Math.max(0,net-paid);
- const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups for salary slip.');
- const period=$('#accountPeriod')?.value||currentPayrollPeriod(),periodDate=new Date(`${period}-01T00:00:00`);
- w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>body{font:13px Inter,Segoe UI,Arial,sans-serif;color:#172b3a;padding:24px}.slip{border:1px solid #8aa4b7;max-width:900px;margin:auto}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between;padding:8px;border-bottom:1px solid #ccd5dc}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div><div class="row"><b>Salary</b><b>₹${salary.toLocaleString('en-IN')}</b></div><div class="row"><b>Duty Days</b><b>${Number(s.duty_days||0)}</b></div><div class="row"><b>Fine</b><b>₹${fine.toLocaleString('en-IN')}</b></div><div class="row"><b>Advance</b><b>₹${advance.toLocaleString('en-IN')}</b></div><div class="row"><b>Paid</b><b>₹${paid.toLocaleString('en-IN')}</b></div><div class="row total"><b>Net Salary Payable</b><b>₹${net.toLocaleString('en-IN')}</b></div><div class="row total"><b>Remaining</b><b>₹${remaining.toLocaleString('en-IN')}</b></div></div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
+  const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
+  const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups for salary slip.');
+  const period=$('#accountPeriod')?.value||currentPayrollPeriod(),periodDate=new Date(`${period}-01T00:00:00`);
+  const rows=[
+    ['Monthly Gross Salary',s.salary],['Basic Salary',s.basic_salary],['DA / VDA',s.da_vda],
+    ['HRA',s.hra],['Conveyance Allowance',s.conveyance_allowance],['Washing Allowance',s.washing_allowance],
+    ['Bonus + Leave Wages',s.bonus_leave_wages],['Daily Rate',s.daily_rate],
+    ['Weekly Off Worked Days',s.weekly_off_worked_days],['Weekly Off OT (Double Rate)',s.weekly_off_ot],
+    ['Gross Salary + OT',s.gross_with_ot],['Employee PF (12%)',s.employee_pf],
+    ['Employee ESIC',s.employee_esic],['Professional Tax',s.professional_tax],
+    ['Fine',s.fine],['Advance',s.advance],['Total Deductions',s.total_deductions],
+    ['Employer PF (not deducted)',s.employer_pf],['Employer ESIC (not deducted)',s.employer_esic],
+    ['Net Salary Payable',s.net_payable],['Paid',s.paid],['Remaining',s.remaining]
+  ];
+  w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>body{font:13px Arial,sans-serif;color:#172b3a;padding:24px}.slip{border:1px solid #8aa4b7;max-width:900px;margin:auto}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
 }
 // END SECTION: FUNCTION loadPayroll
 
@@ -1207,7 +1218,7 @@ async function startLiveCamera(){
   }
   const v=$('#camera');
   if(!v)return;
-  await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280,min:640},height:{ideal:720,min:360},aspectRatio:{ideal:16/9}});
+  await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:960}});
   if(permission!=='granted'||!devicePreferences.camera_setup_complete){
     updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true})
       .catch(error=>console.error('Camera permission status could not be saved:',error.message));
@@ -1235,8 +1246,29 @@ function getLiveGPS(){
 }
 // END SECTION: FUNCTION getLiveGPS
 
-function captureHorizontalFrame(video, maxWidth=1280, quality=.84){
-  return cameraManager.capture(video,maxWidth,quality);
+function captureHorizontalFrame(video, maxWidth=1600, quality=.88, metadata={}){
+  return cameraManager.capture(video,maxWidth,quality,metadata);
+}
+
+async function getAttendanceGPS(){
+  if(!navigator.geolocation)throw Error('This device does not support live GPS.');
+  return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(position=>{
+    const coords={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};
+    gpsCoords=coords;
+    updateGpsStatus(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)} (±${Math.round(coords.accuracy)}m)`);
+    resolve(coords);
+  },error=>reject(Error(error.message||'Unable to get live GPS location')),{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
+}
+
+async function captureAttendanceFrame(video){
+  const gps=await getAttendanceGPS();
+  const now=new Date();
+  const metadata={
+    date:now.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),
+    time:now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true}),
+    gps:`GPS ${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} • ±${Math.round(gps.accuracy)}m`
+  };
+  return {photo:captureHorizontalFrame(video,1600,.9,metadata),gps};
 }
 
 async function waitForCameraFrame(video){
@@ -1254,25 +1286,26 @@ $('#capturePhoto')?.addEventListener('click',async()=>{
   try{
     const v=await startLiveCamera();
     await waitForCameraFrame(v);
-    photo=captureHorizontalFrame(v,1280,.84);
+    const captured=await captureAttendanceFrame(v);
+    photo=captured.photo;
     cameraManager.release();
-    const img=$('#captured');if(img)img.src=photo;msg('Horizontal photo captured ✓');
+    const img=$('#captured');if(img)img.src=photo;msg('Full photo captured with date, time and live GPS ✓');
   }catch(error){cameraManager.release();msg(error.message,'error');}
 });
 $('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){msg(error.message,'error');}});
 $('#checkIn')?.addEventListener('click',async()=>{
   if(!currentShift())return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.','error');
   if(!photo)return msg('Check In se pehle photo lena zaroori hai.','error');
-  if(!gpsCoords)getLiveGPS();
   try{
-    const location=gpsCoords?`${gpsCoords.lat.toFixed(6)}, ${gpsCoords.lng.toFixed(6)} (±${Math.round(gpsCoords.accuracy)}m)`:'GPS unavailable';
+    const gps=await getAttendanceGPS();
+    const location=`${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;
     const d=await api('/attendance',{method:'POST',body:JSON.stringify({staff_id:user.staff_id,name:user.name,photo,location,shift:currentShift()})});
     openAttendanceId=d.id;photo='';$('#captured')?.removeAttribute('src');msg('Check In saved ✓ Take a fresh photo before Check Out.');refresh();
   }catch(e){msg(e.message,'error')}
 });
 $('#checkOut')?.addEventListener('click',async()=>{
   if(!photo)return msg('Take a fresh photo before Check Out.','error');
-  try{const d=await api('/attendance/current/checkout',{method:'PUT',body:JSON.stringify({photo})});openAttendanceId=null;photo='';$('#captured')?.removeAttribute('src');msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
+  try{const gps=await getAttendanceGPS();const location=`${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;const d=await api('/attendance/current/checkout',{method:'PUT',body:JSON.stringify({photo,location})});openAttendanceId=null;photo='';$('#captured')?.removeAttribute('src');msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
   catch(e){msg(e.message,'error')}
 });
 
@@ -1307,7 +1340,7 @@ function downloadUrl(path,filename){
 fillAutoAttendance(); getLiveGPS();
 $('#fineReason')?.addEventListener('change',e=>{const opt=e.target.selectedOptions[0];const amount=opt?.dataset?.amount||'';const x=$('#fineAmount');if(x && amount)x.value=amount;const custom=$('#fineCustomReason');if(custom && e.target.value)custom.value='';});
 
-$('#startFineCamera')?.addEventListener('click',async()=>{try{await cameraManager.open($('#fineCamera'),{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},aspectRatio:{ideal:16/9}});}catch(e){alert('Camera unavailable: '+e.message)}});
+$('#startFineCamera')?.addEventListener('click',async()=>{try{await cameraManager.open($('#fineCamera'),{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}});}catch(e){alert('Camera unavailable: '+e.message)}});
 $('#captureFinePhoto')?.addEventListener('click',()=>{const v=$('#fineCamera');if(!v?.videoWidth)return alert('Start camera first');const data=captureHorizontalFrame(v,1280,.86);$('#finePhoto').value=data;$('#finePreview').src=data;$('#finePreview').style.display='block';cameraManager.release();updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true}).catch(error=>console.error('Camera permission status could not be saved:',error.message));msg('Horizontal fine photo captured ✓')});
 $$('form[data-type]').forEach(form=>form.addEventListener('submit',async e=>{
   e.preventDefault();

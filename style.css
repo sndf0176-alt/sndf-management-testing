@@ -689,30 +689,33 @@ th {
 /* END CSS SECTION */
 .camera-grid video,.camera-grid img {
   width:100%;
-  aspect-ratio:16 / 9;
-  height:auto;
-  min-height:220px;
+  height:clamp(260px, 62vw, 520px);
+  min-height:260px;
+  aspect-ratio:auto;
   background:#102941;
-  object-fit:cover;
-  object-position:center;
+  object-fit:contain;
+  object-position:center center;
   border-radius:10px;
+  display:block;
 }
 .camera-grid video {
   display:block;
 }
 .fine-camera video,.fine-camera img,#fineCamera,#finePreview {
   width:min(100%,720px) !important;
-  aspect-ratio:16 / 9 !important;
-  height:auto !important;
-  min-height:0 !important;
-  object-fit:cover;
-  object-position:center;
+  aspect-ratio:auto !important;
+  height:clamp(260px, 62vw, 520px) !important;
+  min-height:260px !important;
+  object-fit:contain !important;
+  object-position:center center !important;
 }
 #pointCamera,#pointCaptured {
   width:100%;
   max-width:900px;
-  aspect-ratio:16 / 9;
-  height:auto;
+  aspect-ratio:auto;
+  height:clamp(260px, 62vw, 520px);
+  object-fit:contain;
+  object-position:center center;
   min-height:0;
   object-fit:cover;
   object-position:center;
@@ -4458,4 +4461,11 @@ input:focus, select:focus, textarea:focus {
     gap:6px;
     font-size:18px;
   }
+}
+
+/* Attendance evidence: show the complete captured frame without cropping. */
+#captured {
+  object-fit:contain !important;
+  object-position:center !important;
+  background:#081b2b;
 }

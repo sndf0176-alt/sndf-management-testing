@@ -59,34 +59,43 @@
     if(current)current.getTracks().forEach(track=>track.stop());
   }
 
-  function capture(video,maxWidth,quality){
+  function capture(video,maxWidth,quality,metadata={}){
     if(!video?.videoWidth||!video?.videoHeight)return '';
-    const width=Math.min(Number(maxWidth)||1280,1280);
-    const height=Math.round(width*9/16);
+    const maxDimension=Math.min(Number(maxWidth)||1600,1920);
+    const scale=Math.min(1,maxDimension/Math.max(video.videoWidth,video.videoHeight));
+    const width=Math.max(1,Math.round(video.videoWidth*scale));
+    const height=Math.max(1,Math.round(video.videoHeight*scale));
     const canvas=video.ownerDocument.createElement('canvas');
     canvas.width=width;
     canvas.height=height;
     const context=canvas.getContext('2d');
     if(!context)throw new Error('Could not prepare the camera photo.');
+    context.imageSmoothingEnabled=true;
     context.imageSmoothingQuality='high';
-    const sourceWidth=video.videoWidth;
-    const sourceHeight=video.videoHeight;
-    const portrait=sourceHeight>sourceWidth;
-    const rotatedWidth=portrait?sourceHeight:sourceWidth;
-    const rotatedHeight=portrait?sourceWidth:sourceHeight;
-    const scale=Math.max(width/rotatedWidth,height/rotatedHeight);
-    const drawWidth=rotatedWidth*scale;
-    const drawHeight=rotatedHeight*scale;
-    context.save();
-    if(portrait){
-      context.translate(width/2,height/2);
-      context.rotate(Math.PI/2);
-      context.drawImage(video,-drawWidth/2,-drawHeight/2,drawWidth,drawHeight);
-    }else{
-      context.drawImage(video,(width-drawWidth)/2,(height-drawHeight)/2,drawWidth,drawHeight);
+    // Preserve the complete camera frame: do not crop portrait photos into 16:9.
+    context.drawImage(video,0,0,width,height);
+    const lines=[metadata.date,metadata.time,metadata.address||metadata.gps].filter(Boolean);
+    if(lines.length){
+      const fontSize=Math.max(14,Math.round(width*.022));
+      const lineHeight=Math.round(fontSize*1.45);
+      const pad=Math.round(fontSize*.65);
+      const boxHeight=pad*2+lineHeight*lines.length;
+      context.save();
+      context.fillStyle='rgba(0,0,0,.72)';
+      context.fillRect(0,height-boxHeight,width,boxHeight);
+      context.font=`600 ${fontSize}px Arial, sans-serif`;
+      context.textBaseline='middle';
+      context.fillStyle='#fff';
+      lines.forEach((line,index)=>{
+        const text=String(line);
+        const maxTextWidth=width-pad*2;
+        let display=text;
+        while(display.length>8&&context.measureText(display).width>maxTextWidth)display=display.slice(0,-2)+'…';
+        context.fillText(display,pad,height-boxHeight+pad+lineHeight*(index+.5),maxTextWidth);
+      });
+      context.restore();
     }
-    context.restore();
-    return canvas.toDataURL('image/jpeg',Number(quality)||.84);
+    return canvas.toDataURL('image/jpeg',Math.min(.94,Math.max(.65,Number(quality)||.88)));
   }
 
   return {open,release,capture,isActive};

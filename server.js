@@ -4428,23 +4428,32 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
 // SECTION: FUNCTION accountForStaff
 // =====================================================
 function accountForStaff(staffId, payrollPeriod, cb){
+  if(payrollPeriod){
+    return getPayrollRows(payrollPeriod,(err,rows)=>{
+      if(err)return cb(err);
+      const row=(rows||[]).find(item=>item.staff_id===staffId);
+      if(!row)return cb(new Error('Staff not found'));
+      const staff={id:row.id,role:row.role,name:row.name,staff_id:row.staff_id,
+        post:row.post,salary:row.salary,contact_number:row.contact_number,status:row.status};
+      cb(null,{staff,duty_days:Number(row.duty_days||0),total_hours:0,
+        fine:Number(row.fine||0),advance:Number(row.advance||0),paid:Number(row.paid||0),
+        total_remaining:Number(row.remaining||0),payable_before_payment:Number(row.net_payable||0),
+        paid_status:row.payment_status==='PAID'});
+    });
+  }
   get('SELECT id,role,name,staff_id,post,salary,contact_number,status FROM staff WHERE staff_id=?',[staffId],(err,st)=>{
     if(err || !st) return cb(err || new Error('Staff not found'));
-    const periodParams=payrollPeriod?[staffId,payrollPeriod]:[staffId];
-    const periodClause=column=>payrollPeriod?` AND substr(${column},1,7)=?`:'';
-    db.get(`SELECT COALESCE(SUM(amount),0) fine FROM fines WHERE guard_id=?${periodClause('created_at')}`,periodParams,(fe,f)=>{
+    db.get('SELECT COALESCE(SUM(amount),0) fine FROM fines WHERE guard_id=?',[staffId],(fe,f)=>{
       if(fe)return cb(fe);
-      db.get(`SELECT COALESCE(SUM(amount),0) advance FROM advances WHERE staff_id=?${periodClause('created_at')}`,periodParams,(ae,a)=>{
+      db.get('SELECT COALESCE(SUM(amount),0) advance FROM advances WHERE staff_id=?',[staffId],(ae,a)=>{
         if(ae)return cb(ae);
-        db.get(`SELECT COALESCE(SUM(CASE WHEN attendance_status LIKE 'Half Day%' THEN 0.5 ELSE 1 END),0) duty_days,
-                       COALESCE(SUM(hours_worked),0) total_hours
-                FROM attendance WHERE staff_id=? AND check_out IS NOT NULL${periodClause('date')}`,periodParams,(de,d)=>{
+        db.get('SELECT COALESCE(SUM(CASE WHEN attendance_status LIKE \'Half Day%\' THEN 0.5 ELSE 1 END),0) duty_days, COALESCE(SUM(hours_worked),0) total_hours FROM attendance WHERE staff_id=? AND check_out IS NOT NULL',[staffId],(de,d)=>{
           if(de)return cb(de);
-          db.get(`SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE staff_id=?${payrollPeriod?" AND substr(COALESCE(NULLIF(payroll_period,''),paid_at),1,7)=?":''}`,periodParams,(pe,p)=>{
+          db.get('SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE staff_id=?',[staffId],(pe,p)=>{
             if(pe)return cb(pe);
-            const fine=Number(f?.fine||0), advance=Number(a?.advance||0), salary=Number(st.salary||0), paid=Number(p?.paid||0);
+            const fine=Number(f?.fine||0),advance=Number(a?.advance||0),salary=Number(st.salary||0),paid=Number(p?.paid||0);
             const payable=Math.max(0,salary-fine-advance);
-            cb(null,{staff:st,duty_days:Number(d?.duty_days||0),total_hours:Number(d?.total_hours||0),fine,advance,paid,total_remaining:Math.max(0,payable-paid),payable_before_payment:payable,paid_status:paid>=payable && payable>0});
+            cb(null,{staff:st,duty_days:Number(d?.duty_days||0),total_hours:Number(d?.total_hours||0),fine,advance,paid,total_remaining:Math.max(0,payable-paid),payable_before_payment:payable,paid_status:paid>=payable&&payable>0});
           });
         });
       });
@@ -4512,6 +4521,9 @@ function getPayrollRows(period,cb){
           WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) leave_days,
         COALESCE((SELECT SUM(CASE WHEN at.attendance_status='Weekly Off' THEN 1 ELSE 0 END) FROM attendance at
           WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) weekly_off_days,
+        COALESCE((SELECT SUM(CASE WHEN lower(at.attendance_status) IN
+          ('weekly off worked','weekly off duty','wo worked','wo duty','weeklyoff worked') THEN 1 ELSE 0 END)
+          FROM attendance at WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) weekly_off_worked_days,
         COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.staff_id=s.staff_id
           AND COALESCE(NULLIF(pay.payroll_period,''),substr(pay.paid_at,1,7))=?),0) paid
       FROM staff s
@@ -4519,7 +4531,43 @@ function getPayrollRows(period,cb){
         AND s.role IN ('field_officer','officer','supervisor','guard')
     ) p LEFT JOIN locations l ON upper(trim(l.code))=upper(trim(p.location_code))
     ORDER BY CASE p.role WHEN 'field_officer' THEN 1 WHEN 'supervisor' THEN 2 ELSE 3 END,p.name`;
-  db.all(sql,[payrollPeriodEnd(period),period,period,period,period,period,period,period,period,period],cb);
+  db.all(sql,[payrollPeriodEnd(period),period,period,period,period,period,period,period,period,period,period],(err,rows)=>{
+     if(err)return cb(err);
+     const [year,month]=period.split('-').map(Number);
+     const calendarDays=new Date(year,month,0).getDate();
+     rows=(rows||[]).map(row=>{
+       const monthlyGross=Math.max(0,Number(row.salary||0));
+       const dailyRate=calendarDays?monthlyGross/calendarDays:0;
+       const weeklyOffWorkedDays=Math.max(0,Number(row.weekly_off_worked_days||0));
+       const weeklyOffOT=Math.round(dailyRate*2*weeklyOffWorkedDays*100)/100;
+       const basic=Math.round(monthlyGross*(10021/22000)*100)/100;
+       const da=Math.round(monthlyGross*(4134/22000)*100)/100;
+       const hra=Math.round(monthlyGross*(4225/22000)*100)/100;
+       const conveyance=Math.round(monthlyGross*(1100/22000)*100)/100;
+       const washing=Math.round(monthlyGross*(660/22000)*100)/100;
+       const bonusLeave=Math.round((monthlyGross-basic-da-hra-conveyance-washing)*100)/100;
+       const pfWages=basic+da;
+       const employeePF=Math.round(pfWages*0.12);
+       const employeeESIC=monthlyGross<=21000?Math.round(monthlyGross*0.0075):0;
+       const employerESIC=monthlyGross<=21000?Math.round(monthlyGross*0.0325):0;
+       const professionalTax=month===2?300:200;
+       const fine=Number(row.fine||0),advance=Number(row.advance||0),paid=Number(row.paid||0);
+       const grossWithOT=monthlyGross+weeklyOffOT;
+       const totalDeductions=employeePF+employeeESIC+professionalTax+fine+advance;
+       const netPayable=Math.max(0,grossWithOT-totalDeductions);
+       const remaining=Math.max(0,netPayable-paid);
+       return {...row,calendar_days:calendarDays,daily_rate:Math.round(dailyRate*100)/100,
+         basic_salary:basic,da_vda:da,hra,conveyance_allowance:conveyance,washing_allowance:washing,
+         bonus_leave_wages:bonusLeave,pf_wages:Math.round(pfWages*100)/100,
+         employee_pf:employeePF,employer_pf:employeePF,employee_esic:employeeESIC,
+         employer_esic:employerESIC,professional_tax:professionalTax,
+         weekly_off_worked_days:weeklyOffWorkedDays,weekly_off_ot:weeklyOffOT,
+         overtime:weeklyOffOT,gross_with_ot:grossWithOT,total_deductions:totalDeductions,
+         net_payable:netPayable,remaining,
+         payment_status:remaining<=0&&grossWithOT>0?'PAID':paid>0?'PARTIAL':'PENDING'};
+     });
+     cb(null,rows);
+   });
 }
 
 app.get('/api/account/payslip',auth,(req,res)=>{
