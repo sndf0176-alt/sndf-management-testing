@@ -4291,7 +4291,7 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin','field_office
   if(where.length)sql+=' WHERE '+where.join(' AND ');
   sql+=' ORDER BY a.date DESC,a.id DESC';
   const format=String(req.query.format||'xlsx').toLowerCase();
-  if(!['xlsx','csv'].includes(format))return res.status(400).json({error:'Choose Excel (.xlsx) or CSV format'});
+  if(!['xlsx','csv','pdf'].includes(format))return res.status(400).json({error:'Choose PDF, Excel (.xlsx), or CSV format'});
   db.all(sql,params,(error,rows)=>{
     if(error)return res.status(500).json({error:error.message});
     let headers=['Date','Staff ID','Name','Role','Location Code','Duty Hours','Shift','Check In','Check Out','Hours','Status','Attendance Location'];
@@ -4317,6 +4317,21 @@ app.get('/api/attendance/export',auth,roles('admin','master_admin','field_office
       : layout==='daily'
         ? `attendance-daily-${dateFilter}`
         : `${roleFilter||'all'}-${dateFilter||monthFilter||'all'}-attendance`;
+    if(format==='pdf'){
+      const filenamePdf=`${filename}.pdf`;
+      res.setHeader('Content-Type','application/pdf');
+      res.setHeader('Content-Disposition',`attachment; filename="${filenamePdf}"`);
+      const doc=new PDFDocument({size:'A3',layout:'landscape',margin:20,info:{Title:'SNDF Attendance Report',Author:'SNDF Management'}});
+      doc.on('error',pdfError=>{console.error('Attendance PDF export failed:',pdfError.message);if(!res.headersSent)res.status(500).end();else res.destroy(pdfError)});
+      doc.pipe(res);
+      const pageWidth=doc.page.width-40, colWidth=pageWidth/Math.max(headers.length,1), fontSize=headers.length>18?4.5:7;
+      let y=42, rowHeight=headers.length>18?16:22;
+      const heading=()=>{doc.font('Helvetica-Bold').fontSize(15).fillColor('#123b5d').text('SNDF MANAGEMENT — ATTENDANCE REPORT',20,18);doc.font('Helvetica').fontSize(8).fillColor('#333').text(`Generated: ${new Date().toLocaleString('en-IN')}    ${layout==='matrix'?'Monthly matrix':layout==='daily'?'Daily attendance':'Attendance records'}`,20,35);};
+      const drawHeader=()=>{let x=20;headers.forEach((h,i)=>{doc.rect(x,y,colWidth,rowHeight).fill('#155bb2');doc.fillColor('#fff').font('Helvetica-Bold').fontSize(fontSize).text(String(h),x+1,y+3,{width:colWidth-2,height:rowHeight-4,lineBreak:false,ellipsis:true});x+=colWidth});y+=rowHeight;};
+      heading();drawHeader();
+      values.forEach((row,index)=>{if(y+rowHeight>doc.page.height-20){doc.addPage({size:'A3',layout:'landscape',margin:20});y=20;drawHeader()}let x=20;row.forEach(value=>{doc.rect(x,y,colWidth,rowHeight).stroke('#b7c5d1');doc.fillColor('#172b3a').font('Helvetica').fontSize(fontSize).text(String(value??''),x+1,y+3,{width:colWidth-2,height:rowHeight-4,lineBreak:false,ellipsis:true});x+=colWidth});y+=rowHeight});
+      return doc.end();
+    }
     if(format==='csv'){
       const csv=[headers.join(','),...values.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(','))].join('\n');
       res.setHeader('Content-Type','text/csv; charset=utf-8');
