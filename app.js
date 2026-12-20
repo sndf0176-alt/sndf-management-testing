@@ -949,8 +949,16 @@ function closeSalarySlipSearch(){const p=$('#salarySlipSearchPanel');if(p)p.hidd
 function renderSalarySlipSearch(){
  const b=$('#salarySlipRows');if(!b)return;const q=($('#salarySlipSearch')?.value||'').trim().toLowerCase();
  const rows=(window._payrollRows||[]).filter(s=>!q||[s.name,s.staff_id].some(v=>String(v||'').toLowerCase().includes(q)));
- b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">Print slip</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
+ b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button type="button" class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">PRINT</button> <button type="button" class="action success" onclick="saveSalarySlipPdf('${String(s.staff_id).replace(/'/g,"\\'")}')">SAVE PDF</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
 }
+function saveSalarySlipPdf(staffId){
+  const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);
+  if(!s)return alert('Employee record not found.');
+  const [year,month]=($('#accountPeriod')?.value||currentPayrollPeriod()).split('-');
+  const query=new URLSearchParams({type:'single_staff',format:'pdf',month,year,staff_id:staffId});
+  downloadUrl('/account/payroll/report?'+query.toString(),`salary-slip-${staffId}-${year}-${month}.pdf`);
+}
+
 function printSalarySlip(staffId){
   const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
   const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -1357,7 +1365,6 @@ async function loadReports(){
 // SECTION: FUNCTION downloadUrl
 // =====================================================
 function downloadUrl(path, filename) {
- alert('Download function started');
 
   fetch(API_URL + path, {
     headers: {
@@ -1375,13 +1382,15 @@ function downloadUrl(path, filename) {
     return r.blob();
   })
   .then(blob => {
-    if (window.AndroidDownload) {
+    // Support both Android bridge names used by SNDF APK versions.
+    const androidDownload = window.AndroidDownload || window.AndroidDownloadBridge;
+    if (androidDownload && typeof androidDownload.saveBase64 === 'function') {
       const reader = new FileReader();
 
       reader.onloadend = () => {
         const base64 = reader.result.split(',')[1];
 
-        window.AndroidDownload.saveBase64(
+        androidDownload.saveBase64(
           base64,
           filename,
           blob.type || 'application/octet-stream'
