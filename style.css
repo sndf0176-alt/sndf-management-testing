@@ -4509,3 +4509,108 @@ input:focus, select:focus, textarea:focus {
   #account .account-summary-card b{font-size:16px}
   #account .account-nav{grid-template-columns:1fr 1fr}
 }
+
+
+/* =====================================
+   SNDF PAYSLIP EXPORT BUTTONS
+   ===================================== */
+
+.payslip-toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+#downloadPayslipButton,
+#savePayslipButton,
+#printPayslipButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .2s ease, transform .2s ease;
+}
+
+#downloadPayslipButton {
+  background: #176b45;
+  color: #fff;
+}
+
+#downloadPayslipButton:hover {
+  background: #105638;
+  transform: translateY(-1px);
+}
+
+#savePayslipButton {
+  background: #1764a0;
+  color: #fff;
+}
+
+#savePayslipButton:hover {
+  background: #104b7a;
+  transform: translateY(-1px);
+}
+
+#printPayslipButton {
+  background: #b2761d;
+  color: #fff;
+}
+
+#printPayslipButton:hover {
+  background: #8e5c12;
+  transform: translateY(-1px);
+}
+
+#downloadPayslipButton:disabled,
+#savePayslipButton:disabled,
+#printPayslipButton:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+@media (max-width: 600px) {
+  .payslip-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .payslip-toolbar-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  #downloadPayslipButton,
+  #savePayslipButton,
+  #printPayslipButton {
+    width: 100%;
+    padding: 10px 8px;
+    font-size: 12px;
+  }
+
+  #printPayslipButton {
+    grid-column: 1 / -1;
+  }
+}
+
+@media print {
+  .payslip-toolbar-actions,
+  #downloadPayslipButton,
+  #savePayslipButton,
+  #printPayslipButton {
+    display: none !important;
+  }
+}
