@@ -1,0 +1,31 @@
+{
+  "name": "sndf-security-services",
+  "version": "1.0.0",
+  "description": "SNDF Security Services Node.js backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "reset-local-demo": "node seed-local-demo.js",
+    "test": "node --check server.js && node --check supabase-photo-storage.js && node --check attendance-export.js && node --check duty-scheduler-api.js && node --check duty-scheduler-ui.js && node --check shift-assignment-ui.js && node --check app.js && node --check camera-manager.js && node --check sw.js && node --check login.js && node --check edit-profile.js && node --check payslips.js && node --check point-monitoring-time.js && node --check alarm-scheduler.js && node alarm-scheduler.test.js && node alarm-system.test.js && node point-monitoring-time.test.js && node attendance-export.test.js && node duty-scheduler.test.js && node duty-scheduler-access.test.js && node guard-assignment.test.js && node supabase-photo-storage.test.js && node night-hourly-photo.test.js && node camera-manager.test.js && node device-night-duty.test.js && node officer-monthly-attendance.test.js && node --check seed-local-demo.js && node --check seed-50-staff-2-months.js && node --check seed-payroll-demo.js && node --check start-payroll-demo.js && node --check remove-demo-data.js",
+    "seed:50-demo": "node seed-50-staff-2-months.js",
+    "remove:demo": "node remove-demo-data.js --confirm",
+    "demo:payroll:seed": "node seed-payroll-demo.js",
+    "demo:payroll:start": "node start-payroll-demo.js",
+    "demo:payroll:remove": "node remove-demo-data.js --confirm --payroll-demo"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "pdfkit": "^0.17.2",
+    "sqlite3": "^5.1.7",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

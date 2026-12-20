@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="hi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>
+      SNDF Dashboard - Location Management
+    </title>
+    <style>
+      /* =====================================================
+         LOCATION MANAGEMENT - COMPLETE ADMIN SIDEBAR
+      ===================================================== */
+      *{box-sizing:border-box;font-family:inherit!important}html{font-family:Inter,Segoe UI,Arial,sans-serif!important}body{margin:0;font-family:inherit!important;background:#f3f7fc;color:#123}
+      .appbar{height:68px;background:#0b3d73;color:#fff;display:flex;align-items:center;padding:0 20px;gap:14px}
+      .brand{color:#fff;text-decoration:none;font-weight:800;font-size:20px;display:flex;align-items:center;gap:9px}.brand img{width:38px;height:38px;border-radius:50%;background:#fff}.brand small{font-size:10px;display:block;letter-spacing:1px}
+      .mobile-toggle{margin-left:auto;background:#fff;color:#0b3d73;border:0;border-radius:8px;padding:9px 12px;display:none}
+      .layout{display:flex;min-height:calc(100vh - 68px)}.sidebar{width:220px;background:#0b315b;color:#fff;padding:14px 10px;flex-shrink:0}
+      .side-label{font-size:12px;font-weight:800;letter-spacing:1px;padding:10px 12px;color:#b8d5f3}
+      .sidebar a{display:block;color:#fff;text-decoration:none;padding:11px 12px;border-radius:8px;margin:2px 0;font-size:14px}.sidebar a:hover,.sidebar a.active{background:#1b65b8}
+      .sidebar .exit{color:#ffb0b0;margin-top:10px}.main{flex:1;padding:22px;min-width:0}
+      .card{background:#fff;border:1px solid #d7e3f0;border-radius:14px;padding:20px;margin-bottom:18px;box-shadow:0 3px 14px #0000000a}
+      .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:6px}.field label{font-weight:700;font-size:14px}
+      input{padding:11px;border:1px solid #cbd7e6;border-radius:8px;font-size:15px;width:100%}
+      .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}button{border:0;border-radius:8px;padding:11px 16px;background:#1764b5;color:#fff;cursor:pointer}button.secondary{background:#667085}button.danger{background:#b42318}button:disabled{opacity:.65;cursor:not-allowed}
+      .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th,td{padding:11px;border-bottom:1px solid #e5eaf0;text-align:left;white-space:nowrap}th{background:#f7faff}.msg{font-weight:700;margin-top:10px;min-height:20px}.muted{color:#667085}
+      @media(max-width:760px){.mobile-toggle{display:block}.layout{display:block}.sidebar{display:none;width:100%}.sidebar.open{display:block}.grid{grid-template-columns:1fr}.main{padding:14px}.actions button{flex:1 1 150px}}
+    
+      .assign-grid{display:grid;grid-template-columns:1fr 1.5fr;gap:18px}.check-list{max-height:360px;overflow:auto;border:1px solid #d7e3f0;border-radius:10px}.check-row{display:grid;grid-template-columns:32px 1fr auto;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #e8eef5}.check-row:last-child{border-bottom:0}.check-row input{width:20px;height:20px}.badge{display:inline-block;padding:4px 8px;border-radius:999px;background:#e8f3ff;color:#1764b5;font-size:12px;font-weight:700}.assign-table td{white-space:normal}
+      @media(max-width:760px){.assign-grid{grid-template-columns:1fr}}
+      @media(max-width:420px){.appbar{padding:0 12px}.brand{font-size:18px}.brand small{display:none}.main{padding:12px}.card{padding:14px}.check-row{grid-template-columns:24px minmax(0,1fr) auto;gap:7px;padding:10px}}
+    </style>
+  </head>
+  <body>
+    <!-- =====================================================
+     TOP BAR
+===================================================== -->
+    <header class="appbar">
+      <a class="brand" href="admin.html">
+        <img src="assets-logo.png" alt="SNDF">
+        SNDF
+        <small>
+          SECURITY SERVICES
+        </small>
+      </a>
+      <button class="mobile-toggle" onclick="document.querySelector('.sidebar').classList.toggle('open')">
+        ☰
+      </button>
+    </header>
+    <!-- END SECTION: HEADER -->
+    <div class="layout">
+      <!-- =====================================================
+     ADMIN SIDEBAR
+===================================================== -->
+      <aside class="sidebar">
+        <div class="side-label">
+          SNDF ADMIN
+        </div>
+        <a href="admin.html">
+          ⌂ Home
+        </a>
+        <a href="admin.html?view=staff">
+          ♙ Create / Manage Members
+        </a>
+        <a href="admin.html?view=attendance">
+          ▤ Attendance & Downloads
+        </a>
+        <a href="admin.html?view=daily">
+          ◷ Daily Attendance
+        </a>
+        <a href="admin.html?view=account">
+          ◉ Account
+        </a>
+        <a href="admin.html?view=advance">
+          ₹ Advance
+        </a>
+        <a href="admin.html?view=fine">
+          ⚠ Fine
+        </a>
+        <a href="admin.html?view=suspend">
+          ⛔ Suspend ID
+        </a>
+        <a href="admin.html?view=notice">
+          ⚑ Notice
+        </a>
+        <a href="admin.html?view=help">
+          ? Help
+        </a>
+        <a href="admin.html?view=reports">
+          ▥ Reports & Audit
+        </a>
+        <a class="active" href="location-management.html">
+          📍 Location Management
+        </a>
+        <a href="admin.html?view=profile-records">
+          ♙ All Profile Records
+        </a>
+        <a href="admin.html?view=profile">
+          ♙ My Profile
+        </a>
+        <a class="exit" href="login.html">
+          ⇥ Logout
+        </a>
+      </aside>
+      <!-- END SECTION: ASIDE -->
+      <main class="main">
+        <!-- =====================================================
+     LOCATION FORM
+===================================================== -->
+        <section class="card">
+          <h1 id="formTitle">
+            📍 Add New Location
+          </h1>
+          <p class="muted">
+            Location का नाम, पता, GPS, duty shift और allowed radius सेट करें। 12 Hours या 8 Hours में से चुनें।
+            <b>
+              8 Hours Duty पर Half Day rule लागू नहीं होगा.
+            </b>
+          </p>
+          <form id="locationForm">
+            <input type="hidden" id="locationId">
+            <div class="grid">
+              <div class="field">
+                <label>
+                  Location Code
+                </label>
+                <input id="code" placeholder="e.g. ELINA-01" required>
+              </div>
+              <div class="field">
+                <label>
+                  Location Name
+                </label>
+                <input id="name" placeholder="Main Office" required>
+              </div>
+              <div class="field">
+                <label>
+                  Address
+                </label>
+                <input id="address" placeholder="पूरा पता">
+              </div>
+              <div class="field">
+                <label>
+                  Latitude
+                </label>
+                <input id="latitude" type="number" step="any" required>
+              </div>
+              <div class="field">
+                <label>
+                  Longitude
+                </label>
+                <input id="longitude" type="number" step="any" required>
+              </div>
+              <div class="field">
+                <label>
+                  Duty Shift
+                </label>
+                <select id="dutyShift" required>
+                  <option value="12_hour">
+                    12 Hours Duty
+                  </option>
+                  <option value="8_hour">
+                    8 Hours Duty
+                  </option>
+                </select>
+              </div>
+              <div class="field">
+                <label>
+                  Duty Hours
+                </label>
+                <input id="dutyHours" value="12 Hours" readonly>
+              </div>
+              <div class="field">
+                <label>
+                  Allowed Radius (मीटर)
+                </label>
+                <input id="radius" type="number" min="1" value="200" required>
+              </div>
+            </div>
+            <div class="actions">
+              <button type="submit">
+                💾 Save Location
+              </button>
+              <button type="button" class="secondary" onclick="useMyLocation()">
+                📍 Current GPS
+              </button>
+              <button type="button" class="secondary" onclick="resetForm()">
+                ↩ Reset
+              </button>
+            </div>
+            <div id="msg" class="msg">
+            </div>
+          </form>
+          <!-- END SECTION: FORM -->
+        </section>
+        <!-- END SECTION: SECTION -->
+        <!-- =====================================================
+     SAVED LOCATIONS
+===================================================== -->
+        <section class="card">
+          <h2>
+            Saved Locations
+          </h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    Code
+                  </th>
+                  <th>
+                    Name
+                  </th>
+                  <th>
+                    Address
+                  </th>
+                  <th>
+                    GPS
+                  </th>
+                  <th>
+                    Radius
+                  </th>
+                  <th>
+                    Shift
+                  </th>
+                  <th>
+                    Duty Hours
+                  </th>
+                  <th>
+                    Status
+                  </th>
+                  <th>
+                    Action
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="locationRows">
+                <tr>
+                  <td colspan="9">
+                    Loading...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <!-- END SECTION: SECTION -->
+
+        <!-- LOCATION ASSIGNMENT -->
+        <section class="card">
+          <h2>🔐 Location Assignment</h2>
+          <p class="muted"><strong>TESTING ONLY:</strong> Main Office abhi test ke liye Field Officer/Officer ko assign kiya ja sakta hai. Testing ke baad Main Office ko sirf Admin ke under rakhne ke liye yeh permission wapas restrict karein. Field Officer/Officer ID select karein, location ke saamne tick karein aur Assign dabayein. Ek staff ko multiple locations assign ki ja sakti hain.</p>
+          <div class="assign-grid">
+            <div>
+              <div class="field"><label>Field Officer / Officer ID</label><select id="assignStaff"><option value="">Select Staff ID</option></select></div>
+              <div class="actions"><button type="button" id="assignLocationsBtn">✓ Assign Selected Locations</button><button type="button" class="secondary" id="clearLocationTicks">Clear Ticks</button></div>
+              <div id="assignMsg" class="msg"></div>
+            </div>
+            <div class="check-list" id="assignLocationList"><div class="check-row"><span>…</span><span>Loading locations</span></div></div>
+          </div>
+          <h3>Current Assignments</h3>
+          <div class="table-wrap"><table class="assign-table"><thead><tr><th>Location</th><th>Location Code</th><th>Assigned Staff</th><th>Role</th></tr></thead><tbody id="assignmentRows"><tr><td colspan="4">Loading…</td></tr></tbody></table></div>
+        </section>
+      </main>
+      <!-- END SECTION: MAIN -->
+    </div>
+
+    <script>
+      // =====================================================
+      // LOCATION MANAGEMENT - SAVE / UPDATE / DELETE
+      // =====================================================
+      const currentUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
+
+      if (!currentUser || !['admin', 'master_admin'].includes(currentUser.role) || !(currentUser.auth_token || currentUser.token)) {
+        sessionStorage.removeItem('sndfUser');
+        location.replace('login.html?role=admin');
+      }
+
+      const $ = id => document.getElementById(id);
+
+      const locationForm = $('locationForm');
+      const locationId = $('locationId');
+      const codeInput = $('code');
+      const nameInput = $('name');
+      const addressInput = $('address');
+      const latitudeInput = $('latitude');
+      const longitudeInput = $('longitude');
+      const radiusInput = $('radius');
+      const dutyShiftInput = $('dutyShift');
+      const dutyHoursInput = $('dutyHours');
+      const formTitle = $('formTitle');
+      const msg = $('msg');
+      const saveButton = locationForm.querySelector('button[type="submit"]');
+
+      // Every protected API requires the signed Bearer token issued by /api/login.
+      // x-staff-id and x-role are informational only; they are not authentication.
+      const headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': `Bearer ${currentUser.auth_token || currentUser.token}`,
+        'x-auth-token': currentUser.auth_token || currentUser.token,
+        'X-SNDF-Auth': currentUser.auth_token || currentUser.token,
+        'x-staff-id': currentUser.staff_id,
+        'x-role': currentUser.role
+      };
+
+      // -----------------------------------------------------
+      // SECTION: MESSAGE
+      // -----------------------------------------------------
+      function showMessage(text, ok = true) {
+        msg.textContent = text;
+        msg.style.color = ok ? '#087443' : '#b42318';
+      }
+
+      // -----------------------------------------------------
+      // SECTION: API HELPER
+      // -----------------------------------------------------
+      async function apiJson(url, options = {}) {
+        // Read the latest session for every request (not only once at page load),
+        // then attach the signed token to every protected API call.
+        const savedUser = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
+        const token = savedUser?.auth_token || savedUser?.token || currentUser?.auth_token || currentUser?.token;
+        if (!token) {
+          sessionStorage.removeItem('sndfUser');
+          location.replace('login.html?role=admin');
+          throw new Error('Login token missing. Please login again.');
+        }
+        const requestHeaders = new Headers(options.headers || {});
+        requestHeaders.set('Authorization', `Bearer ${token}`);
+        requestHeaders.set('x-auth-token', token);
+        requestHeaders.set('X-SNDF-Auth', token);
+        requestHeaders.set('Accept', 'application/json');
+        const response = await fetch(url, {
+          ...options,
+          headers: requestHeaders,
+          cache: 'no-store'
+        });
+        let data = {};
+
+        try {
+          data = await response.json();
+        } catch (_) {
+          // Server returned a non-JSON response.
+        }
+
+        if (!response.ok) {
+          if (response.status === 401) {
+            sessionStorage.removeItem('sndfUser');
+            throw new Error('Login session invalid or expired. Please login again.');
+          }
+          throw new Error(data.error || `Server error (${response.status})`);
+        }
+
+        return data;
+      }
+
+      // -----------------------------------------------------
+      // SECTION: LOAD SAVED LOCATIONS
+      // -----------------------------------------------------
+      async function loadLocations() {
+        const body = $('locationRows');
+
+        body.innerHTML = `
+          <tr>
+            <td colspan="9">Loading...</td>
+          </tr>
+        `;
+
+        try {
+          const rows = await apiJson('/api/locations', { headers });
+
+          if (!Array.isArray(rows) || !rows.length) {
+            body.innerHTML = `
+              <tr>
+                <td colspan="9">अभी कोई Location नहीं है।</td>
+              </tr>
+            `;
+            return;
+          }
+
+          body.innerHTML = rows.map(x => `
+            <tr>
+              <td>${esc(x.code)}</td>
+              <td>${esc(x.name)}</td>
+              <td>${esc(x.address || '')}</td>
+              <td>${Number(x.latitude).toFixed(6)}, ${Number(x.longitude).toFixed(6)}</td>
+              <td>${Number(x.radius_meters)} m</td>
+              <td>${x.duty_shift === '8_hour' ? '8 Hours Duty' : '12 Hours Duty'}</td>
+              <td><b>${Number(x.duty_hours) === 8 ? 8 : 12} Hours</b></td>
+              <td>${x.active ? 'Active' : 'Inactive'}</td>
+              <td>
+                <button type="button" onclick='editLocation(${JSON.stringify(x)})'>Edit</button>
+                <button type="button" class="danger" onclick="deleteLocation(${Number(x.id)})">Delete</button>
+              </td>
+            </tr>
+          `).join('');
+        } catch (err) {
+          body.innerHTML = `
+            <tr>
+              <td colspan="9">${esc(err.message)}</td>
+            </tr>
+          `;
+        }
+      }
+
+      // -----------------------------------------------------
+      // SECTION: SAVE / UPDATE LOCATION
+      // -----------------------------------------------------
+      locationForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const code = codeInput.value.trim();
+        const name = nameInput.value.trim();
+        const address = addressInput.value.trim();
+        const latitude = Number(latitudeInput.value);
+        const longitude = Number(longitudeInput.value);
+        const radius_meters = Number(radiusInput.value);
+        const duty_shift = dutyShiftInput.value;
+        const id = locationId.value.trim();
+
+        // Validate all required values before sending them to the server.
+        if (
+          !code ||
+          !name ||
+          !Number.isFinite(latitude) ||
+          latitude < -90 ||
+          latitude > 90 ||
+          !Number.isFinite(longitude) ||
+          longitude < -180 ||
+          longitude > 180 ||
+          !Number.isFinite(radius_meters) ||
+          radius_meters <= 0
+        ) {
+          showMessage('Code, name, valid GPS coordinates और radius भरना जरूरी है।', false);
+          return;
+        }
+
+        const data = {
+          code,
+          name,
+          address,
+          latitude,
+          longitude,
+          radius_meters,
+          duty_shift,
+          active: 1
+        };
+
+        const url = id
+          ? `/api/locations/${encodeURIComponent(id)}`
+          : '/api/locations';
+
+        const method = id ? 'PUT' : 'POST';
+
+        saveButton.disabled = true;
+        saveButton.textContent = id ? '⏳ Updating...' : '⏳ Saving...';
+        showMessage('Location save हो रही है...', true);
+
+        try {
+          const out = await apiJson(url, {
+            method,
+            headers,
+            body: JSON.stringify(data)
+          });
+
+          showMessage(
+            id
+              ? '✅ Location successfully update हो गई।'
+              : `✅ Location save हो गई। ID: ${out.id || ''}`
+          );
+
+          resetForm();
+          await loadLocations();
+        } catch (err) {
+          showMessage(`❌ ${err.message}`, false);
+        } finally {
+          saveButton.disabled = false;
+          saveButton.textContent = '💾 Save Location';
+        }
+      });
+
+      // -----------------------------------------------------
+      // SECTION: EDIT LOCATION
+      // -----------------------------------------------------
+      function editLocation(x) {
+        locationId.value = x.id;
+        codeInput.value = x.code || '';
+        nameInput.value = x.name || '';
+        addressInput.value = x.address || '';
+        latitudeInput.value = x.latitude ?? '';
+        longitudeInput.value = x.longitude ?? '';
+        radiusInput.value = x.radius_meters || 200;
+        dutyShiftInput.value = x.duty_shift === '8_hour' ? '8_hour' : '12_hour';
+        dutyHoursInput.value = (Number(x.duty_hours) === 8 ? 8 : 12) + ' Hours';
+
+        formTitle.textContent = '✏️ Edit Location';
+        saveButton.textContent = '💾 Update Location';
+
+        showMessage('Edit mode: changes करने के बाद Update Location दबाएँ।');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      // -----------------------------------------------------
+      // SECTION: DELETE LOCATION
+      // -----------------------------------------------------
+      async function deleteLocation(id) {
+        if (!confirm('क्या आप इस Location को delete करना चाहते हैं?')) {
+          return;
+        }
+
+        try {
+          await apiJson(`/api/locations/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers
+          });
+
+          showMessage('✅ Location delete हो गई।');
+          await loadLocations();
+        } catch (err) {
+          showMessage(`❌ ${err.message}`, false);
+        }
+      }
+
+      // -----------------------------------------------------
+      // SECTION: CURRENT GPS
+      // -----------------------------------------------------
+      function useMyLocation() {
+        if (!navigator.geolocation) {
+          showMessage('इस device में GPS उपलब्ध नहीं है।', false);
+          return;
+        }
+
+        showMessage('📍 GPS location प्राप्त की जा रही है...');
+
+        navigator.geolocation.getCurrentPosition(
+          (p) => {
+            latitudeInput.value = p.coords.latitude.toFixed(7);
+            longitudeInput.value = p.coords.longitude.toFixed(7);
+            const accuracy = Math.round(Number(p.coords.accuracy || 0));
+
+            showMessage(
+              `✅ GPS coordinates भर दिए गए। अनुमानित accuracy: ${accuracy} मीटर। ` +
+              (accuracy > 50
+                ? 'बेहतर accuracy के लिए खुले स्थान पर GPS दोबारा लें।'
+                : 'अब Save Location दबाएँ।')
+            );
+          },
+          (err) => {
+            showMessage(
+              `GPS नहीं मिला: ${err.message || 'permission allow करें।'}`,
+              false
+            );
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 30000,
+            maximumAge: 0
+          }
+        );
+      }
+
+      // -----------------------------------------------------
+      // SECTION: RESET FORM
+      // -----------------------------------------------------
+      function resetForm() {
+        locationForm.reset();
+        locationId.value = '';
+        radiusInput.value = 200;
+        dutyShiftInput.value = '12_hour';
+        dutyHoursInput.value = '12 Hours';
+        formTitle.textContent = '📍 Add New Location';
+        saveButton.textContent = '💾 Save Location';
+        msg.textContent = '';
+      }
+
+      // -----------------------------------------------------
+      // SECTION: HTML ESCAPE
+      // -----------------------------------------------------
+      function esc(v) {
+        return String(v ?? '').replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;',
+          '<': '&lt;',
+          '>': '&gt;',
+          '"': '&quot;',
+          "'": '&#39;'
+        }[m]));
+      }
+
+      // -----------------------------------------------------
+      // SECTION: DUTY SHIFT
+      // -----------------------------------------------------
+      dutyShiftInput.addEventListener('change', () => {
+        dutyHoursInput.value =
+          (dutyShiftInput.value === '8_hour' ? 8 : 12) + ' Hours';
+      });
+
+      dutyHoursInput.value =
+        (dutyShiftInput.value === '8_hour' ? 8 : 12) + ' Hours';
+
+
+      async function loadAssignments(){
+        const list=$('assignLocationList'), staff=$('assignStaff'), rows=$('assignmentRows');
+        list.innerHTML='<div class="check-row"><span>…</span><span>Loading locations</span></div>';
+        rows.innerHTML='<tr><td colspan="4">Loading…</td></tr>';
+        try {
+          // Load locations independently so an old assignment-table schema cannot
+          // prevent the actual locations from appearing in the assignment UI.
+          const [locs, staffRows] = await Promise.all([
+            apiJson('/api/locations',{headers}),
+            apiJson('/api/staff',{headers})
+          ]);
+          const eligible=(staffRows||[]).filter(x=>['field_officer','officer'].includes(x.role)&&x.status==='active');
+          staff.innerHTML='<option value="">Select Field Officer / Officer</option>'+eligible.map(x=>`<option value="${esc(x.staff_id)}">${esc(x.staff_id)} — ${esc(x.name)} (${esc(x.role)})</option>`).join('');
+
+          let assignments=[];
+          try {
+            assignments=await apiJson('/api/location-assignments',{headers});
+          } catch (assignmentError) {
+            console.warn('Location assignments could not be loaded:', assignmentError.message);
+          }
+
+          const assignable=(locs||[]).filter(x=>x.active);
+          list.innerHTML=assignable.map(x=>{
+            const ids=(assignments||[]).filter(a=>Number(a.location_id)===Number(x.id)).map(a=>esc(a.staff_id)).join(', ')||'Unassigned';
+            return `<label class="check-row"><input type="checkbox" value="${Number(x.id)}"><span><b>${esc(x.code)}</b> — ${esc(x.name)}<br><small>${esc(x.address||'')}</small><br><span class="badge">Field/Officer ID: ${ids}</span></span><span class="badge">${Number(x.duty_hours)===8?8:12}H</span></label>`;
+          }).join('')||'<div class="check-row">No assignable active locations</div>';
+          rows.innerHTML=(assignments||[]).map(x=>`<tr><td>${esc(x.location_name)}</td><td><b>${esc(x.location_code)}</b></td><td>${esc(x.staff_name)}<br><small>${esc(x.staff_id)}</small></td><td>${esc(x.staff_role)}</td></tr>`).join('')||'<tr><td colspan="4">No assignments yet.</td></tr>';
+        } catch(e) {
+          list.innerHTML='<div class="check-row">❌ '+esc(e.message)+'</div>';
+          rows.innerHTML='<tr><td colspan="4">❌ '+esc(e.message)+'</td></tr>';
+        }
+      }
+      $('assignLocationsBtn').addEventListener('click',async()=>{
+        const staff=$('assignStaff').value, ids=[...document.querySelectorAll('#assignLocationList input:checked')].map(x=>Number(x.value));
+        if(!staff)return alert('Select Field Officer / Officer'); if(!ids.length)return alert('Tick at least one location');
+        try{const r=await apiJson('/api/location-assignments',{method:'POST',headers,body:JSON.stringify({staff_id:staff,location_ids:ids})});$('assignMsg').textContent='✅ '+r.message;loadAssignments();}catch(e){$('assignMsg').textContent='❌ '+e.message}
+      });
+      $('clearLocationTicks').addEventListener('click',()=>document.querySelectorAll('#assignLocationList input').forEach(x=>x.checked=false));
+
+      // -----------------------------------------------------
+      // SECTION: INITIAL LOAD
+      // -----------------------------------------------------
+      loadLocations();
+      loadAssignments();
+
+      // =====================================================
+      // END LOCATION MANAGEMENT JAVASCRIPT
+      // =====================================================
+    </script>
+
+  </body>
+    </html>

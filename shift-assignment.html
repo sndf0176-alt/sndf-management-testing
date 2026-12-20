@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shift Assignment | SNDF</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="duty-scheduler.css">
+  <link rel="stylesheet" href="shift-assignment.css">
+</head>
+<body>
+  <header class="appbar">
+    <a class="brand" href="index.html"><img src="assets-logo.png" alt="SNDF">SNDF <small>SECURITY SERVICES</small></a>
+    <a id="backDashboard" class="duty-back" href="admin.html">Dashboard</a>
+  </header>
+  <main class="duty-shell shift-assignment-shell">
+      <header class="duty-heading">
+        <div>
+          <span class="eyebrow">SNDF • STAFF DUTY</span>
+          <h1>Shift Assignment</h1>
+          <p id="shiftWelcome"></p>
+        </div>
+        <button type="button" class="action" id="downloadLocationSheet">⬇ Download Location Sheet</button>
+      </header>
+      <div id="shiftMessage" class="duty-message" role="status" aria-live="polite"></div>
+      <section class="duty-panel location-overview">
+        <div class="location-overview-head">
+          <div>
+            <h2 id="selectedLocationTitle">Location Overview</h2>
+            <p id="selectedLocationSubtitle">Select a location to view the current deployment.</p>
+          </div>
+          <div id="selectedLocationCode" class="location-code-badge">No location selected</div>
+        </div>
+        <div class="shift-summary-grid">
+          <article><small>Working Guards</small><strong id="workingGuardCount">0</strong></article>
+          <article class="day-card"><small>Day Shift</small><strong id="dayShiftCount">0</strong></article>
+          <article class="night-card"><small>Night Shift</small><strong id="nightShiftCount">0</strong></article>
+          <article><small>Relievers</small><strong id="locationRelieverCount">0</strong></article>
+        </div>
+      </section>
+      <section class="duty-panel">
+        <h2>Assign a Guard shift</h2>
+        <p class="shift-instructions">Choose the location, enter the Guard ID, then select the shift. It starts today and repeats daily until stopped.</p>
+        <form id="shiftAssignForm" class="duty-form shift-assign-form">
+          <label>Location<select id="assignmentLocation" required></select></label>
+          <label>Guard ID<input id="assignmentGuardId" list="locationGuards" autocomplete="off" placeholder="Enter Guard ID" required></label>
+          <datalist id="locationGuards"></datalist>
+          <label>Shift<select id="assignmentShift" required></select></label>
+          <p id="locationDutyNote" class="shift-duty-note">Shift duration and times come from the selected location.</p>
+          <div class="shift-assign-actions">
+            <button type="submit" class="action success">Assign shift</button>
+          </div>
+        </form>
+      </section>
+      <section class="duty-panel">
+        <h2>Location Guards & Active Shifts</h2>
+        <div class="duty-table-wrap">
+          <table class="duty-table">
+            <thead><tr><th>Guard</th><th>Staff ID</th><th>Shift</th><th>Duty Time</th><th>Status</th></tr></thead>
+            <tbody id="locationGuardRows"><tr><td colspan="5">Select a location</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="duty-panel">
+        <h2>Active shift assignments</h2>
+        <div id="activeAssignments" class="shift-assignment-list" aria-live="polite"></div>
+      </section>
+  </main>
+  <script src="shift-assignment-ui.js"></script>
+</body>
+</html>

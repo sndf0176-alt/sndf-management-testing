@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: sndf-staff-management
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: DB_DIR
+        value: /var/data

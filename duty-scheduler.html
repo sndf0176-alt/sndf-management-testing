@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Duty Scheduling | SNDF</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="duty-scheduler.css">
+</head>
+<body>
+  <header class="appbar">
+    <a class="brand" href="index.html"><img src="assets-logo.png" alt="SNDF">SNDF <small>SECURITY SERVICES</small></a>
+    <a id="backDashboard" class="duty-back" href="admin.html">Back to dashboard</a>
+  </header>
+  <main class="duty-shell">
+    <div class="duty-heading">
+      <div><span class="eyebrow">SNDF • OPERATIONS</span><h1>Duty Scheduler</h1><p id="dutyWelcome"></p></div>
+      <div class="duty-actions"><button type="button" class="action" id="todayButton">Today</button><button type="button" class="action" id="weekButton">This week</button><button type="button" class="action" id="monthButton">This month</button></div>
+    </div>
+    <div id="dutyMessage" class="duty-message" role="status" aria-live="polite"></div>
+    <nav class="duty-tabs" aria-label="Duty scheduling sections">
+      <button type="button" data-tab="schedules" class="active">Duty Scheduler</button>
+      <button type="button" data-tab="shifts">Shift Management</button>
+      <button type="button" data-tab="calendar">Duty Calendar</button>
+      <button type="button" data-tab="reports">Duty Reports</button>
+    </nav>
+
+    <section class="duty-panel" id="tab-schedules">
+      <div class="duty-panel-title"><div><h2>Daily & weekly schedules</h2><p>Search by date, location, Guard, shift, or status.</p></div></div>
+      <form id="guardAssignmentForm" class="duty-form manager-only">
+        <h3>Assign an ongoing Guard duty</h3>
+        <label>Location<select name="location_code" required></select></label>
+        <label>Guard<select name="guard_id" required></select></label>
+        <label>Duty starts from<input type="date" name="start_date" required></label>
+        <label>Shift<select name="shift_type_id" required></select></label>
+        <label>Duty Start<input type="time" name="start_time" readonly required></label>
+        <label>Duty End<input type="time" name="end_time" readonly required></label>
+        <div class="duty-form-wide">This Guard's duty repeats daily from the start date until an Admin stops the assignment. The location's configured shift times are used.</div>
+        <div class="duty-form-wide duty-form-actions"><button class="action primary-action" type="submit">Assign ongoing duty</button></div>
+      </form>
+      <div class="duty-table-wrap">
+        <table class="duty-table"><thead><tr><th>Guard</th><th>Location</th><th>Shift / Duty time</th><th>Starts from</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="guardAssignmentRows"></tbody></table>
+      </div>
+      <div class="duty-filters">
+        <label>From<input type="date" id="filterFrom"></label>
+        <label>To<input type="date" id="filterTo"></label>
+        <label>Location<select id="filterLocation"><option value="">All permitted locations</option></select></label>
+        <label>Guard / Reliever<select id="filterGuard"><option value="">All staff</option></select></label>
+        <label>Shift<select id="filterShift"><option value="">All shifts</option></select></label>
+        <label>Status<select id="filterStatus"><option value="">All statuses</option><option>Scheduled</option><option>Open</option><option>Closed</option><option>Absent</option><option>Replaced</option><option>Cancelled</option></select></label>
+        <button type="button" class="action primary-action" id="applyFilters">Search</button>
+      </div>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date / Shift</th><th>Location</th><th>Guard</th><th>Reliever</th><th>Duty time</th><th>Status</th><th>Assigned by</th><th>Actions</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
+      <p class="duty-footnote">Ongoing Guard assignments repeat daily without an end date until stopped. Reliever assignments remain date-limited. Opening or closing a duty does not create attendance.</p>
+    </section>
+
+    <section class="duty-panel hidden" id="tab-shifts">
+      <div class="duty-panel-title"><div><h2>Shift Management</h2><p>Configure shift times for a location. Every Guard assigned to that location follows its scheduled time.</p></div></div>
+      <form id="shiftForm" class="duty-form shift-admin-only">
+        <input type="hidden" name="id">
+        <label>Location<select name="location_code" required></select></label>
+        <label>Shift name<input name="name" required maxlength="80" placeholder="e.g. Custom Shift"></label>
+        <label>Start time<input type="time" name="start_time" required></label>
+        <label>End time<input type="time" name="end_time" required></label>
+        <div class="duty-form-actions"><button class="action primary-action" type="submit">Save shift</button><button class="action hidden" id="cancelShiftEdit" type="button">Cancel edit</button></div>
+      </form>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Location</th><th>Shift</th><th>Start</th><th>End</th><th>Duration</th><th>State</th><th>Actions</th></tr></thead><tbody id="shiftRows"></tbody></table></div>
+    </section>
+
+    <section class="duty-panel hidden" id="tab-calendar">
+      <div class="duty-panel-title"><div><h2>Monthly Calendar</h2><p id="calendarMonth"></p></div><div class="duty-actions"><button class="action" id="previousMonth" type="button" aria-label="Previous month">‹</button><button class="action" id="nextMonth" type="button" aria-label="Next month">›</button></div></div>
+      <div class="calendar-grid" id="calendarGrid"></div>
+    </section>
+
+    <section class="duty-panel hidden" id="tab-reports">
+      <div class="duty-panel-title"><div><h2>Duty Reports</h2><p>Use the shared filters above to refine reports before exporting.</p></div></div>
+      <div class="duty-report-tools">
+        <label>Report type<select id="reportType"><option value="daily">Daily Duty Report</option><option value="monthly">Monthly Duty Report</option><option value="location">Location-wise Staff Report</option><option value="reliever-utilization">Reliever Utilization Report</option><option value="absent">Absent Guard Report</option><option value="shift">Shift-wise Duty Report</option><option value="replacement-history">Replacement History</option></select></label>
+        <button type="button" class="action primary-action" id="loadReport">Load report</button>
+        <button type="button" class="action" id="exportExcel">Export Excel (.xlsx)</button>
+        <button type="button" class="action" id="exportPdf">Export PDF</button>
+      </div>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Date</th><th>Location</th><th>Guard / Reliever</th><th>Shift / Time</th><th>Status / Reason</th></tr></thead><tbody id="reportRows"></tbody></table></div>
+    </section>
+  </main>
+  <script src="duty-scheduler-ui.js"></script>
+</body>
+</html>

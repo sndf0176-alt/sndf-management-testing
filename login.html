@@ -1,0 +1,90 @@
+<!-- =====================================================
+     SNDF MANAGEMENT | PAGE SECTIONS
+     File-level guide: keep each feature inside its marked section.
+     ===================================================== -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>
+      SNDF Staff Login
+    </title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#123b63">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body class="login-page">
+    <header class="site-nav">
+      <a class="brand" href="index.html">
+        <img src="assets-logo.png" alt="SNDF Logo">
+        <span>
+          SNDF
+          <small>
+            SECURITY SERVICES
+          </small>
+        </span>
+      </a>
+      <button class="mobile-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="loginSiteLinks">
+        ☰
+      </button>
+      <nav class="site-links" id="loginSiteLinks">
+        <a href="index.html">
+          Home
+        </a>
+        <a href="about.html">
+          About
+        </a>
+        <a href="services.html">
+          Services
+        </a>
+        <a href="contact.html">
+          Contact
+        </a>
+        <a href="help.html">
+          Help
+        </a>
+      </nav>
+      <!-- END SECTION: NAV -->
+    </header>
+    <!-- END SECTION: HEADER -->
+    <main class="login-shell">
+      <div class="login-card">
+        <div class="login-logo">
+          <img src="assets-logo.png" alt="SNDF">
+        </div>
+        <span class="eyebrow dark">
+          SECURE STAFF PORTAL
+        </span>
+        <h1>
+          Welcome Back
+        </h1>
+        <p>
+          Enter your Staff ID and password to sign in.
+        </p>
+        <form id="loginForm">
+          <label>
+            Staff ID
+            <input id="staff_id" autocomplete="username" autocapitalize="none" placeholder="Enter Staff ID" required>
+          </label>
+          <label>
+            Password
+            <div class="login-password-field">
+              <input id="password" type="password" autocomplete="current-password" placeholder="Enter password" required>
+              <button id="togglePassword" class="login-password-toggle" type="button" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
+          </label>
+          <button class="action primary-action" type="submit">
+            Login
+          </button>
+          <div id="loginMsg" class="login-msg" role="status" aria-live="polite">
+          </div>
+        </form>
+        <!-- END SECTION: FORM -->
+      </div>
+    </main>
+    <!-- END SECTION: MAIN -->
+    <script src="login.js?v=2">
+    </script>
+  </body>
+</html>
