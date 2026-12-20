@@ -421,19 +421,11 @@
                 <input id="attendanceIdSearch" type="search" placeholder="Enter Staff ID">
               </label>
               <button class="action primary-action" id="downloadAttendanceMatrix">
-                ⬇ Download Attendance Sheet (.xlsx)
+                ⬇ Download Attendance Sheet (PDF)
               </button>
             </div>
             <p class="muted-note">
-              Name, ID aur Location left side par; dates columns mein. Daily sheet mein selected date aur monthly sheet mein poore month ke dates.
-              <b>
-                P
-              </b>
-              = Present,
-              <b>
-                A
-              </b>
-              = Absent. Duty Count mein completed duty days (Half Day = 0.5), aur Shift Count mein completed shifts.
+              Name, ID aur Location left side par; har date mein sirf P, H ya A. P = Full Day (1), H = Half Day (0.5), A = Absent (0). Aakhri column mein Total Working Days (jaise 24.5).
             </p>
           </div>
           <div class="panel table-wrap attendance-matrix-wrap">
@@ -1003,7 +995,7 @@
                   <option value="location">Location-wise salary report</option>
                   <option value="pending">Pending payment report</option>
                 </select></label>
-                <label>File format<select id="payrollReportFormat"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option></select></label>
+                <label>File format<select id="payrollReportFormat"><option value="pdf" selected>PDF</option><option value="xlsx">Excel (.xlsx)</option></select></label>
               </div>
               <div class="account-actions">
                 <button class="action primary-action" type="button" onclick="downloadPayrollReport()">Download report</button>
