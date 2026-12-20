@@ -421,7 +421,7 @@
                 <input id="attendanceIdSearch" type="search" placeholder="Enter Staff ID">
               </label>
               <button class="action primary-action" id="downloadAttendanceMatrix">
-                ⬇ Download Attendance Sheet (PDF)
+                ⬇ Download Attendance Sheet (.xlsx)
               </button>
             </div>
             <p class="muted-note">
@@ -995,7 +995,7 @@
                   <option value="location">Location-wise salary report</option>
                   <option value="pending">Pending payment report</option>
                 </select></label>
-                <label>File format<select id="payrollReportFormat"><option value="pdf" selected>PDF</option><option value="xlsx">Excel (.xlsx)</option></select></label>
+                <label>File format<select id="payrollReportFormat"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option></select></label>
               </div>
               <div class="account-actions">
                 <button class="action primary-action" type="button" onclick="downloadPayrollReport()">Download report</button>

@@ -915,7 +915,7 @@ async function loadPaymentRecords(staffId=''){
  }catch(e){body.innerHTML=`<tr><td colspan="8">${escape(e.message||'Unable to load payment records')}</td></tr>`;}
 }
 function downloadPayrollReport(){
- const type=$('#payrollReportType')?.value||'monthly',format=$('#payrollReportFormat')?.value||'pdf';
+ const type=$('#payrollReportType')?.value||'monthly',format=$('#payrollReportFormat')?.value||'xlsx';
  const [year,month]=($('#accountPeriod')?.value||currentPayrollPeriod()).split('-'),query=new URLSearchParams({type,format,month,year});
  if(type==='single_staff'){
   if(!window.selectedPayrollStaffId)return alert('Select a staff member in Single staff Salary Status first.');
@@ -931,7 +931,7 @@ function downloadPayrollReport(){
 function downloadPaymentSheet(type){
  const rows=filteredPayrollRows(),cols=['Name','ID','Location ID','Contact No.','Post','Salary','Duty Days','Fine','Advance','Paid','Remaining','Status'];
  const data=rows.map(s=>[s.name,s.staff_id,s.location_code,s.contact_number,s.post||label(s.role),s._salary,s.duty_days,s._fine,s._advance,s._paid,s._remaining,s._status]);
- if(type==='pdf' || type==='excel'){const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups to download PDF.');w.document.write(`<html><head><title>SNDF Payment Sheet</title><style>body{font:12px Inter,Segoe UI,Arial,sans-serif;padding:20px}h2{color:#17466b}table{border-collapse:collapse;width:100%}th,td{border:1px solid #9aabb8;padding:6px;text-align:left}th{background:#e8f0f6}</style></head><body><h2>SNDF SECURITY SERVICES — PAYMENT SHEET</h2><p>Generated: ${new Date().toLocaleString()}</p><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${r.map(v=>`<td>${escape(v??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`);w.document.close();w.print();return;}
+ if(type==='pdf'){const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups to download PDF.');w.document.write(`<html><head><title>SNDF Payment Sheet</title><style>body{font:12px Inter,Segoe UI,Arial,sans-serif;padding:20px}h2{color:#17466b}table{border-collapse:collapse;width:100%}th,td{border:1px solid #9aabb8;padding:6px;text-align:left}th{background:#e8f0f6}</style></head><body><h2>SNDF SECURITY SERVICES — PAYMENT SHEET</h2><p>Generated: ${new Date().toLocaleString()}</p><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${r.map(v=>`<td>${escape(v??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`);w.document.close();w.print();return;}
  let content,mime,filename;
  if(type==='excel'){
   const xmlEscape=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -967,7 +967,7 @@ function printSalarySlip(staffId){
     ['Employer PF (not deducted)',s.employer_pf],['Employer ESIC (not deducted)',s.employer_esic],
     ['Net Salary Payable',s.net_payable],['Paid',s.paid],['Remaining',s.remaining]
   ];
-  w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font:11px Arial,sans-serif;color:#172b3a;padding:8px;margin:0}.slip{border:1px solid #8aa4b7;width:100%;max-width:900px;margin:auto;overflow-wrap:anywhere}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:6px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between;gap:8px}.row b:last-child{text-align:right;white-space:normal;overflow-wrap:anywhere}@media screen and (max-width:480px){body{padding:4px;font-size:10px}.cell,.row{padding:5px}h2{font-size:16px!important;padding:10px!important}h3{font-size:12px!important}}@media print{body{padding:0}.slip{max-width:none}.row,.cell{break-inside:avoid}}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
+  w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>body{font:13px Arial,sans-serif;color:#172b3a;padding:24px}.slip{border:1px solid #8aa4b7;max-width:900px;margin:auto}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
 }
 // END SECTION: FUNCTION loadPayroll
 
@@ -1120,18 +1120,26 @@ function downloadAttendance(r,date='',month='',location='',dutyHours='',shift='a
  if(shift&&shift!=='all')qs.set('shift',shift);
  if(layout==='matrix'||layout==='daily')qs.set('layout',layout);
  if(layout!=='records'&&staffId)qs.set('staff_id',staffId);
- qs.set('format','pdf');
+ qs.set('format','xlsx');
  const url=API_URL+'/attendance/export?'+qs.toString();
  fetch(url,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
   .then(async response=>{
    if(!response.ok){let data={};try{data=await response.json()}catch{}throw Error(data.error||'Download failed')}
    return response.blob();
   })
-  .then(blob=>saveDownloadedBlob(blob, layout==='matrix'
-    ? `attendance-matrix-${month}.pdf`
+  .then(blob=>{
+   const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');
+   link.href=objectUrl;
+   link.download=layout==='matrix'
+    ? `attendance-matrix-${month}.xlsx`
     : layout==='daily'
-     ? `attendance-daily-${date}.pdf`
-     : `${r||'all'}-${date||month||'all'}-attendance.pdf`))
+     ? `attendance-daily-${date}.xlsx`
+     : `${r||'all'}-${date||month||'all'}-attendance.xlsx`;
+   document.body.appendChild(link);
+   link.click();
+   link.remove();
+   setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+  })
   .catch(error=>msg(error.message,'error'));
 }
 // END SECTION: FUNCTION downloadAttendance
@@ -1348,31 +1356,51 @@ async function loadReports(){
 // =====================================================
 // SECTION: FUNCTION downloadUrl
 // =====================================================
-async function saveDownloadedBlob(blob, filename) {
-  // Native Android bridge handles Blob downloads that Android WebView DownloadManager cannot see.
-  const bridge = window.SNDFAndroid;
-  if (bridge && typeof bridge.saveBase64 === 'function') {
-    const reader = new FileReader();
-    const dataUrl = await new Promise((resolve, reject) => {
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Could not prepare the download file.'));
-      reader.readAsDataURL(blob);
-    });
-    const base64 = dataUrl.split(',')[1] || '';
-    bridge.saveBase64(filename, blob.type || 'application/octet-stream', base64);
-    return;
-  }
-  const objectUrl = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = objectUrl; link.download = filename;
-  document.body.appendChild(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-}
+function downloadUrl(path, filename) {
+  fetch(API_URL + path, {
+    headers: {
+      'Authorization': `Bearer ${user.auth_token || ''}`,
+      'x-staff-id': user.staff_id,
+      'x-role': user.role
+    }
+  })
+  .then(async r => {
+    if (!r.ok) {
+      let d = {};
+      try { d = await r.json(); } catch {}
+      throw Error(d.error || 'Download failed');
+    }
+    return r.blob();
+  })
+  .then(blob => {
+    if (window.AndroidDownload) {
+      const reader = new FileReader();
 
-function downloadUrl(path,filename){
-  fetch(API_URL+path,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
-    .then(async r=>{if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error||'Download failed')}return r.blob()})
-    .then(blob=>saveDownloadedBlob(blob,filename)).catch(e=>alert(e.message));
+      reader.onloadend = () => {
+        const base64 = reader.result.split(',')[1];
+
+        window.AndroidDownload.saveBase64(
+          base64,
+          filename,
+          blob.type || 'application/octet-stream'
+        );
+      };
+
+      reader.readAsDataURL(blob);
+    } else {
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+
+      a.href = u;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    }
+  })
+  .catch(e => alert(e.message));
 }
 // END SECTION: FUNCTION downloadUrl
 
