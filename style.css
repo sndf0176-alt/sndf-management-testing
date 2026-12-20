@@ -4477,3 +4477,35 @@ input:focus, select:focus, textarea:focus {
   background:#fff0a8;
   border-color:#e3c64f;
 }
+
+
+/* SNDF PAYSLIP ACTIONS + SMALL-SCREEN ACCOUNT LAYOUT */
+.payroll-row-actions,.payslip-action-group{min-width:260px}
+.payroll-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.payslip-action-group{display:flex;flex-wrap:wrap;gap:7px}
+.payslip-action-group .action,.payroll-row-actions .action{min-height:38px;padding:8px 11px;font-size:11px;white-space:nowrap}
+.payslip-download-action{background:#155bb2!important;color:#fff!important}
+.payslip-save-action{background:#198754!important;color:#fff!important}
+#account .account-payment-table{min-width:1420px}
+#account .table-wrap{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+@media(max-width:700px){
+  #account{min-width:0}
+  #account .account-heading{gap:10px}
+  #account .account-heading-actions,#account .account-payslip-link{width:100%;text-align:center}
+  #account .account-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #account .account-summary-card{min-width:0;padding:11px}
+  #account .account-filter-grid{grid-template-columns:1fr}
+  #account .account-actions{display:grid;grid-template-columns:1fr;gap:8px}
+  #account .account-actions .action{width:100%}
+  #account .account-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #account .account-nav a{text-align:center}
+  #account .account-section{scroll-margin-top:12px}
+  #account .table-wrap{border-radius:9px}
+  #account .account-payment-table{min-width:1420px}
+  .payroll-row-actions{min-width:280px}
+}
+@media(max-width:380px){
+  #account .account-summary-grid{grid-template-columns:1fr 1fr}
+  #account .account-summary-card b{font-size:16px}
+  #account .account-nav{grid-template-columns:1fr 1fr}
+}
