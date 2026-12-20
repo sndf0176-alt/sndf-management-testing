@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Payment Slips | SNDF Management</title>
+    <link rel="stylesheet" href="style.css">\n
+    <style>
+      .payslip-toolbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;flex-wrap:wrap}
+      .payslip-export-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .payslip-export-actions .action{min-height:44px;white-space:nowrap}
+      .payslip-export-actions .action:disabled{opacity:.55;cursor:not-allowed}
+      @media(max-width:760px){
+        .payslip-toolbar{align-items:flex-start;flex-direction:column;padding:12px 16px}
+        .payslip-toolbar-actions{width:100%;display:flex;flex-direction:column;align-items:stretch}
+        .payslip-export-actions{display:grid;grid-template-columns:1fr; width:100%}
+        .payslip-toolbar-actions>.action,.payslip-export-actions .action{width:100%;justify-content:center}
+        .payslip-main{width:calc(100% - 20px);margin:12px auto 24px}
+        .payslip-card{overflow-wrap:anywhere}
+        .payslip-breakdown{grid-template-columns:1fr}
+        .payslip-breakdown section+section{border-left:1px solid #c9d7e1}
+        .payslip-line{align-items:flex-start;font-size:11px}
+        .payslip-line span{min-width:0}
+        .payslip-line strong{white-space:normal;text-align:right}
+        .payslip-history-table{min-width:520px}
+      }
+      @media(max-width:380px){
+        .payslip-company-name h1{font-size:14px}
+        .payslip-attendance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+        .payslip-net-summary{grid-template-columns:1fr}
+        .payslip-net-summary>div{border-right:0!important;border-bottom:1px solid #c9d7e1}
+      }
+      @media print{
+        .payslip-export-actions{display:none!important}
+      }
+    </style>
+
+  </head>
+  <body class="payslip-page">
+    <header class="payslip-toolbar no-print">
+      <a class="brand payslip-brand" href="index.html">
+        <img src="assets-logo.png" alt="SNDF Security Services">
+        <span>SNDF<small>SECURITY SERVICES</small></span>
+      </a>
+      <div class="payslip-toolbar-actions">
+        <a id="payslipBackLink" class="action" href="index.html">Back to dashboard</a>
+        <div class="payslip-export-actions">
+          <button id="downloadPayslipButton" class="action primary-action" type="button" disabled>Download PDF</button>
+          <button id="savePayslipButton" class="action" type="button" disabled>Save PDF</button>
+          <button id="printPayslipButton" class="action" type="button" hidden>Print</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="payslip-main">
+      <section id="payslipSelfFilters" class="panel payslip-filter-panel no-print" hidden>
+        <div>
+          <h1>My Payment Slips</h1>
+          <p>Choose a salary month to view your own recorded payment statement.</p>
+        </div>
+        <div class="payslip-filter-grid payslip-self-filter-grid">
+          <label>Salary month
+            <input id="payslipSelfPeriod" type="month" required>
+          </label>
+          <button id="loadMyPayslipButton" class="action primary-action" type="button">View my payslip</button>
+        </div>
+      </section>
+
+      <section id="payslipAdminFilters" class="panel payslip-filter-panel no-print" hidden>
+        <div>
+          <h1>Payment Slips</h1>
+          <p>Search salary records by Staff ID, location and salary month.</p>
+        </div>
+        <div class="payslip-filter-grid">
+          <label>Salary month
+            <input id="payslipPeriod" type="month" required>
+          </label>
+          <label>Staff ID
+            <input id="payslipStaffId" type="search" list="payslipStaffOptions" placeholder="Enter Staff ID">
+            <datalist id="payslipStaffOptions"></datalist>
+          </label>
+          <label>Location
+            <select id="payslipLocation">
+              <option value="">All locations — choose a filter</option>
+            </select>
+          </label>
+        </div>
+        <div class="payslip-filter-actions">
+          <button id="searchPayslipsButton" class="action primary-action" type="button">Search salary records</button>
+          <button id="clearPayslipFilters" class="action" type="button">Clear</button>
+        </div>
+      </section>
+
+      <p id="payslipMessage" class="payslip-message" role="status" aria-live="polite"></p>
+
+      <section id="payslipResultsPanel" class="panel payslip-results no-print" hidden>
+        <h2>Salary records</h2>
+        <div class="table-wrap">
+          <table class="payslip-results-table">
+            <thead>
+              <tr>
+                <th>Employee</th><th>Staff ID</th><th>Designation</th><th>Location</th>
+                <th>Net payable</th><th>Paid</th><th>Balance</th><th>Status</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="payslipResultsRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="payslipPanel" class="payslip-panel" hidden>
+        <article id="payslipCard" class="payslip-card">
+          <header class="payslip-company-header">
+            <img src="assets-logo.png" alt="SNDF Security Services logo">
+            <div class="payslip-company-name">
+              <h1>SNDF SECURITY SERVICES</h1>
+              <p>Salary and Payment Statement</p>
+            </div>
+            <div class="payslip-period-block">
+              <span>PAY PERIOD</span>
+              <strong id="slipPeriodLabel">—</strong>
+            </div>
+          </header>
+
+          <div class="payslip-section-title">EMPLOYEE DETAILS</div>
+          <div class="payslip-employee-grid">
+            <div><span>Employee Name</span><strong id="slipEmployeeName">—</strong></div>
+            <div><span>Employee Code</span><strong id="slipStaffId">—</strong></div>
+            <div><span>Designation</span><strong id="slipDesignation">—</strong></div>
+            <div><span>Location / Site</span><strong id="slipLocation">—</strong></div>
+          </div>
+
+          <div class="payslip-section-title">ATTENDANCE SUMMARY</div>
+          <div class="payslip-attendance-grid">
+            <div><span>Calendar days</span><strong id="slipCalendarDays">0</strong></div>
+            <div><span>Attendance records</span><strong id="slipMarkedDays">0</strong></div>
+            <div><span>Present / payable days</span><strong id="slipDutyDays">0</strong></div>
+            <div><span>Half days</span><strong id="slipHalfDays">0</strong></div>
+            <div><span>Absent days</span><strong id="slipAbsentDays">0</strong></div>
+            <div><span>Leave days</span><strong id="slipLeaveDays">0</strong></div>
+          </div>
+
+          <div class="payslip-section-title">PAYROLL DETAILS</div>
+          <div class="payslip-breakdown">
+            <section>
+              <h2>EARNINGS</h2>
+              <div class="payslip-line"><span>Monthly Gross Salary</span><strong id="slipSalary">₹0.00</strong></div>
+              <div class="payslip-line"><span>Basic Salary</span><strong id="slipBasic">₹0.00</strong></div>
+              <div class="payslip-line"><span>DA / VDA</span><strong id="slipDA">₹0.00</strong></div>
+              <div class="payslip-line"><span>HRA</span><strong id="slipHRA">₹0.00</strong></div>
+              <div class="payslip-line"><span>Conveyance Allowance</span><strong id="slipConveyance">₹0.00</strong></div>
+              <div class="payslip-line"><span>Washing Allowance</span><strong id="slipWashing">₹0.00</strong></div>
+              <div class="payslip-line"><span>Bonus + Leave Wages</span><strong id="slipBonusLeave">₹0.00</strong></div>
+              <div class="payslip-line"><span>Daily Rate</span><strong id="slipDailyRate">₹0.00</strong></div>
+              <div class="payslip-line"><span>Weekly Off Worked (days)</span><strong id="slipWeeklyOffDays">0</strong></div>
+              <div class="payslip-line"><span>Weekly Off OT (Double Rate)</span><strong id="slipWeeklyOffOT">₹0.00</strong></div>
+              <div class="payslip-line payslip-total"><span>Gross Salary + OT</span><strong id="slipGross">₹0.00</strong></div>
+            </section>
+            <section>
+              <h2>DEDUCTIONS</h2>
+              <div class="payslip-line"><span>Employee PF (12%)</span><strong id="slipPF">₹0.00</strong></div>
+              <div class="payslip-line"><span>Employee ESIC</span><strong id="slipESIC">₹0.00</strong></div>
+              <div class="payslip-line"><span>Professional Tax</span><strong id="slipPT">₹0.00</strong></div>
+              <div class="payslip-line"><span>Fine</span><strong id="slipFine">₹0.00</strong></div>
+              <div class="payslip-line"><span>Advance</span><strong id="slipAdvance">₹0.00</strong></div>
+              <div class="payslip-line payslip-total"><span>Total deductions</span><strong id="slipDeductions">₹0.00</strong></div>
+              <h2>EMPLOYER CONTRIBUTION (NOT DEDUCTED)</h2>
+              <div class="payslip-line"><span>Employer PF (12%)</span><strong id="slipEmployerPF">₹0.00</strong></div>
+              <div class="payslip-line"><span>Employer ESIC (3.25%)</span><strong id="slipEmployerESIC">₹0.00</strong></div>
+            </section>
+          </div>
+
+          <div class="payslip-net-summary">
+            <div><span>Net salary payable</span><strong id="slipNetPayable">₹0.00</strong></div>
+            <div><span>Amount paid</span><strong id="slipPaid">₹0.00</strong></div>
+            <div><span>Remaining balance</span><strong id="slipRemaining">₹0.00</strong></div>
+            <div><span>Payment status</span><strong id="slipStatus" class="payslip-status">PENDING</strong></div>
+          </div>
+
+          <div class="payslip-section-title">PAYMENT HISTORY</div>
+          <div class="table-wrap">
+            <table class="payslip-history-table">
+              <thead><tr><th>Payment date</th><th>Amount</th><th>Recorded by</th><th>Note</th></tr></thead>
+              <tbody id="slipPaymentRows"></tbody>
+            </table>
+          </div>
+
+          <p class="payslip-footnote">This computer-generated statement reflects the salary, fine, advance and payments recorded for the selected month.</p>
+          <footer class="payslip-signatures">
+            <span>Employee signature: __________________________</span>
+            <span>Authorized signature: __________________________</span>
+          </footer>
+        </article>
+      </section>
+    </main>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+    <script src="payslips.js" defer></script>
+    <script>
+      window.addEventListener('DOMContentLoaded', function () {
+        const card = document.getElementById('payslipCard');
+        const panel = document.getElementById('payslipPanel');
+        const printButton = document.getElementById('printPayslipButton');
+        const downloadButton = document.getElementById('downloadPayslipButton');
+        const saveButton = document.getElementById('savePayslipButton');
+
+        function payslipReady() {
+          return !!(card && panel && !panel.hidden && card.innerText.trim());
+        }
+        function updateButtons() {
+          const ready = payslipReady();
+          [downloadButton, saveButton].forEach(function (button) {
+            if (button) button.disabled = !ready;
+          });
+          if (printButton) printButton.hidden = !ready;
+        }
+        updateButtons();
+        if (printButton && window.MutationObserver) {
+          new MutationObserver(updateButtons).observe(printButton, {
+            attributes: true,
+            attributeFilter: ['hidden']
+          });
+        }
+        if (panel && window.MutationObserver) {
+          new MutationObserver(updateButtons).observe(panel, {
+            attributes: true,
+            attributeFilter: ['hidden']
+          });
+        }
+
+        function makePdf() {
+          if (!payslipReady()) {
+            alert('Please open a salary slip first.');
+            return null;
+          }
+          if (typeof window.html2pdf !== 'function') {
+            alert('PDF service did not load. Check your internet connection and try again.');
+            return null;
+          }
+          const staffId = (document.getElementById('slipStaffId')?.textContent || 'staff')
+            .trim().replace(/[^a-z0-9_-]/gi, '_');
+          const period = (document.getElementById('slipPeriodLabel')?.textContent || 'period')
+            .trim().replace(/[^a-z0-9_-]/gi, '_');
+          return {
+            element: card,
+            options: {
+              margin: [8, 8, 8, 8],
+              filename: 'SNDF-Salary-Slip-' + staffId + '-' + period + '.pdf',
+              image: { type: 'jpeg', quality: 0.98 },
+              html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollY: 0 },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+              pagebreak: { mode: ['css', 'legacy'] }
+            }
+          };
+        }
+
+        if (downloadButton) {
+          downloadButton.addEventListener('click', async function () {
+            const job = makePdf();
+            if (!job) return;
+            downloadButton.disabled = true;
+            try {
+              await window.html2pdf().set(job.options).from(job.element).save();
+            } catch (error) {
+              console.error('Payslip PDF download failed:', error);
+              alert('PDF download failed. Please try again.');
+            } finally {
+              updateButtons();
+            }
+          });
+        }
+
+        if (saveButton) {
+          saveButton.addEventListener('click', async function () {
+            const job = makePdf();
+            if (!job) return;
+            saveButton.disabled = true;
+            try {
+              const worker = window.html2pdf().set(job.options).from(job.element);
+              const blob = await worker.outputPdf('blob');
+              const file = new File([blob], job.options.filename, { type: 'application/pdf' });
+              if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+                await navigator.share({ files: [file], title: 'SNDF Salary Slip' });
+              } else {
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = job.options.filename;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+              }
+            } catch (error) {
+              if (error && error.name !== 'AbortError') {
+                console.error('Payslip PDF save failed:', error);
+                alert('Save PDF failed. Please try again.');
+              }
+            } finally {
+              updateButtons();
+            }
+          });
+        }
+      });
+    </script>
+  </body>
+</html>
