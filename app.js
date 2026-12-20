@@ -1357,6 +1357,8 @@ async function loadReports(){
 // SECTION: FUNCTION downloadUrl
 // =====================================================
 function downloadUrl(path, filename) {
+ alert('Download function started');
+
   fetch(API_URL + path, {
     headers: {
       'Authorization': `Bearer ${user.auth_token || ''}`,
