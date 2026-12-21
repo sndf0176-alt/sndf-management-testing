@@ -1,9 +1,24 @@
 // =====================================================
 // SNDF MANAGEMENT | JAVASCRIPT SECTIONS
 // File-level guide: keep each feature inside its marked section.
-// =====================================================
+// ====================================================
 const API_URL='/api';
-const user=JSON.parse(sessionStorage.getItem('sndfUser')||'null');
+let user=null;
+
+try{
+  user=JSON.parse(
+    localStorage.getItem('sndfUser') ||
+    sessionStorage.getItem('sndfUser') ||
+    'null'
+  );
+
+  if(user){
+    localStorage.setItem('sndfUser',JSON.stringify(user));
+    sessionStorage.setItem('sndfUser',JSON.stringify(user));
+  }
+}catch(error){
+  console.error('Login session restore failed:',error);
+}
 const role=document.body.dataset.role;
 if(!user||!role||!(user.role===role || (role==='admin'&&user.role==='master_admin'))) location.replace('login.html?role='+encodeURIComponent(role||'admin'));
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
@@ -1342,20 +1357,77 @@ $('#capturePhoto')?.addEventListener('click',async event=>{
   finally{button.dataset.busy='0';button.disabled=false;button.textContent=oldText;}
 });
 $('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){msg(error.message,'error');}});
-$('#checkIn')?.addEventListener('click',async()=>{
-  if(!currentShift())return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.','error');
-  if(!photo)return msg('Check In se pehle photo lena zaroori hai.','error');
-  try{
-    const gps=await getAttendanceGPS();
-    const location=`${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;
-    const d=await api('/attendance',{method:'POST',body:JSON.stringify({staff_id:user.staff_id,name:user.name,photo,location,shift:currentShift()})});
-    openAttendanceId=d.id;photo='';$('#captured')?.removeAttribute('src');msg('Check In saved ✓ Take a fresh photo before Check Out.');refresh();
-  }catch(e){msg(e.message,'error')}
+$('#checkIn')?.addEventListener('click', async () => {
+  if (!currentShift()) {
+    return msg('A shift has not been assigned to your Guard ID yet. Please contact your Admin.', 'error');
+  }
+
+  if (!photo) {
+    return msg('Check In se pehle photo lena zaroori hai.', 'error');
+  }
+
+  try {
+    const gps = await getAttendanceGPS();
+    const location = `${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;
+
+    const d = await api('/attendance', {
+      method: 'POST',
+      body: JSON.stringify({
+        staff_id: user.staff_id,
+        name: user.name,
+        photo,
+        location,
+        shift: currentShift()
+      })
+    });
+
+    openAttendanceId = d.id;
+    photo = '';
+    $('#captured')?.removeAttribute('src');
+
+    if (window.AndroidAlarm) {
+      window.AndroidAlarm.startHourlyAlarm();
+    }
+
+    msg('Check In saved ✓ Take a fresh photo before Check Out.');
+    refresh();
+
+  } catch (e) {
+    msg(e.message, 'error');
+  }
 });
-$('#checkOut')?.addEventListener('click',async()=>{
-  if(!photo)return msg('Take a fresh photo before Check Out.','error');
-  try{const gps=await getAttendanceGPS();const location=`${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;const d=await api('/attendance/current/checkout',{method:'PUT',body:JSON.stringify({photo,location})});openAttendanceId=null;photo='';$('#captured')?.removeAttribute('src');msg(`${d.message}: ${d.hours_worked} hours`);refresh();}
-  catch(e){msg(e.message,'error')}
+$('#checkOut')?.addEventListener('click', async () => {
+  if (!photo) {
+    return msg('Take a fresh photo before Check Out.', 'error');
+  }
+
+  try {
+    const gps = await getAttendanceGPS();
+    const location = `${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} (±${Math.round(gps.accuracy)}m)`;
+
+    const d = await api('/attendance/current/checkout', {
+      method: 'PUT',
+      body: JSON.stringify({ photo, location })
+    });
+
+    if (window.AndroidAlarm) {
+      window.AndroidAlarm.stopHourlyAlarm();
+    }
+
+    openAttendanceId = null;
+    photo = '';
+    $('#captured')?.removeAttribute('src');
+
+    msg(`${d.message}: ${d.hours_worked} hours`);
+
+    localStorage.removeItem('sndfUser');
+    sessionStorage.removeItem('sndfUser');
+
+    window.location.replace('login.html');
+
+  } catch (e) {
+    msg(e.message, 'error');
+  }
 });
 
 // =====================================================
