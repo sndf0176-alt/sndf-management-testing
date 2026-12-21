@@ -1,0 +1,12 @@
+{
+  "appId": "com.sndf.management",
+  "appName": "SNDF Management",
+  "webDir": "www",
+  "server": {
+    "url": "https://sndf-management-testing-production.up.railway.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "sndf-management-testing-production.up.railway.app"
+    ]
+  }
+}
