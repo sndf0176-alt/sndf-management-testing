@@ -23,6 +23,7 @@ const role=document.body.dataset.role;
 if(!user||!role||!(user.role===role || (role==='admin'&&user.role==='master_admin'))) location.replace('login.html?role='+encodeURIComponent(role||'admin'));
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
 const cameraManager=window.SNDFCameraManager;
+const ACTIVE_ATTENDANCE_KEY='sndfActiveAttendanceId';
 function getDeviceIdentifier(){
   const key='sndfDeviceId';
   try{
@@ -195,17 +196,11 @@ function renderDevicePermissionStatus(){
   const camera=$('#deviceCameraPermission');
   const notifications=$('#deviceNotificationPermission');
   const alarm=$('#deviceAlarmPermission');
-  const alarmButton=$('#deviceAlarmEnableButton');
   const cameraLabel=devicePreferences.camera_setup_complete?'Ready':devicePreferences.camera_permission;
   const notificationLabel=devicePreferences.notification_permission;
   if(camera)camera.textContent=`Camera: ${cameraLabel}`;
   if(notifications)notifications.textContent=`Notifications: ${notificationLabel}`;
   if(alarm)alarm.textContent=`Alarm: ${devicePreferences.alarm_enabled?'enabled':'not enabled'}`;
-  if(alarmButton){
-    alarmButton.hidden=!!devicePreferences.alarm_enabled&&devicePreferences.notification_permission==='granted';
-    alarmButton.textContent=devicePreferences.notification_permission==='granted'
-      ?'Restore Alarm Notifications':'Enable Alarm Notifications';
-  }
   ['#enableAlarmPushFromHome','#enablePointNotifications','#enableMonitorNotifications'].forEach(selector=>{
     const button=$(selector);
     if(button&&devicePreferences.alarm_enabled&&devicePreferences.notification_permission==='granted'){
@@ -249,17 +244,22 @@ function installDevicePermissionPanel(){
   const panel=document.createElement('section');
   panel.id='devicePermissionPanel';
   panel.className='panel device-permission-panel';
-  panel.innerHTML='<b>Device permissions</b><span id="deviceCameraPermission">Camera: checking</span><span id="deviceNotificationPermission">Notifications: checking</span><span id="deviceAlarmPermission">Alarm: checking</span><button type="button" class="action" id="deviceAlarmEnableButton">Enable Alarm Notifications</button>';
+  panel.innerHTML='<b>Device permissions</b><span id="deviceCameraPermission">Camera: checking</span><span id="deviceNotificationPermission">Notifications: checking</span><span id="deviceAlarmPermission">Alarm: checking</span>';
   main.insertBefore(panel,main.firstChild);
-  $('#deviceAlarmEnableButton')?.addEventListener('click',enablePointAlarm);
+}
+
+function getNotificationPermissionState(){
+  if(typeof window.AndroidAlarm?.getNotificationPermission==='function'){
+    return window.AndroidAlarm.getNotificationPermission();
+  }
+  return 'Notification'in window?Notification.permission:'unsupported';
 }
 
 async function initDeviceManagement(){
   installDevicePermissionPanel();
   const cameraPermission=await getCameraPermissionState();
-  const notificationPermission='Notification'in window
-    ?Notification.permission==='default'?'prompt':Notification.permission
-    :'unsupported';
+  const nativePermission=getNotificationPermissionState();
+  const notificationPermission=nativePermission==='default'?'prompt':nativePermission;
   try{
     const saved=await api('/device-preferences/me',{method:'PUT',body:JSON.stringify({
       camera_permission:cameraPermission,
@@ -966,32 +966,17 @@ function renderSalarySlipSearch(){
  const rows=(window._payrollRows||[]).filter(s=>!q||[s.name,s.staff_id].some(v=>String(v||'').toLowerCase().includes(q)));
  b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button type="button" class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">PRINT</button> <button type="button" class="action success" onclick="saveSalarySlipPdf('${String(s.staff_id).replace(/'/g,"\\'")}')">SAVE PDF</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
 }
-function saveSalarySlipPdf(staffId){
+function openPayrollPayslip(staffId,openPrintDialog=false){
   const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);
   if(!s)return alert('Employee record not found.');
-  const [year,month]=($('#accountPeriod')?.value||currentPayrollPeriod()).split('-');
-  const query=new URLSearchParams({type:'single_staff',format:'pdf',month,year,staff_id:staffId});
-  downloadUrl('/account/payroll/report?'+query.toString(),`salary-slip-${staffId}-${year}-${month}.pdf`);
+  const period=$('#accountPeriod')?.value||currentPayrollPeriod();
+  const query=new URLSearchParams({period,staff_id:staffId});
+  if(openPrintDialog)query.set('print','1');
+  location.href=`payslips.html?${query.toString()}`;
 }
 
-function printSalarySlip(staffId){
-  const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
-  const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups for salary slip.');
-  const period=$('#accountPeriod')?.value||currentPayrollPeriod(),periodDate=new Date(`${period}-01T00:00:00`);
-  const rows=[
-    ['Monthly Gross Salary',s.salary],['Basic Salary',s.basic_salary],['DA / VDA',s.da_vda],
-    ['HRA',s.hra],['Conveyance Allowance',s.conveyance_allowance],['Washing Allowance',s.washing_allowance],
-    ['Bonus + Leave Wages',s.bonus_leave_wages],['Daily Rate',s.daily_rate],
-    ['Weekly Off Worked Days',s.weekly_off_worked_days],['Weekly Off OT (Double Rate)',s.weekly_off_ot],
-    ['Gross Salary + OT',s.gross_with_ot],['Employee PF (12%)',s.employee_pf],
-    ['Employee ESIC',s.employee_esic],['Professional Tax',s.professional_tax],
-    ['Fine',s.fine],['Advance',s.advance],['Total Deductions',s.total_deductions],
-    ['Employer PF (not deducted)',s.employer_pf],['Employer ESIC (not deducted)',s.employer_esic],
-    ['Net Salary Payable',s.net_payable],['Paid',s.paid],['Remaining',s.remaining]
-  ];
-  w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>body{font:13px Arial,sans-serif;color:#172b3a;padding:24px}.slip{border:1px solid #8aa4b7;max-width:900px;margin:auto}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
-}
+function saveSalarySlipPdf(staffId){openPayrollPayslip(staffId,true);}
+function printSalarySlip(staffId){openPayrollPayslip(staffId);}
 // END SECTION: FUNCTION loadPayroll
 
 
@@ -1382,11 +1367,12 @@ $('#checkIn')?.addEventListener('click', async () => {
     });
 
     openAttendanceId = d.id;
+    localStorage.setItem(ACTIVE_ATTENDANCE_KEY,String(d.id));
     photo = '';
     $('#captured')?.removeAttribute('src');
 
     if (window.AndroidAlarm) {
-      window.AndroidAlarm.startHourlyAlarm();
+      window.AndroidAlarm.startHourlyAlarm(d.checkout_deadline || '');
     }
 
     msg('Check In saved ✓ Take a fresh photo before Check Out.');
@@ -1410,25 +1396,47 @@ $('#checkOut')?.addEventListener('click', async () => {
       body: JSON.stringify({ photo, location })
     });
 
-    if (window.AndroidAlarm) {
-      window.AndroidAlarm.stopHourlyAlarm();
-    }
-
     openAttendanceId = null;
     photo = '';
     $('#captured')?.removeAttribute('src');
 
     msg(`${d.message}: ${d.hours_worked} hours`);
-
-    localStorage.removeItem('sndfUser');
-    sessionStorage.removeItem('sndfUser');
-
-    window.location.replace('login.html');
+    logoutAfterShiftCompletion();
 
   } catch (e) {
     msg(e.message, 'error');
   }
 });
+
+let shiftLogoutInProgress=false;
+function logoutAfterShiftCompletion(){
+  if(shiftLogoutInProgress)return;
+  shiftLogoutInProgress=true;
+  cameraManager?.release();
+  window.AndroidAlarm?.stopHourlyAlarm?.();
+  localStorage.removeItem(ACTIVE_ATTENDANCE_KEY);
+  localStorage.removeItem('sndfUser');
+  sessionStorage.removeItem('sndfUser');
+  location.replace('login.html?shift=completed');
+}
+
+async function monitorShiftSession(){
+  if(!['field_officer','officer','supervisor','guard'].includes(role)||shiftLogoutInProgress)return;
+  try{
+    const activeId=localStorage.getItem(ACTIVE_ATTENDANCE_KEY);
+    const query=activeId?`?attendance_id=${encodeURIComponent(activeId)}`:'';
+    const status=await api(`/attendance/current/status${query}`);
+    if(activeId&&status.checked_out){
+      logoutAfterShiftCompletion();
+      return;
+    }
+    if(!activeId&&status.attendance_id){
+      localStorage.setItem(ACTIVE_ATTENDANCE_KEY,String(status.attendance_id));
+    }
+  }catch(error){
+    console.warn('Shift completion status could not be checked:',error.message);
+  }
+}
 
 // =====================================================
 
@@ -2388,11 +2396,26 @@ let pointAudioPlaybackBlocked=false;
 
 
 async function enablePointAlarm(){
+  const isNativeAndroid=typeof window.AndroidAlarm?.getNotificationPermission==='function';
+  const nativePermission=isNativeAndroid?window.AndroidAlarm.getNotificationPermission():'';
+  if(isNativeAndroid&&nativePermission!=='granted'){
+    const warning=$('#alarmPushPermissionWarning');
+    if(nativePermission==='denied'){
+      if(warning)warning.textContent='Notifications are blocked. Allow notifications for SNDF Management in Android App settings.';
+    }else{
+      window.AndroidAlarm.requestNotificationPermission();
+      if(warning)warning.textContent='Allow notifications in Android, then tap Enable Alarm once.';
+    }
+    return;
+  }
+
   pointAlarmEnabled=true;
   window._scheduledAlarmAudioEnabled=true;
-  const permissionRequest='Notification'in window
-    ?Notification.permission==='default'?Notification.requestPermission():Promise.resolve(Notification.permission)
-    :Promise.resolve('unsupported');
+  const permissionRequest=isNativeAndroid
+    ?Promise.resolve('granted')
+    :'Notification'in window
+      ?Notification.permission==='default'?Notification.requestPermission():Promise.resolve(Notification.permission)
+      :Promise.resolve('unsupported');
 
   try{
     if(!pointAlarmAudio){
@@ -2421,7 +2444,7 @@ async function enablePointAlarm(){
   if(permission==='default')permission='prompt';
   devicePreferences.notification_permission=permission;
   let pushError=null;
-  if(permission==='granted'){
+  if(permission==='granted'&&!isNativeAndroid){
     try{await enableWebPush();}
     catch(error){pushError=error;console.error('Web Push could not be enabled:',error.message);}
   }
@@ -2449,7 +2472,7 @@ async function enablePointAlarm(){
     b.classList.add('alarm-enabled');
   }
 
-  msg(window._pushEnabled?'Alarm sound and push notifications enabled':'Alarm preference saved; background notifications are unavailable or not permitted on this device');
+  msg(isNativeAndroid?'Android alarm reminders enabled':window._pushEnabled?'Alarm sound and push notifications enabled':'Alarm preference saved; background notifications are unavailable or not permitted on this device');
 }
 
 
@@ -3521,7 +3544,6 @@ if(isAdminRole){
 if(role==='officer'){
   $('#enablePointNotifications')?.addEventListener('click',enablePointAlarm);
 }
-$('#deviceAlarmEnableButton')?.addEventListener('click',enablePointAlarm);
 initDeviceManagement();
 $('#refreshRegisteredDevices')?.addEventListener('click',loadRegisteredDevices);
 $('#refreshNightDutyMissed')?.addEventListener('click',loadNightDutyMissed);
@@ -3532,6 +3554,8 @@ if(isAdminRole){
 window.addEventListener('pagehide',()=>cameraManager?.release());
 window.addEventListener('beforeunload',()=>cameraManager?.release());
 loadProfile();refresh();
+monitorShiftSession();
+setInterval(monitorShiftSession,30000);
 if($('#p_staff_id')) $('#p_staff_id').value=user.staff_id;
 if(!isAdminRole){ $('#staff')?.remove(); $('#advance')?.remove(); $('#profile-records')?.remove(); }
 if(!['admin','master_admin','field_officer'].includes(role))$('#suspend')?.remove();
@@ -3550,6 +3574,7 @@ $('#downloadPayrollReport')?.addEventListener('click',()=>{const m=$('#reportMon
 
 $('#logout')?.addEventListener('click',()=>{
   cameraManager?.release();
+  localStorage.removeItem('sndfUser');
   sessionStorage.removeItem('sndfUser');
   location.replace('login.html');
 });

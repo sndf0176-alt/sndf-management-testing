@@ -15,6 +15,9 @@ const dbRun=(db,sql,args=[])=>new Promise((resolve,reject)=>{
 const dbGet=(db,sql,args=[])=>new Promise((resolve,reject)=>{
   db.get(sql,args,(error,row)=>error?reject(error):resolve(row));
 });
+const dbClose=db=>new Promise((resolve,reject)=>{
+  db.close(error=>error?reject(error):resolve());
+});
 const getAvailablePort=()=>new Promise((resolve,reject)=>{
   const listener=net.createServer();
   listener.once('error',reject);
@@ -74,7 +77,7 @@ async function main(){
       (staff_id,name,date,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status)
       VALUES('CG-1','Checkout Guard',?,'NIGHT-A','Night Shift',12,'20:00:00',?,?,'Present - Shift Started')`,
     [new Date(earlyCheckIn).toISOString().slice(0,10),earlyCheckIn,pastCheckout]);
-    db.close();
+    await dbClose(db);
 
     async function request(route,token,method='GET',body,deviceId){
       const response=await fetch(`http://127.0.0.1:${port}${route}`,{
@@ -96,6 +99,11 @@ async function main(){
     const guardToken=await login('NG-1','guard');
     const supervisorToken=await login('NS-1','supervisor');
     const adminToken=await login('adi123','master_admin','Device-Night-Test-Admin-123!');
+    const activeShift=await request('/api/attendance/current/status',guardToken);
+    assert.equal(activeShift.status,200);
+    assert.equal(activeShift.data.checked_out,false,'an open shift should report as active');
+    assert.equal(activeShift.data.checkout_deadline,checkoutAt);
+    assert.equal((await request('/api/attendance/current/status?attendance_id=invalid',guardToken)).status,400);
 
     const firstDevice=await request('/api/device-preferences/me',guardToken,'PUT',{
       camera_permission:'granted',camera_setup_complete:1,notification_permission:'granted',
@@ -125,7 +133,7 @@ async function main(){
       'the previous scheduled reminder list must not be used by the new monitor');
     const retiredRows=new sqlite3.Database(dbPath);
     const reminderCount=await dbGet(retiredRows,'SELECT COUNT(*) AS count FROM night_duty_photo_reminders');
-    retiredRows.close();
+    await dbClose(retiredRows);
     assert.equal(reminderCount.count,0,'Night Duty check-ins must not create scheduled reminder rows');
 
     const checkoutDb=new sqlite3.Database(dbPath);
@@ -137,7 +145,15 @@ async function main(){
     assert.ok(checkedOut?.check_out,'scheduled shift end should automatically check out attendance');
     const checkoutCount=await dbGet(checkoutDb,`SELECT COUNT(*) AS count FROM attendance WHERE staff_id='CG-1'`);
     assert.equal(checkoutCount.count,1,'automatic check-out must not create duplicate attendance rows');
-    checkoutDb.close();
+    const checkoutRecord=await dbGet(checkoutDb,`SELECT id FROM attendance WHERE staff_id='CG-1'`);
+    const checkoutGuardToken=await login('CG-1','guard');
+    const closedShift=await request(
+      `/api/attendance/current/status?attendance_id=${checkoutRecord.id}`,
+      checkoutGuardToken
+    );
+    assert.equal(closedShift.status,200);
+    assert.equal(closedShift.data.checked_out,true,'the app should detect server-side automatic checkout');
+    await dbClose(checkoutDb);
     console.log('Device preferences and Night Duty reminder integration tests passed.');
   }finally{
     if(server)await stopServer(server);
