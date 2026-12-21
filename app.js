@@ -865,7 +865,7 @@ function renderAccountPayroll(){
  const rows=filteredPayrollRows(), b=$('#accountPaymentRows');if(!b)return;
  const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2}),period=$('#accountPeriod')?.value||currentPayrollPeriod();
  const mode=$('#salaryStatusMode')?.value||'all',selected=payrollBalanceRows().find(x=>x.staff_id===window.selectedPayrollStaffId);
- b.innerHTML=rows.map(s=>`<tr><td>${escape(s.name||'')}</td><td><b>${escape(s.staff_id||'')}</b></td><td>${escape(s.post||label(s.role))}</td><td>${escape(s.location_code||'—')}${s.location_name?`<small class="payroll-employee-id">${escape(s.location_name)}</small>`:''}</td><td>${escape(period)}</td><td>${money(s._salary)}</td><td>${money(s._fine)}</td><td>${money(s._advance)}</td><td>${money(s._netPayable)}</td><td>${money(s._paid)}</td><td>${money(s._remaining)}</td><td><span class="account-status status-${s._status.toLowerCase()}">${s._status}</span></td><td><button class="action" type="button" data-select-payroll-staff="${escape(s.staff_id)}">${mode==='single'?'Select':'History'}</button> <button class="action success" type="button" data-payroll-staff="${escape(s.staff_id)}" data-payroll-amount="${s._remaining}" ${s._remaining<=0?'disabled':''}>Pay full</button> <button class="action payslip-download-action" type="button" data-slip-download="${escape(s.staff_id)}">Download</button><button class="action payslip-save-action" type="button" data-slip-save="${escape(s.staff_id)}">Save PDF</button><button class="action primary-action" type="button" data-slip-print="${escape(s.staff_id)}">Print</button></td></tr>`).join('')||'<tr><td colspan="13">No matching active staff for this month.</td></tr>';
+ b.innerHTML=rows.map(s=>`<tr><td>${escape(s.name||'')}</td><td><b>${escape(s.staff_id||'')}</b></td><td>${escape(s.post||label(s.role))}</td><td>${escape(s.location_code||'—')}${s.location_name?`<small class="payroll-employee-id">${escape(s.location_name)}</small>`:''}</td><td>${escape(period)}</td><td>${money(s._salary)}</td><td>${money(s._fine)}</td><td>${money(s._advance)}</td><td>${money(s._netPayable)}</td><td>${money(s._paid)}</td><td>${money(s._remaining)}</td><td><span class="account-status status-${s._status.toLowerCase()}">${s._status}</span></td><td><button class="action" type="button" data-select-payroll-staff="${escape(s.staff_id)}">${mode==='single'?'Select':'History'}</button> <button class="action success" type="button" data-payroll-staff="${escape(s.staff_id)}" data-payroll-amount="${s._remaining}" ${s._remaining<=0?'disabled':''}>Pay full</button></td></tr>`).join('')||'<tr><td colspan="13">No matching active staff for this month.</td></tr>';
  const sum=k=>rows.reduce((t,s)=>t+Number(s[k]||0),0);
  const totals=$('#accountPaymentTotals');if(totals)totals.innerHTML=`<th colspan="5">TOTAL — ${rows.length} EMPLOYEES</th><th>${money(sum('_salary'))}</th><th>${money(sum('_fine'))}</th><th>${money(sum('_advance'))}</th><th>${money(sum('_netPayable'))}</th><th>${money(sum('_paid'))}</th><th>${money(sum('_remaining'))}</th><th colspan="2"></th>`;
  const set=(id,v)=>{const el=$(id);if(el)el.textContent=v;};
@@ -882,9 +882,6 @@ function renderAccountPayroll(){
  if(hint)hint.textContent=mode==='single'?(selected?`Selected: ${selected.name} (${selected.staff_id}) — ${period}. Payment history is shown below.`:'Search by name, ID or location, then select an employee to view the full status.'):`Showing ${rows.length} active employees for ${period}.`;
  b.querySelectorAll('[data-select-payroll-staff]').forEach(button=>button.addEventListener('click',()=>selectPayrollStaff(button.dataset.selectPayrollStaff)));
  b.querySelectorAll('[data-payroll-staff]').forEach(button=>button.addEventListener('click',()=>makePayment(button.dataset.payrollStaff,Number(button.dataset.payrollAmount),button)));
- b.querySelectorAll('[data-slip-download]').forEach(button=>button.addEventListener('click',()=>downloadSalarySlipPdf(button.dataset.slipDownload)));
- b.querySelectorAll('[data-slip-save]').forEach(button=>button.addEventListener('click',()=>saveSalarySlipPdf(button.dataset.slipSave)));
- b.querySelectorAll('[data-slip-print]').forEach(button=>button.addEventListener('click',()=>printSalarySlip(button.dataset.slipPrint)));
 }
 function clearAccountFilters(){
  ['#accountSearch','#accountLocationSearch'].forEach(sel=>{const el=$(sel);if(el)el.value='';});
@@ -952,29 +949,33 @@ function closeSalarySlipSearch(){const p=$('#salarySlipSearchPanel');if(p)p.hidd
 function renderSalarySlipSearch(){
  const b=$('#salarySlipRows');if(!b)return;const q=($('#salarySlipSearch')?.value||'').trim().toLowerCase();
  const rows=(window._payrollRows||[]).filter(s=>!q||[s.name,s.staff_id].some(v=>String(v||'').toLowerCase().includes(q)));
- b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td class="payslip-action-group"><button type="button" class="action payslip-download-action" onclick="downloadSalarySlipPdf('${escape(s.staff_id)}')">DOWNLOAD</button><button type="button" class="action payslip-save-action" onclick="saveSalarySlipPdf('${escape(s.staff_id)}')">SAVE PDF</button><button type="button" class="action primary-action" onclick="printSalarySlip('${escape(s.staff_id)}')">PRINT</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
-}
-function salarySlipReportPath(staffId){
- const [year,month]=($('#accountPeriod')?.value||currentPayrollPeriod()).split('-');
- const query=new URLSearchParams({type:'single_staff',format:'pdf',month,year,staff_id:staffId});
- return {path:'/account/payroll/report?'+query.toString(),filename:`salary-slip-${staffId}-${year}-${month}.pdf`};
-}
-function downloadSalarySlipPdf(staffId){
- if(!(window._payrollRows||[]).some(x=>x.staff_id===staffId))return alert('Employee record not found.');
- const file=salarySlipReportPath(staffId);downloadUrlBrowser(file.path,file.filename);
+ b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button type="button" class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">PRINT</button> <button type="button" class="action success" onclick="saveSalarySlipPdf('${String(s.staff_id).replace(/'/g,"\\'")}')">SAVE PDF</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
 }
 function saveSalarySlipPdf(staffId){
- if(!(window._payrollRows||[]).some(x=>x.staff_id===staffId))return alert('Employee record not found.');
- const file=salarySlipReportPath(staffId);downloadUrl(file.path,file.filename);
+  const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);
+  if(!s)return alert('Employee record not found.');
+  const [year,month]=($('#accountPeriod')?.value||currentPayrollPeriod()).split('-');
+  const query=new URLSearchParams({type:'single_staff',format:'pdf',month,year,staff_id:staffId});
+  downloadUrl('/account/payroll/report?'+query.toString(),`salary-slip-${staffId}-${year}-${month}.pdf`);
 }
+
 function printSalarySlip(staffId){
- const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
- const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
- const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups for salary slip printing.');
- const period=$('#accountPeriod')?.value||currentPayrollPeriod(),periodDate=new Date(`${period}-01T00:00:00`);
- const rows=[['Monthly Gross Salary',s.salary],['Basic Salary',s.basic_salary],['DA / VDA',s.da_vda],['HRA',s.hra],['Conveyance Allowance',s.conveyance_allowance],['Washing Allowance',s.washing_allowance],['Bonus + Leave Wages',s.bonus_leave_wages],['Daily Rate',s.daily_rate],['Weekly Off Worked Days',s.weekly_off_worked_days],['Weekly Off OT (Double Rate)',s.weekly_off_ot],['Gross Salary + OT',s.gross_with_ot],['Employee PF (12%)',s.employee_pf],['Employee ESIC',s.employee_esic],['Professional Tax',s.professional_tax],['Fine',s.fine],['Advance',s.advance],['Total Deductions',s.total_deductions],['Employer PF (not deducted)',s.employer_pf],['Employer ESIC (not deducted)',s.employer_esic],['Net Salary Payable',s.net_payable],['Paid',s.paid],['Remaining',s.remaining]];
- w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Salary Slip - ${escape(s.staff_id)}</title><style>*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#172b3a;margin:0;padding:18px;background:#eef3f8}.slip{background:#fff;border:1px solid #8aa4b7;max-width:850px;margin:auto;padding:18px}h2{text-align:center;background:#153e5e;color:#fff;padding:15px;margin:0}h3{text-align:center;background:#236187;color:#fff;padding:9px;margin:0 0 12px}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between;gap:12px}.row b:last-child{text-align:right}.total{font-weight:bold;background:#eaf3e9}.print-actions{max-width:850px;margin:12px auto;display:flex;gap:8px}.print-actions button{padding:10px 16px;border:0;border-radius:7px;background:#155bb2;color:#fff;font-weight:bold}@media(max-width:600px){body{padding:8px}.slip{padding:10px}.grid{grid-template-columns:1fr}.row{font-size:11px}.print-actions button{flex:1}}@page{size:A4;margin:12mm}@media print{body{padding:0;background:#fff}.slip{border:0;padding:0;max-width:none}.print-actions{display:none!important}.row,.cell{break-inside:avoid}}</style></head><body><div class="print-actions"><button onclick="window.print()">Print Salary Slip</button><button onclick="window.close()">Close</button></div><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div></body></html>`);
- w.document.close();
+  const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);if(!s)return alert('Employee record not found.');
+  const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups for salary slip.');
+  const period=$('#accountPeriod')?.value||currentPayrollPeriod(),periodDate=new Date(`${period}-01T00:00:00`);
+  const rows=[
+    ['Monthly Gross Salary',s.salary],['Basic Salary',s.basic_salary],['DA / VDA',s.da_vda],
+    ['HRA',s.hra],['Conveyance Allowance',s.conveyance_allowance],['Washing Allowance',s.washing_allowance],
+    ['Bonus + Leave Wages',s.bonus_leave_wages],['Daily Rate',s.daily_rate],
+    ['Weekly Off Worked Days',s.weekly_off_worked_days],['Weekly Off OT (Double Rate)',s.weekly_off_ot],
+    ['Gross Salary + OT',s.gross_with_ot],['Employee PF (12%)',s.employee_pf],
+    ['Employee ESIC',s.employee_esic],['Professional Tax',s.professional_tax],
+    ['Fine',s.fine],['Advance',s.advance],['Total Deductions',s.total_deductions],
+    ['Employer PF (not deducted)',s.employer_pf],['Employer ESIC (not deducted)',s.employer_esic],
+    ['Net Salary Payable',s.net_payable],['Paid',s.paid],['Remaining',s.remaining]
+  ];
+  w.document.write(`<html><head><title>Salary Slip - ${escape(s.staff_id)}</title><style>body{font:13px Arial,sans-serif;color:#172b3a;padding:24px}.slip{border:1px solid #8aa4b7;max-width:900px;margin:auto}h2{text-align:center;background:#153e5e;color:white;padding:18px;margin:0}h3{text-align:center;background:#236187;color:white;padding:9px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr}.cell,.row{padding:8px;border:1px solid #c5d2dc}.row{display:flex;justify-content:space-between}.total{font-weight:bold;background:#eaf3e9}</style></head><body><div class="slip"><h2>SNDF SECURITY SERVICES</h2><h3>SALARY SLIP — ${periodDate.toLocaleString('en',{month:'long',year:'numeric'})}</h3><div class="grid"><div class="cell">Employee Code: <b>${escape(s.staff_id)}</b></div><div class="cell">Employee Name: <b>${escape(s.name)}</b></div><div class="cell">Designation: <b>${escape(s.post||label(s.role))}</b></div><div class="cell">Point / Site: <b>${escape(s.location_code||'—')}</b></div></div>${rows.map(([k,v])=>`<div class="row ${['Gross Salary + OT','Total Deductions','Net Salary Payable'].includes(k)?'total':''}"><b>${escape(k)}</b><b>${k.includes('Days')?Number(v||0):money(v)}</b></div>`).join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
 }
 // END SECTION: FUNCTION loadPayroll
 
@@ -1164,7 +1165,7 @@ async function removeStaff(id){if(!confirm('Delete this member?'))return;try{awa
 // END SECTION: FUNCTION removeStaff
 
 window.checkout=checkout;window.removeStaff=removeStaff;window.downloadAttendance=downloadAttendance;window.makePayment=makePayment;
-let photo='',gpsCoords=null,openAttendanceId=null;
+let photo='',gpsCoords=null,gpsCoordsUpdatedAt=0,openAttendanceId=null;
 let locationConfigs={};
 let currentShiftAssignment=null;
 // =====================================================
@@ -1244,17 +1245,21 @@ function fillAutoAttendance(){
 // SECTION: FUNCTION startLiveCamera
 // =====================================================
 async function startLiveCamera(){
-  const permission=await getCameraPermissionState();
-  if(permission==='denied'){
-    throw new Error('Camera access is blocked. Allow Camera from this site’s browser permissions, then try again.');
-  }
   const v=$('#camera');
-  if(!v)return;
-  await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:960}});
-  if(permission!=='granted'||!devicePreferences.camera_setup_complete){
-    updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true})
-      .catch(error=>console.error('Camera permission status could not be saved:',error.message));
+  if(!v)throw new Error('Camera preview is not available on this page.');
+  // Start the camera immediately. Do not wait for the Permissions API, which can be slow or unsupported in Android WebView.
+  try{
+    await cameraManager.open(v,{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:960}});
+  }catch(error){
+    const message=String(error?.message||'');
+    if(/denied|permission|notallowed/i.test(message)){
+      throw new Error('Camera permission is blocked. Allow Camera permission for SNDF Management in Android Settings, then reopen the app.');
+    }
+    throw error;
   }
+  // Save permission status in the background; it must not delay camera preview.
+  updateDevicePermissionState({camera_permission:'granted',camera_setup_complete:true})
+    .catch(error=>console.warn('Camera permission status could not be saved:',error.message));
   return v;
 }
 // END SECTION: FUNCTION startLiveCamera
@@ -1273,6 +1278,7 @@ function getLiveGPS(){
   updateGpsStatus('Getting location…');
   navigator.geolocation.getCurrentPosition(p=>{
     gpsCoords={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy};
+    gpsCoordsUpdatedAt=Date.now();
     updateGpsStatus(`${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`);
   },()=>updateGpsStatus('Location permission required'),{enableHighAccuracy:true,timeout:12000,maximumAge:0});
 }
@@ -1287,13 +1293,18 @@ async function getAttendanceGPS(){
   return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(position=>{
     const coords={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};
     gpsCoords=coords;
+    gpsCoordsUpdatedAt=Date.now();
     updateGpsStatus(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)} (±${Math.round(coords.accuracy)}m)`);
     resolve(coords);
-  },error=>reject(Error(error.message||'Unable to get live GPS location')),{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
+  },error=>reject(Error(error.message||'Unable to get live GPS location')),{enableHighAccuracy:true,timeout:10000,maximumAge:60000}));
 }
 
 async function captureAttendanceFrame(video){
-  const gps=await getAttendanceGPS();
+  // Reuse the recent GPS fix obtained when the dashboard opened. This avoids making every photo wait for a fresh GPS lock.
+  let gps=gpsCoords;
+  if(!gps||!gpsCoordsUpdatedAt||Date.now()-gpsCoordsUpdatedAt>120000){
+    gps=await getAttendanceGPS();
+  }
   const now=new Date();
   const metadata={
     date:now.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),
@@ -1314,15 +1325,21 @@ async function waitForCameraFrame(video){
   }
 }
 
-$('#capturePhoto')?.addEventListener('click',async()=>{
+$('#capturePhoto')?.addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  if(button.dataset.busy==='1')return;
+  button.dataset.busy='1';button.disabled=true;
+  const oldText=button.textContent;button.textContent='Please wait…';
   try{
     const v=await startLiveCamera();
     await waitForCameraFrame(v);
     const captured=await captureAttendanceFrame(v);
+    if(!captured.photo)throw new Error('Photo could not be captured. Please keep the camera preview open and try again.');
     photo=captured.photo;
     cameraManager.release();
-    const img=$('#captured');if(img)img.src=photo;msg('Full photo captured with date, time and live GPS ✓');
+    const img=$('#captured');if(img)img.src=photo;msg('Photo captured with date, time and GPS ✓');
   }catch(error){cameraManager.release();msg(error.message,'error');}
+  finally{button.dataset.busy='0';button.disabled=false;button.textContent=oldText;}
 });
 $('#retakePhoto')?.addEventListener('click',async()=>{photo='';const img=$('#captured');if(img)img.removeAttribute('src');try{await startLiveCamera();}catch(error){msg(error.message,'error');}});
 $('#checkIn')?.addEventListener('click',async()=>{
@@ -1363,60 +1380,69 @@ async function loadReports(){
 // =====================================================
 // SECTION: FUNCTION downloadUrl
 // =====================================================
-function downloadUrlBrowser(path, filename) {
- fetch(API_URL+path,{headers:{'Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role}})
- .then(async response=>{if(!response.ok){let data={};try{data=await response.json();}catch{}throw Error(data.error||'Download failed');}return response.blob();})
- .then(blob=>{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);})
- .catch(error=>alert(error.message||'Unable to download salary slip.'));
-}
-function downloadUrl(path, filename) {
+async function downloadUrl(path, filename) {
+  try {
+    const response = await fetch(API_URL + path, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        'Authorization': `Bearer ${user.auth_token || ''}`,
+        'x-auth-token': user.auth_token || '',
+        'x-staff-id': user.staff_id || '',
+        'x-role': user.role || ''
+      }
+    });
 
-  fetch(API_URL + path, {
-    headers: {
-      'Authorization': `Bearer ${user.auth_token || ''}`,
-      'x-staff-id': user.staff_id,
-      'x-role': user.role
+    if (!response.ok) {
+      let message = `Download failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.error) message = data.error;
+      } catch (_) {}
+      throw new Error(message);
     }
-  })
-  .then(async r => {
-    if (!r.ok) {
-      let d = {};
-      try { d = await r.json(); } catch {}
-      throw Error(d.error || 'Download failed');
+
+    const blob = await response.blob();
+    if (!blob || blob.size < 10) throw new Error('Server returned an empty file. Please check the selected salary month and employee.');
+
+    const contentType = (response.headers.get('content-type') || blob.type || '').toLowerCase();
+    if (contentType.includes('application/json') || contentType.includes('text/html')) {
+      const text = await blob.text();
+      throw new Error(text.slice(0, 250) || 'Server did not return a PDF file.');
     }
-    return r.blob();
-  })
-  .then(blob => {
-    // Support both Android bridge names used by SNDF APK versions.
+
+    const safeFilename = String(filename || 'SNDF_document.pdf').replace(/[\\/:*?"<>|]/g, '_');
     const androidDownload = window.AndroidDownload || window.AndroidDownloadBridge;
+
     if (androidDownload && typeof androidDownload.saveBase64 === 'function') {
-      const reader = new FileReader();
-
-      reader.onloadend = () => {
-        const base64 = reader.result.split(',')[1];
-
-        androidDownload.saveBase64(
-          base64,
-          filename,
-          blob.type || 'application/octet-stream'
-        );
-      };
-
-      reader.readAsDataURL(blob);
-    } else {
-      const u = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-
-      a.href = u;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-
-      setTimeout(() => URL.revokeObjectURL(u), 1000);
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read the downloaded PDF on this device.'));
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.readAsDataURL(blob);
+      });
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) throw new Error('PDF conversion failed. Please try again.');
+      androidDownload.saveBase64(dataUrl.slice(comma + 1), safeFilename, 'application/pdf');
+      msg('PDF received. Check Downloads / SNDF Management folder.');
+      return;
     }
-  })
-  .catch(e => alert(e.message));
+
+    // Browser fallback (Chrome/PWA). Use a longer URL lifetime for Android WebView downloads.
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = safeFilename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    msg('Download started.');
+  } catch (error) {
+    console.error('SNDF file download failed:', error);
+    alert(error?.message || 'Download failed. Please try again.');
+  }
 }
 // END SECTION: FUNCTION downloadUrl
 
