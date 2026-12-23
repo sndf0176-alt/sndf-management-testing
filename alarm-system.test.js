@@ -62,7 +62,12 @@ async function main() {
       })
     });
     assert.equal(login.status, 200);
-    const token = (await login.json()).token;
+    const loginData = await login.json();
+    assert.equal(loginData.user.staff_id, 'adi123');
+    assert.equal(loginData.user.role, 'master_admin');
+    assert.equal(loginData.redirect, 'admin.html');
+    assert.match(loginData.token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const token = loginData.token;
 
     for (const route of [
       '/api/point-alarm-management/overview',

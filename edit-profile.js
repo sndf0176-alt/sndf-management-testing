@@ -3,16 +3,26 @@
 // File-level guide: keep each feature inside its marked section.
 // =====================================================
 const API_URL='/api';
-const user=JSON.parse(sessionStorage.getItem('sndfUser')||'null');
+const user=window.SNDFSession?.restore()||null;
 if(!user||!['admin','master_admin'].includes(user.role)) location.replace('login.html?role=admin');
 const $=s=>document.querySelector(s);
 const qs=new URLSearchParams(location.search), targetId=qs.get('id');
 // =====================================================
 // SECTION: FUNCTION api
 // =====================================================
-function api(path,opt={}
-// END SECTION: FUNCTION api
-){const headers={'Content-Type':'application/json','Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role,...(opt.headers||{})};return fetch(API_URL+path,{...opt,headers}).then(async r=>{const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{}if(!r.ok)throw Error(d.error||'Request failed');return d;});}
+async function api(path,opt={}){
+ const headers={'Content-Type':'application/json','Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role,...(opt.headers||{})};
+ const response=await fetch(API_URL+path,{...opt,headers});
+ const text=await response.text();
+ let data;
+ try{data=text?JSON.parse(text):{};}
+ catch(error){throw new Error(`${path} returned an invalid response (HTTP ${response.status}).`);}
+ if(!response.ok){
+  if(response.status===401)window.SNDFSession?.expire();
+  throw new Error(`${path} failed (HTTP ${response.status}): ${data.error||response.statusText||'Request failed'}`);
+ }
+ return data;
+}
 let staff=[], current=null, locations=[];
 // =====================================================
 // SECTION: FUNCTION load

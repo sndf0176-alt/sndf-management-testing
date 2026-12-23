@@ -26,7 +26,15 @@ if (togglePassword && passwordInput) togglePassword.addEventListener('click', ()
 });
 
 const loginForm = document.getElementById('loginForm');
-if (new URLSearchParams(location.search).get('shift') === 'completed') {
+const loginParams = new URLSearchParams(location.search);
+if (loginParams.get('expired') === '1') {
+  const notice = document.getElementById('loginMsg');
+  if (notice) {
+    notice.textContent = 'Your login session expired. Please sign in again.';
+    notice.className = 'login-msg';
+  }
+}
+if (loginParams.get('shift') === 'completed') {
   const notice = document.getElementById('loginMsg');
   if (notice) {
     notice.textContent = 'Your shift has ended. You have been logged out.';
@@ -81,15 +89,33 @@ if (loginForm) {
       }
 
       if (!response.ok) throw new Error(data.error || `Login failed (HTTP ${response.status}).`);
-      if (!data.user || !data.redirect || typeof data.token !== 'string' || !data.token.includes('.')) {
-        throw new Error('Login response is incomplete: signed token missing. Please check the backend deployment.');
+      const redirects = {
+        master_admin: 'admin.html',
+        admin: 'admin.html',
+        field_officer: 'field-officer.html',
+        officer: 'officer.html',
+        supervisor: 'supervisor.html',
+        guard: 'guard.html'
+      };
+      if (!data.user?.staff_id || !redirects[data.user.role] ||
+          data.redirect !== redirects[data.user.role] ||
+          typeof data.token !== 'string' || !data.token.includes('.')) {
+        throw new Error('Login response has an invalid user, role, dashboard, or signed token. Please check the backend deployment.');
       }
 
       data.user.auth_token = data.token;
       data.user.token = data.token; // compatibility for pages using the older token property
-      const serializedUser = JSON.stringify(data.user);
-      localStorage.setItem('sndfUser', serializedUser);
-      sessionStorage.setItem('sndfUser', serializedUser);
+      if (window.SNDFSession) {
+        window.SNDFSession.persist(data.user);
+      } else {
+        const serializedUser = JSON.stringify(data.user);
+        sessionStorage.setItem('sndfUser', serializedUser);
+        try {
+          localStorage.setItem('sndfUser', serializedUser);
+        } catch (storageError) {
+          console.warn('Persistent login session could not be saved:', storageError.message);
+        }
+      }
       location.href = data.redirect;
     } catch (error) {
       msg.textContent = error.message || 'Unable to connect to the SNDF server.';

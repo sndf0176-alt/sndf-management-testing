@@ -1,6 +1,6 @@
 (() => {
   const API = '/api';
-  const user = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
+  const user = window.SNDFSession?.restore() || null;
   const role = user?.role;
   const managers = ['master_admin', 'admin', 'field_officer'];
   const isManager = managers.includes(role);
@@ -53,8 +53,12 @@
     });
     const text = await response.text();
     let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch { throw new Error('Backend response error'); }
-    if (!response.ok) throw new Error(data.error || 'Request failed');
+    try { data = text ? JSON.parse(text) : {}; }
+    catch { throw new Error(`${path} returned an invalid response (HTTP ${response.status}).`); }
+    if (!response.ok) {
+      if (response.status === 401) window.SNDFSession?.expire();
+      throw new Error(`${path} failed (HTTP ${response.status}): ${data.error || response.statusText || 'Request failed'}`);
+    }
     return data;
   }
 

@@ -6,16 +6,9 @@ const API_URL='/api';
 let user=null;
 
 try{
-  user=JSON.parse(
-    sessionStorage.getItem('sndfUser') ||
-    localStorage.getItem('sndfUser') ||
-    'null'
-  );
-
-  if(user){
-    localStorage.setItem('sndfUser',JSON.stringify(user));
-    sessionStorage.setItem('sndfUser',JSON.stringify(user));
-  }
+  user=window.SNDFSession
+    ?window.SNDFSession.restore()
+    :JSON.parse(sessionStorage.getItem('sndfUser')||localStorage.getItem('sndfUser')||'null');
 }catch(error){
   console.error('Login session restore failed:',error);
 }
@@ -181,14 +174,70 @@ if(initialSection==='alarm-management'){
 // =====================================================
 // SECTION: FUNCTION api
 // =====================================================
-async function api(path,opt={}
-// END SECTION: FUNCTION api
-){const headers={'Content-Type':'application/json','Authorization':`Bearer ${user.auth_token||''}`,'x-staff-id':user.staff_id,'x-role':user.role,'X-Device-Id':deviceId,...(opt.headers||{})};const r=await fetch(API_URL+path,{...opt,headers});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{throw Error('Backend response error')};if(!r.ok)throw Error(d.error||'Request failed');return d}
+let authRedirectStarted=false;
+async function api(path,opt={}){
+  const headers={
+    'Content-Type':'application/json',
+    'Authorization':`Bearer ${user.auth_token||user.token||''}`,
+    'x-staff-id':user.staff_id,
+    'x-role':user.role,
+    'X-Device-Id':deviceId,
+    ...(opt.headers||{})
+  };
+  let response;
+  try{
+    response=await fetch(API_URL+path,{...opt,headers});
+  }catch(error){
+    const requestError=new Error(`Could not connect to ${path}. Check your internet connection and try again.`);
+    requestError.cause=error;
+    msg(requestError.message,'error');
+    throw requestError;
+  }
+
+  const raw=await response.text();
+  let data;
+  try{
+    data=raw?JSON.parse(raw):{};
+  }catch(error){
+    const parseError=new Error(`${path} returned an invalid response (HTTP ${response.status}).`);
+    parseError.status=response.status;
+    parseError.cause=error;
+    msg(parseError.message,'error');
+    throw parseError;
+  }
+
+  if(!response.ok){
+    const requestError=new Error(`${path} failed (HTTP ${response.status}): ${data?.error||response.statusText||'Request failed'}`);
+    requestError.status=response.status;
+    requestError.code=data?.code;
+    if(response.status===401&&!authRedirectStarted){
+      authRedirectStarted=true;
+      if(window.SNDFSession)window.SNDFSession.expire();
+      else{
+        localStorage.removeItem('sndfUser');
+        sessionStorage.removeItem('sndfUser');
+        location.replace('login.html?expired=1');
+      }
+    }else{
+      msg(requestError.message,'error');
+    }
+    throw requestError;
+  }
+  return data;
+}
 // =====================================================
 // SECTION: FUNCTION msg
 // =====================================================
 let statusMessageTimer;
-function msg(t,type='success'){const x=$('#status');if(x){x.textContent=t;x.classList.toggle('status-error',type==='error');x.style.display='block';clearTimeout(statusMessageTimer);statusMessageTimer=setTimeout(()=>x.style.display='none',3500)}}
+function msg(t,type='success'){
+  const x=$('#status');
+  if(!x){console.error('Dashboard status message could not be displayed:',t);return;}
+  x.textContent=t;
+  x.classList.toggle('status-error',type==='error');
+  x.style.display='block';
+  clearTimeout(statusMessageTimer);
+  if(type!=='error')statusMessageTimer=setTimeout(()=>x.style.display='none',3500);
+}
 // END SECTION: FUNCTION msg
 
 function escape(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
@@ -377,10 +426,70 @@ async function loadPremiumDashboard(stats){
 
 // =====================================================
 
-async function refresh(){try{await loadLocationConfigs(); populateLocationSelects(); await loadCurrentShiftAssignment(); fillAutoAttendance(); const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue(); const [s,a,f,ac,stats]=await Promise.all([api('/staff'),api('/attendance'),api('/fines'),api('/account/me'),api('/stats?date='+encodeURIComponent(statsDate))]);staff=s;
-if(role==='field_officer'){const x=$('#createOfficerParent');if(x)x.value=user.staff_id;const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';const b=$('#myOfficerRows');if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id).map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`).join('')||'<tr><td colspan=4>No Officers found.</td></tr>';}
+async function refresh(){
+  try{
+    await loadLocationConfigs();
+    populateLocationSelects();
+    await loadCurrentShiftAssignment();
+    fillAutoAttendance();
 
-window._attendanceRows=a;populateDailyAttendanceLocations(a);renderStaff(s);if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadAlarmManagement();}renderProfileRecords(s);fillCreateParent(s);fillSuspendMembers(s);renderAttendance(a);renderPersonalAttendanceCalendar(a);renderFines(f);renderAccount(ac);$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);loadPremiumDashboard(stats);fillTargets(s);fillAdvanceTargets(s);renderDaily(a);loadNotices();loadHelp();loadPointTransfers();loadTaskTargets();loadTasks();if(!isAdminRole)loadTransferPoints();if(isAdminRole||role==='field_officer')loadRelievers();if(isAdminRole){loadPayroll();loadReports();loadDirectTransferPoints();loadAdvanceHistory();}if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}}catch(e){console.log(e.message)}}
+    const statsDate=$('#dashboardDateFilter')?.value||localDateInputValue();
+    const paths=['/staff','/attendance','/fines','/account/me',`/stats?date=${encodeURIComponent(statsDate)}`];
+    const results=await Promise.allSettled(paths.map(path=>api(path)));
+    const values=results.map(result=>result.status==='fulfilled'?result.value:null);
+    const failed=results.flatMap((result,index)=>result.status==='rejected'
+      ?[`${paths[index]}: ${result.reason?.message||String(result.reason)}`]
+      :[]);
+    const [s,a,f,ac,stats]=values;
+
+    if(s){
+      staff=s;
+      if(role==='field_officer'){
+        const x=$('#createOfficerParent');if(x)x.value=user.staff_id;
+        const l=$('#createOfficerLocation');if(l)l.value=user.location_code||'';
+        const b=$('#myOfficerRows');
+        if(b)b.innerHTML=staff.filter(x=>x.role==='officer'&&x.parent_id===user.staff_id)
+          .map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.location_code||'—')}</td><td>${escape(x.status||'active')}</td></tr>`)
+          .join('')||'<tr><td colspan=4>No Officers found.</td></tr>';
+      }
+      renderStaff(s);
+      if(isAdminRole){fillGuardAssignmentOptions(s);loadGuardAssignmentHistory();loadAlarmManagement();}
+      renderProfileRecords(s);
+      fillCreateParent(s);
+      fillSuspendMembers(s);
+      fillTargets(s);
+      fillAdvanceTargets(s);
+    }
+    if(a){
+      window._attendanceRows=a;
+      populateDailyAttendanceLocations(a);
+      renderAttendance(a);
+      renderPersonalAttendanceCalendar(a);
+      renderDaily(a);
+    }
+    if(f)renderFines(f);
+    if(ac)renderAccount(ac);
+    if(stats){
+      $$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);
+      loadPremiumDashboard(stats);
+    }
+
+    loadNotices();
+    loadHelp();
+    loadPointTransfers();
+    loadTaskTargets();
+    loadTasks();
+    if(!isAdminRole)loadTransferPoints();
+    if(isAdminRole||role==='field_officer')loadRelievers();
+    if(isAdminRole){loadPayroll();loadReports();loadDirectTransferPoints();loadAdvanceHistory();}
+    if(['admin','master_admin','field_officer'].includes(role))loadShiftAssignments();
+    if(['supervisor','officer','field_officer'].includes(role)){loadTeamAttendance();loadTeamPointMonitoring();}
+    if(failed.length)msg(`Some dashboard data did not load: ${failed.join(' • ')}`,'error');
+  }catch(error){
+    console.error('Dashboard initialization failed:',error);
+    msg(`Dashboard could not load: ${error.message}`,'error');
+  }
+}
 
 // END SECTION: FUNCTION refresh
 
@@ -677,7 +786,7 @@ function renderStaff(list){
  const groups={field_officer:'#fieldOfficerRows',officer:'#officerRows',supervisor:'#supervisorRows',guard:'#guardRows'};
  Object.entries(groups).forEach(([r,sel])=>{const b=$(sel);if(!b)return;let rows=list.filter(x=>x.role===r);if(!isAdminRole)rows=rows.filter(x=>x.staff_id===user.staff_id);b.innerHTML=rows.map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.post||label(x.role))}</td><td>${escape(x.department||'')}</td><td>₹${Number(x.salary||0)}</td><td>${escape(x.status||'active')}</td><td>${isAdminRole?`<button class="action danger" onclick="removeStaff(${x.id})">Delete</button>`:'View Only'}</td></tr>`).join('')||'<tr><td colspan="7">No members found.</td></tr>';});
  const adminBox=$('#adminRows');if(adminBox){const admins=list.filter(x=>x.role==='admin');adminBox.innerHTML=admins.map(x=>`<tr><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.post||'Admin')}</td><td>${escape(x.status||'active')}</td><td><button class="action danger" onclick="removeStaff(${x.id})">Delete</button></td></tr>`).join('')||'<tr><td colspan="5">No Admin accounts found.</td></tr>';$('#adminMemberPanel')?.classList.toggle('hidden',user?.role!=='master_admin');}
- const legacy=$('#staffRows');if(legacy)legacy.innerHTML='';
+ const legacy=$('#staffRows');if(legacy)legacy.innerHTML=list.map(x=>`<tr><td>${escape(label(x.role))}</td><td>${escape(x.name)}</td><td>${escape(x.staff_id)}</td><td>${escape(x.post||label(x.role))}</td><td>${escape(x.department||'')}</td><td>₹${Number(x.salary||0)}</td><td>${escape(x.status||'active')}</td><td>View Only</td></tr>`).join('')||'<tr><td colspan="8">No staff records are available for this role.</td></tr>';
 }
 // END SECTION: FUNCTION renderStaff
 
@@ -1068,8 +1177,13 @@ async function loadProfile(){
     });
     const dpImg=$('#p_dp_preview');if(dpImg)dpImg.src=s.dp||s.photo_front||'assets-logo.png';
     ['front','back','left','right'].forEach(k=>{const v=s['photo_'+k]||'assets-logo.png',img=$('#p_photo_'+k+'_preview');if(img)img.src=v;});
-    sessionStorage.setItem('sndfUser',JSON.stringify({...s,auth_token:user.auth_token})); renderTopProfile(s);
-  }catch(e){}
+    const updatedUser={...s,auth_token:user.auth_token||user.token,token:user.auth_token||user.token};
+    user=window.SNDFSession?window.SNDFSession.persist(updatedUser):updatedUser;
+    renderTopProfile(s);
+  }catch(error){
+    console.error('Profile data could not be loaded:',error);
+    if(error.status!==401)msg(`Profile data could not be loaded: ${error.message}`,'error');
+  }
 }
 // END SECTION: FUNCTION loadProfile
 
@@ -1415,8 +1529,11 @@ function logoutAfterShiftCompletion(){
   cameraManager?.release();
   window.AndroidAlarm?.stopHourlyAlarm?.();
   localStorage.removeItem(ACTIVE_ATTENDANCE_KEY);
-  localStorage.removeItem('sndfUser');
-  sessionStorage.removeItem('sndfUser');
+  if(window.SNDFSession)window.SNDFSession.clear();
+  else{
+    localStorage.removeItem('sndfUser');
+    sessionStorage.removeItem('sndfUser');
+  }
   location.replace('login.html?shift=completed');
 }
 
@@ -3574,8 +3691,11 @@ $('#downloadPayrollReport')?.addEventListener('click',()=>{const m=$('#reportMon
 
 $('#logout')?.addEventListener('click',()=>{
   cameraManager?.release();
-  localStorage.removeItem('sndfUser');
-  sessionStorage.removeItem('sndfUser');
+  if(window.SNDFSession)window.SNDFSession.clear();
+  else{
+    localStorage.removeItem('sndfUser');
+    sessionStorage.removeItem('sndfUser');
+  }
   location.replace('login.html');
 });
 
