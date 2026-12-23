@@ -16,7 +16,7 @@
 - Expired browser subscriptions (404/410) are automatically removed.
 
 ## One-time user action
-On the device's first alarm setup, press **Enable Alarm Notifications** once and allow the browser notification permission. The preference and push subscription are restored on later logins; if permission is blocked or revoked, change it in the browser's site settings and enable it again. The camera permission prompt is only initiated when a camera feature is first used.
+On the device's first alarm setup, press **Enable Alarm** once. In the Android APK, this is the only place that requests notification permission; in a browser, allow the notification prompt. Alarm preferences are restored on later logins. If permission is blocked or revoked, change it in Android App settings or the browser's site settings. Camera permission is requested only when a camera feature is first used.
 
 These are browser Web Push notifications linked to the signed-in account; no phone-number field or SMS provider is used. Browser/OS settings still control sound and delivery.
 
@@ -43,7 +43,7 @@ Then start:
 ## Test
 1. Login as Guard or Supervisor.
 2. Open Point Update.
-3. Press **Enable Alarm Notifications** and allow notifications.
+3. Press **Enable Alarm** and allow notifications.
 4. Keep the phone/browser available for the first permission/subscription step.
 5. Admin/Master Admin: open **Point Update & Alarm Management**, enter a Location ID, confirm its existing shift and times, select an interval, then save.
 6. Turn on that location's alarm or use **START ALL ALARMS**. Saving alone leaves the schedule off.
@@ -52,6 +52,6 @@ Then start:
 9. Test offline submission with the dashboard open: the task should queue locally, then sync when connectivity returns.
 
 ## Important mobile/browser limitation
-Web Push can notify a supported Android browser/PWA while it is backgrounded or closed, but it is not a guaranteed hardware alarm or emergency call. The OS/browser controls delivery, lock-screen visibility, notification sound/vibration, battery optimization, Focus/Do Not Disturb, and permission settings. The repository does not include a native Android application or an Android foreground service; those are required if guaranteed alarm-tone behavior is needed when the browser is closed or the device restricts background push. No mobile number is required.
+The Android APK schedules a local hourly Point Update notification while a checked-in shift is active and stops at the shift's scheduled checkout time. Its notification channel uses the system alarm sound and vibration. Android still controls delivery, lock-screen visibility, sound/vibration, exact-alarm access, battery optimization, Focus/Do Not Disturb, and notification permission; force-stopping the app or restricting background activity can prevent delivery. This is a reminder, not a guaranteed emergency alarm. No mobile number is required.
 
-The website can play an audible reminder only while it is active and browser audio playback is allowed. It cannot guarantee sound while completely closed. Reliable closed-app Android alarms require a separate native Android app with AlarmManager, notification channels, runtime notification permission, and battery-optimization handling; no native Android project is present in this repository.
+The website can play an audible reminder only while it is active and browser audio playback is allowed. It cannot guarantee sound while completely closed. Browser alarms use Web Push and remain subject to browser/OS delivery settings.

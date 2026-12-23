@@ -3992,6 +3992,28 @@ app.get('/api/attendance',auth,(req,res)=>{
     });
   });
 });
+app.get('/api/attendance/current/status',auth,(req,res)=>{
+  if(!['field_officer','officer','supervisor','guard'].includes(req.user.role)){
+    return res.status(403).json({error:'Shift status is available only for self-attendance roles'});
+  }
+  const attendanceId=req.query.attendance_id===undefined?null:Number(req.query.attendance_id);
+  if(attendanceId!==null&&(!Number.isSafeInteger(attendanceId)||attendanceId<1)){
+    return res.status(400).json({error:'A valid attendance ID is required'});
+  }
+  const sql=attendanceId
+    ?'SELECT id,check_out,scheduled_checkout_at FROM attendance WHERE id=? AND staff_id=?'
+    :'SELECT id,check_out,scheduled_checkout_at FROM attendance WHERE staff_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1';
+  const params=attendanceId?[attendanceId,req.user.staff_id]:[req.user.staff_id];
+  db.get(sql,params,(error,row)=>{
+    if(error)return res.status(500).json({error:error.message});
+    if(attendanceId&&!row)return res.json({attendance_id:attendanceId,checked_out:true});
+    res.json({
+      attendance_id:row?.id||null,
+      checked_out:!!row?.check_out,
+      checkout_deadline:row?.scheduled_checkout_at||null
+    });
+  });
+});
 app.post('/api/attendance',auth,(req,res)=>{
   // Self check-in is available only to Field Officers, Officers, Supervisors and Guards.
   // Admin and Master Admin must use management/reliever workflows, not self attendance.
