@@ -1394,7 +1394,13 @@ function getLiveGPS(){
     gpsCoords={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy};
     gpsCoordsUpdatedAt=Date.now();
     updateGpsStatus(`${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`);
-  },()=>updateGpsStatus('Location permission required'),{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+  },error=>{
+    const status=error.code===1?'Allow location permission in Android settings':
+      error.code===2?'Turn on Location/GPS and try again':
+      error.code===3?'GPS is taking longer than expected':
+      'Location could not be determined';
+    updateGpsStatus(status);
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
 }
 // END SECTION: FUNCTION getLiveGPS
 
@@ -1404,27 +1410,30 @@ function captureHorizontalFrame(video, maxWidth=1600, quality=.88, metadata={}){
 
 async function getAttendanceGPS(){
   if(!navigator.geolocation)throw Error('This device does not support live GPS.');
+  if(gpsCoords&&gpsCoordsUpdatedAt&&Date.now()-gpsCoordsUpdatedAt<120000)return gpsCoords;
   return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(position=>{
     const coords={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};
     gpsCoords=coords;
     gpsCoordsUpdatedAt=Date.now();
     updateGpsStatus(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)} (±${Math.round(coords.accuracy)}m)`);
     resolve(coords);
-  },error=>reject(Error(error.message||'Unable to get live GPS location')),{enableHighAccuracy:true,timeout:10000,maximumAge:60000}));
+  },error=>{
+    const message=error.code===1?'Location permission is blocked. Allow location access in Android settings.':
+      error.code===2?'Current location is unavailable. Turn on Location/GPS and try again.':
+      error.code===3?'GPS timed out. Turn on Location/GPS, move outdoors, and try again.':
+      error.message||'Unable to get live GPS location';
+    reject(Error(message));
+  },{enableHighAccuracy:true,timeout:25000,maximumAge:60000}));
 }
 
 async function captureAttendanceFrame(video){
-  // Reuse the recent GPS fix obtained when the dashboard opened. This avoids making every photo wait for a fresh GPS lock.
-  let gps=gpsCoords;
-  if(!gps||!gpsCoordsUpdatedAt||Date.now()-gpsCoordsUpdatedAt>120000){
-    gps=await getAttendanceGPS();
-  }
+  const gps=gpsCoords&&gpsCoordsUpdatedAt&&Date.now()-gpsCoordsUpdatedAt<120000?gpsCoords:null;
   const now=new Date();
   const metadata={
     date:now.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),
-    time:now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true}),
-    gps:`GPS ${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} • ±${Math.round(gps.accuracy)}m`
+    time:now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true})
   };
+  if(gps)metadata.gps=`GPS ${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} • ±${Math.round(gps.accuracy)}m`;
   return {photo:captureHorizontalFrame(video,1600,.9,metadata),gps};
 }
 
