@@ -1,5 +1,5 @@
 (() => {
-  const user = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
+  const user = window.SNDFSession?.restore() || null;
   const managers = ['master_admin', 'admin', 'field_officer'];
   const $ = selector => document.querySelector(selector);
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -34,9 +34,11 @@
     });
     const text = await response.text();
     let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch { throw new Error('Backend response error'); }
+    try { data = text ? JSON.parse(text) : {}; }
+    catch { throw new Error(`${path} returned an invalid response (HTTP ${response.status}).`); }
     if (!response.ok) {
-      const error = new Error(data.error || 'Request failed');
+      if (response.status === 401) window.SNDFSession?.expire();
+      const error = new Error(`${path} failed (HTTP ${response.status}): ${data.error || response.statusText || 'Request failed'}`);
       error.replaceable = data.replaceable === true;
       throw error;
     }

@@ -1,10 +1,5 @@
 (() => {
-  let user;
-  try {
-    user = JSON.parse(sessionStorage.getItem('sndfUser') || 'null');
-  } catch (_) {
-    user = null;
-  }
+  const user = window.SNDFSession?.restore() || null;
   if (!user || !user.staff_id || !user.role) {
     location.replace('login.html');
     return;
@@ -38,7 +33,10 @@
     } catch (_) {
       throw new Error(`Unexpected server response (HTTP ${response.status})`);
     }
-    if (!response.ok) throw new Error(data.error || `Request failed (HTTP ${response.status})`);
+    if (!response.ok) {
+      if (response.status === 401) window.SNDFSession?.expire();
+      throw new Error(`${endpoint} failed (HTTP ${response.status}): ${data.error || response.statusText || 'Request failed'}`);
+    }
     return data;
   }
 
