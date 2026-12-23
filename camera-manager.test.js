@@ -51,6 +51,26 @@ async function main(){
   assert.equal(second.srcObject,null,'release should detach the preview');
   assert.equal(camera.isActive(),false);
 
+  let resolveTimedOutRequest;
+  let triggerCameraTimeout;
+  const originalSetTimeout=globalThis.setTimeout;
+  const originalClearTimeout=globalThis.clearTimeout;
+  const timedOutTrack={readyState:'live',addEventListener(){},stop(){this.readyState='ended';}};
+  Object.defineProperty(globalThis,'navigator',{
+    configurable:true,
+    value:{mediaDevices:{getUserMedia:()=>new Promise(resolve=>{resolveTimedOutRequest=resolve;})}}
+  });
+  globalThis.setTimeout=callback=>{triggerCameraTimeout=callback;return 1;};
+  globalThis.clearTimeout=()=>{};
+  const timedOutOpen=camera.open(makeVideo());
+  triggerCameraTimeout();
+  await assert.rejects(timedOutOpen,/request timed out/);
+  globalThis.setTimeout=originalSetTimeout;
+  globalThis.clearTimeout=originalClearTimeout;
+  resolveTimedOutRequest({getTracks:()=>[timedOutTrack],getVideoTracks:()=>[timedOutTrack]});
+  await new Promise(resolve=>originalSetTimeout(resolve,0));
+  assert.equal(timedOutTrack.readyState,'ended','a camera stream arriving after timeout should be stopped');
+
   let resolveLateRequest;
   const lateTrack={readyState:'live',addEventListener(){},stop(){this.readyState='ended';}};
   Object.defineProperty(globalThis,'navigator',{

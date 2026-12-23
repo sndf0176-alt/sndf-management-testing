@@ -7,6 +7,7 @@
   let pending=null;
   let attachedVideo=null;
   let generation=0;
+  const requestTimeout=20000;
 
   function isActive(){
     return !!stream&&stream.getVideoTracks().some(track=>track.readyState==='live');
@@ -20,7 +21,8 @@
     if(!isActive()){
       if(!pending){
         const requestGeneration=generation;
-        pending=globalThis.navigator.mediaDevices.getUserMedia({
+        let request;
+        request=globalThis.navigator.mediaDevices.getUserMedia({
           video:constraints||{facingMode:{ideal:'environment'}},
           audio:false
         }).then(result=>{
@@ -31,11 +33,34 @@
           stream=result;
           result.getTracks().forEach(track=>track.addEventListener('ended',release,{once:true}));
           return result;
-        }).finally(()=>{pending=null;});
+        }).finally(()=>{if(pending===request)pending=null;});
+        pending=request;
       }
-      await pending;
-    }else if(pending){
-      await pending;
+    }
+
+    if(pending){
+      const request=pending;
+      let timeoutId;
+      let timedOut=false;
+      try{
+        await Promise.race([
+          request,
+          new Promise((resolve,reject)=>{
+            timeoutId=globalThis.setTimeout(()=>{
+              timedOut=true;
+              reject(new Error('Camera request timed out. Check camera permission and try again.'));
+            },requestTimeout);
+          })
+        ]);
+      }catch(error){
+        if(timedOut&&pending===request){
+          pending=null;
+          generation++;
+        }
+        throw error;
+      }finally{
+        if(timeoutId!==undefined)globalThis.clearTimeout(timeoutId);
+      }
     }
 
     if(attachedVideo&&attachedVideo!==video)attachedVideo.srcObject=null;

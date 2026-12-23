@@ -7,7 +7,7 @@
 
 ## IMPORTANT: confirm the app URL before making the APK
 Open `mobile/capacitor.config.json`. The `server.url` currently points to:
-`https://sndf-management-production.up.railway.app`
+`https://sndf-management-testing-production.up.railway.app`
 If the actual live website you want guards to use has a different Railway public domain (for example the testing service domain), replace BOTH `server.url` and the matching `allowNavigation` host with that exact public domain. Do not use a Railway dashboard URL; use the public app URL.
 
 ## Build Android project on Windows

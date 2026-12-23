@@ -26,6 +26,13 @@ if (togglePassword && passwordInput) togglePassword.addEventListener('click', ()
 });
 
 const loginForm = document.getElementById('loginForm');
+if (new URLSearchParams(location.search).get('shift') === 'completed') {
+  const notice = document.getElementById('loginMsg');
+  if (notice) {
+    notice.textContent = 'Your shift has ended. You have been logged out.';
+    notice.className = 'login-msg';
+  }
+}
 if (loginForm) {
   loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -80,7 +87,9 @@ if (loginForm) {
 
       data.user.auth_token = data.token;
       data.user.token = data.token; // compatibility for pages using the older token property
-      sessionStorage.setItem('sndfUser', JSON.stringify(data.user));
+      const serializedUser = JSON.stringify(data.user);
+      localStorage.setItem('sndfUser', serializedUser);
+      sessionStorage.setItem('sndfUser', serializedUser);
       location.href = data.redirect;
     } catch (error) {
       msg.textContent = error.message || 'Unable to connect to the SNDF server.';

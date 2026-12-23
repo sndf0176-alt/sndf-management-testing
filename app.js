@@ -7,8 +7,8 @@ let user=null;
 
 try{
   user=JSON.parse(
-    localStorage.getItem('sndfUser') ||
     sessionStorage.getItem('sndfUser') ||
+    localStorage.getItem('sndfUser') ||
     'null'
   );
 
