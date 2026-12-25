@@ -1692,7 +1692,28 @@ $('#helpRows')?.addEventListener('submit',async event=>{
   }catch(error){msg(error.message,'error')}
 });
 $('#pointTransferForm')?.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await api('/point-transfers',{method:'POST',body:JSON.stringify(d)});msg('Point transfer request sent to Admin');e.target.reset();loadPointTransfers();}catch(err){alert(err.message)}});
-$('#manualAttendanceForm')?.addEventListener('submit',async e=>{e.preventDefault();const d={staff_id:$('#manualAttendanceId').value.trim(),date:$('#manualAttendanceDate').value};try{const r=await api('/attendance/manual',{method:'POST',body:JSON.stringify(d)});$('#manualAttendanceMsg').textContent='✓ '+r.message;e.target.reset();refresh()}catch(err){$('#manualAttendanceMsg').textContent='❌ '+err.message}});
+$('#manualAttendanceForm')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const form=e.currentTarget,button=form.querySelector('[type="submit"]');
+  const status=$('#manualAttendanceMsg');
+  const data={staff_id:$('#manualAttendanceId').value.trim(),date:$('#manualAttendanceDate').value};
+  if(!status)return;
+  button.disabled=true;
+  status.textContent='Attendance save ho rahi hai…';
+  status.classList.remove('status-error');
+  status.style.display='block';
+  try{
+    const result=await api('/attendance/manual',{method:'POST',body:JSON.stringify(data)});
+    status.textContent=`✓ ${result.message}`;
+    form.reset();
+    await refresh();
+  }catch(error){
+    status.textContent=`❌ ${error.message}`;
+    status.classList.add('status-error');
+  }finally{
+    button.disabled=false;
+  }
+});
 $('#directPointTransferForm')?.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if(!confirm(`Change point for Staff ID ${d.staff_id} to ${d.to_location}?`))return;try{const r=await api('/point-transfers/direct',{method:'PUT',body:JSON.stringify(d)});msg(r.message||'Point changed successfully');e.target.reset();loadPointTransfers();refresh();}catch(err){alert(err.message)}});
 ['front','back','left','right'].forEach(k=>{
   $('#p_photo_'+k+'_file')?.addEventListener('change',e=>{

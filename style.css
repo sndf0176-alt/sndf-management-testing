@@ -666,6 +666,10 @@ th {
   border-radius:5px;
   font-size:12px;
 }
+.status.status-error {
+  background:#fde8e8;
+  color:#9b1c1c;
+}
 #status.status {
   position:fixed;
   top:16px;
