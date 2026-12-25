@@ -25,6 +25,7 @@ const dateOffset = offset => {
 const today = dateOffset(0);
 const yesterday = dateOffset(-1);
 const tomorrow = dateOffset(1);
+const firstOfCurrentMonth = `${today.slice(0, 8)}01`;
 const dbRun = (db, sql, args = []) => new Promise((resolve, reject) => {
   db.run(sql, args, function(error) { error ? reject(error) : resolve(this); });
 });
@@ -174,6 +175,15 @@ async function main() {
     const temporaryAttendance = await request('/api/team-attendance', supervisorB);
     assert.ok(temporaryAttendance.data.some(row =>
       row.staff_id === 'G-TEST' && row.date === today && row.staff_location_code === 'LOC-B'));
+    const monthStartAttendance = await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-RELIEVER',
+      date: firstOfCurrentMonth
+    });
+    assert.equal(monthStartAttendance.status, 201, 'manual attendance accepts the first day of the current month');
+    const savedMonthStartAttendance = await request('/api/attendance', admin);
+    assert.ok(savedMonthStartAttendance.data.some(row =>
+      row.staff_id === 'G-RELIEVER' && row.date === firstOfCurrentMonth &&
+      row.attendance_status === 'Present'), 'manual attendance for the selected month date is marked Present');
 
     const futureTransfer = await request('/api/guard-assignments', admin, 'POST', {
       assignment_type: 'PERMANENT',
