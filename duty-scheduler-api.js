@@ -283,6 +283,7 @@ async function seedLocationShiftDefaults(database, locationCode) {
       [shift.start, shift.end, new Date().toISOString(), locationCode, shiftType.id]);
     }
   }
+
 }
 
 function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml }) {
@@ -396,9 +397,41 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
       JOIN staff g ON g.staff_id=a.guard_id AND g.status='active'
       WHERE ${conditions.join(' AND ')}`, params);
 
+    let tempConditions = [`h.assignment_type='TEMPORARY'`, `h.status IN ('ACTIVE','PENDING')`,
+      `h.effective_date<=?`, `h.end_date>=?`];
+    const tempParams = [to, from];
+    if (user.role === 'guard') {
+      tempConditions.push('h.guard_id=?');
+      tempParams.push(user.staff_id);
+    } else {
+      const permitted = await allowedLocations(user);
+      if (!permitted.length) return;
+      const codes = permitted.map(location => location.code);
+      tempConditions.push(`h.to_location_code IN (${codes.map(() => '?').join(',')})`);
+      tempParams.push(...codes);
+    }
+    if (query.location) {
+      tempConditions.push('h.to_location_code=?');
+      tempParams.push(query.location);
+    }
+    if (query.guard) {
+      tempConditions.push('h.guard_id=?');
+      tempParams.push(query.guard);
+    }
+    const temporaryAssignments = await dbAll(database, `SELECT h.guard_id,h.to_location_code,
+      h.duty_shift,h.duty_hours,h.effective_date,h.end_date,h.created_by
+      FROM guard_assignment_history h
+      JOIN staff g ON g.staff_id=h.guard_id AND g.status='active'
+      WHERE ${tempConditions.join(' AND ')}`, tempParams);
+
     for (const assignment of assignments) {
       const firstDate = assignment.start_date > from ? assignment.start_date : from;
       for (let date = firstDate; date <= to; date = addDays(date, 1)) {
+        const temporary = temporaryAssignments.find(item =>
+          item.guard_id === assignment.guard_id &&
+          item.effective_date <= date &&
+          item.end_date >= date);
+        if (temporary) continue;
         const leave = await dbGet(database, `SELECT id FROM attendance
           WHERE staff_id=? AND date=? AND lower(COALESCE(attendance_status,''))='leave' LIMIT 1`,
         [assignment.guard_id, date]);
@@ -435,6 +468,62 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
               VALUES(?,'Cancelled','Scheduled',?,?,?)`,
             [existing.id, assignment.assigned_by, now.toISOString(), 'Reassigned by ongoing Guard duty']);
           }
+        }
+
+      }
+    }
+
+    for (const temporary of temporaryAssignments) {
+      const firstDate = temporary.effective_date > from ? temporary.effective_date : from;
+      const lastDate = temporary.end_date < to ? temporary.end_date : to;
+      for (let date = firstDate; date <= lastDate; date = addDays(date, 1)) {
+        const leave = await dbGet(database, `SELECT id FROM attendance
+          WHERE staff_id=? AND date=? AND lower(COALESCE(attendance_status,''))='leave' LIMIT 1`,
+        [temporary.guard_id, date]);
+        if (leave) continue;
+        const shift = await dbGet(database, `SELECT st.id,st.name,lst.start_time,lst.end_time
+          FROM location_shift_types lst JOIN shift_types st ON st.id=lst.shift_type_id
+          WHERE lst.location_code=? AND lst.active=1 AND st.active=1 AND st.name=?`,
+        [temporary.to_location_code, temporary.duty_shift]);
+        if (!shift) continue;
+        const existing = await dbAll(database, `SELECT id,duty_status,
+          actual_duty_start,actual_duty_end FROM duty_schedules
+          WHERE schedule_date=? AND guard_id=? ORDER BY id`,
+        [date, temporary.guard_id]);
+        const reusable = existing.find(row => (row.duty_status === 'Scheduled' ||
+          row.duty_status === 'Cancelled') && !row.actual_duty_start && !row.actual_duty_end);
+        if (reusable) {
+          await dbRun(database, `UPDATE duty_schedules SET location_code=?,shift_type_id=?,
+            regular_assignment_id=NULL,shift_name=?,start_time=?,end_time=?,duty_status='Scheduled',
+            assigned_by=?,remarks='',opened_by=NULL,closed_by=NULL,open_timestamp=NULL,
+            close_timestamp=NULL,approved_by=NULL,approved_at=NULL,updated_at=? WHERE id=?`,
+          [temporary.to_location_code, shift.id, shift.name, shift.start_time, shift.end_time,
+            temporary.created_by, now.toISOString(), reusable.id]);
+          await dbRun(database, `INSERT INTO duty_status_history
+            (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+            VALUES(?,'Scheduled','Scheduled',?,?,?)`,
+          [reusable.id, temporary.created_by, now.toISOString(), 'Temporary/Reliever duty override']);
+          for (const duplicate of existing.filter(row => row.id !== reusable.id &&
+            row.duty_status === 'Scheduled' && !row.actual_duty_start && !row.actual_duty_end)) {
+            await dbRun(database, `UPDATE duty_schedules SET duty_status='Cancelled',
+              updated_at=? WHERE id=?`, [now.toISOString(), duplicate.id]);
+            await dbRun(database, `INSERT INTO duty_status_history
+              (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+              VALUES(?,'Scheduled','Cancelled',?,?,?)`,
+            [duplicate.id, temporary.created_by, now.toISOString(), 'Replaced by Temporary/Reliever duty']);
+          }
+        } else if (!existing.some(row => row.actual_duty_start || row.actual_duty_end ||
+          row.duty_status === 'Open' || row.duty_status === 'Closed')) {
+          const result = await dbRun(database, `INSERT INTO duty_schedules
+            (schedule_date,location_code,guard_id,shift_type_id,regular_assignment_id,shift_name,start_time,end_time,
+             duty_status,assigned_by,remarks,created_at,updated_at)
+            VALUES(?,?,?,?,NULL,?,?,?,'Scheduled',?,'',?,?)`,
+          [date, temporary.to_location_code, temporary.guard_id, shift.id, shift.name,
+            shift.start_time, shift.end_time, temporary.created_by, now.toISOString(), now.toISOString()]);
+          await dbRun(database, `INSERT INTO duty_status_history
+            (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+            VALUES(?,NULL,'Scheduled',?,?,?)`,
+          [result.lastID, temporary.created_by, now.toISOString(), 'Temporary/Reliever duty assigned']);
         }
       }
     }
@@ -733,7 +822,17 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
           (guard_id,location_code,shift_type_id,start_date,active,assigned_by,created_at)
           VALUES(?,?,?,?,1,?,?)`,
         [guard.staff_id, data.location_code, shift.id, data.start_date, req.user.staff_id, now]);
-        return { id: saved.lastID, guard, shift, replacedSchedules };
+        await dbRun(transactionDb, `UPDATE staff
+          SET assigned_shift=?,assigned_duty_hours=?,assigned_by=?,assigned_at=?
+          WHERE staff_id=?`,
+        [shift.name, dutyHours, req.user.staff_id, now, guard.staff_id]);
+        await materializeGuardAssignments(req.user, {
+          from: data.start_date,
+          to: data.start_date,
+          location: data.location_code,
+          guard: data.guard_id
+        }, transactionDb);
+        return { id: saved.lastID, guard, shift, replacedSchedules, dutyHours };
       });
       await notifyStaff(result.guard.staff_id, 'Ongoing duty assigned',
         `${result.shift.name} at ${data.location_code} starts ${data.start_date} and repeats daily until stopped.`, 'duty-assigned');
@@ -756,8 +855,11 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
   app.patch('/api/duty/guard-assignments/:id/stop', auth, manager, async (req, res) => {
     try {
       const result = await inTransaction(async transactionDb => {
-        const assignment = await dbGet(transactionDb, `SELECT a.*,g.name AS guard_name
-          FROM regular_duty_assignments a JOIN staff g ON g.staff_id=a.guard_id WHERE a.id=?`,
+        const assignment = await dbGet(transactionDb, `SELECT a.*,g.name AS guard_name,st.name AS shift_name
+          FROM regular_duty_assignments a
+          JOIN staff g ON g.staff_id=a.guard_id
+          JOIN shift_types st ON st.id=a.shift_type_id
+          WHERE a.id=?`,
         [Number(req.params.id)]);
         if (!assignment) throw Object.assign(new Error('Ongoing Guard assignment not found'), { status: 404 });
         if (!await canAccessLocation(req.user, assignment.location_code)) {
@@ -767,6 +869,10 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         const now = new Date().toISOString();
         await dbRun(transactionDb, `UPDATE regular_duty_assignments
           SET active=0,stopped_by=?,stopped_at=? WHERE id=?`, [req.user.staff_id, now, assignment.id]);
+        await dbRun(transactionDb, `UPDATE staff
+          SET assigned_shift=NULL,assigned_duty_hours=NULL,assigned_by=NULL,assigned_at=NULL
+          WHERE staff_id=? AND COALESCE(assigned_shift,'')=?`,
+        [assignment.guard_id, assignment.shift_name || '']);
         const future = await dbAll(transactionDb, `SELECT id,duty_status FROM duty_schedules
           WHERE regular_assignment_id=? AND schedule_date>=? AND duty_status='Scheduled'`,
         [assignment.id, now.slice(0, 10)]);

@@ -2274,7 +2274,8 @@ function expireRelieverAssignments(done){
       const row=rows[index++];
       db.run(`UPDATE staff SET is_reliever=0,
         location_code=COALESCE(reliever_original_location_code,''),
-        reliever_until=NULL,reliever_original_location_code=NULL
+        reliever_until=NULL,reliever_original_location_code=NULL,
+        reliever_duty_hours=NULL,reliever_shift=NULL
         WHERE id=? AND is_reliever=1 AND reliever_until<?`,[row.id,today],function(updateError){
         if(updateError)return done(updateError);
         if(this.changes){
@@ -4438,12 +4439,26 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
         const dutyLocationCode=locationHistory?.duty_location_code||s.location_code;
       get('SELECT duty_hours FROM locations WHERE code=? AND active=1',[dutyLocationCode],(le,loc)=>{
         if(le)return res.status(500).json({error:le.message});
-        const dh=Number(locationHistory?.temporary_duty_hours)===8?8:
-          (Number(locationHistory?.temporary_duty_hours)===12?12:(Number(loc?.duty_hours)===8?8:12));
-        const shift=locationHistory?.temporary_shift||s.reliever_shift||s.assigned_shift||(dh===8?'Morning Shift':'Day Shift');
-        run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-          [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,'Manual',new Date(date+'T09:00:00').toISOString(),'Present'],
-          res,row=>{audit(req.user,'MANUAL_ATTENDANCE',staffId,`${date}; duty location=${dutyLocationCode}`);res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});});
+        get(`SELECT st.name AS assigned_shift,lst.start_time,lst.end_time,l.duty_hours
+          FROM regular_duty_assignments a
+          JOIN shift_types st ON st.id=a.shift_type_id
+          JOIN locations l ON l.code=a.location_code
+          JOIN location_shift_types lst ON lst.location_code=a.location_code AND lst.shift_type_id=a.shift_type_id
+          WHERE a.guard_id=? AND a.location_code=? AND a.active=1 AND a.start_date<=? AND l.active=1
+          ORDER BY a.start_date DESC,a.id DESC LIMIT 1`,
+        [staffId,dutyLocationCode,date],(regularError,regularAssignment)=>{
+          if(regularError)return res.status(500).json({error:regularError.message});
+          const dh=Number(locationHistory?.temporary_duty_hours)===8?8:
+            (Number(locationHistory?.temporary_duty_hours)===12?12:
+            (regularAssignment?Number(regularAssignment.duty_hours)===8?8:12:
+            (Number(loc?.duty_hours)===8?8:12)));
+          const shift=locationHistory?.temporary_shift||
+            (regularAssignment&&regularAssignment.assigned_shift)||
+            s.reliever_shift||s.assigned_shift||(dh===8?'Morning Shift':'Day Shift');
+          run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+            [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,'Manual',new Date(date+'T09:00:00').toISOString(),'Present'],
+            res,row=>{audit(req.user,'MANUAL_ATTENDANCE',staffId,`${date}; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});});
+        });
       });
       });
     });
