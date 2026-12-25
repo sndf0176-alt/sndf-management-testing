@@ -1706,6 +1706,10 @@ $('#manualAttendanceForm')?.addEventListener('submit',async e=>{
     const result=await api('/attendance/manual',{method:'POST',body:JSON.stringify(data)});
     status.textContent=`✓ ${result.message}`;
     form.reset();
+    const dailyDate=$('#dailyDate');
+    if(dailyDate)dailyDate.value=data.date;
+    const attendanceMonth=$('#attendanceMonth');
+    if(attendanceMonth)attendanceMonth.value=data.date.slice(0,7);
     await refresh();
   }catch(error){
     status.textContent=`❌ ${error.message}`;
