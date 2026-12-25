@@ -4421,8 +4421,11 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
   if(!staffId||!isAssignmentDate(date))return res.status(400).json({error:'Staff ID and valid date are required'});
   get('SELECT * FROM staff WHERE staff_id=?',[staffId],(e,s)=>{
     if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Staff ID not found'});
-    get('SELECT id FROM attendance WHERE staff_id=? AND date=?',[staffId,date],(de,ex)=>{
-      if(de)return res.status(500).json({error:de.message}); if(ex)return res.status(409).json({error:'Attendance already exists'});
+    get(`SELECT id,shift,duty_hours,check_in,check_in_at,check_out,hours_worked,attendance_status,
+        duty_location_code,location
+      FROM attendance WHERE staff_id=? AND date=? ORDER BY id DESC LIMIT 1`,
+    [staffId,date],(de,existing)=>{
+      if(de)return res.status(500).json({error:de.message});
       get(`SELECT COALESCE(
         (SELECT h.to_location_code FROM guard_assignment_history h WHERE h.guard_id=? AND h.assignment_type='TEMPORARY'
           AND h.effective_date<=? AND h.end_date>=? ORDER BY h.effective_date DESC,h.id DESC LIMIT 1),
@@ -4455,9 +4458,42 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
           const shift=locationHistory?.temporary_shift||
             (regularAssignment&&regularAssignment.assigned_shift)||
             s.reliever_shift||s.assigned_shift||(dh===8?'Morning Shift':'Day Shift');
-          run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-            [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,'Manual',new Date(date+'T09:00:00').toISOString(),'Present'],
-            res,row=>{audit(req.user,'MANUAL_ATTENDANCE',staffId,`${date}; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});});
+          const manualCheckInAt=new Date(`${date}T09:00:00`).toISOString();
+          if(existing){
+            db.run(`UPDATE attendance SET attendance_status='Present - Manual Admin Entry',
+              location=COALESCE(NULLIF(location,''),'Manual Admin Entry'),
+              duty_location_code=COALESCE(NULLIF(duty_location_code,''),?),
+              shift=COALESCE(NULLIF(shift,''),?),duty_hours=COALESCE(NULLIF(duty_hours,0),?),
+              check_in=CASE WHEN COALESCE(check_in,'')='' THEN 'Manual' ELSE check_in END,
+              check_in_at=CASE WHEN COALESCE(check_in_at,'')='' THEN ? ELSE check_in_at END,
+              check_out=CASE WHEN (COALESCE(check_in,'')='' OR check_in='Manual')
+                AND COALESCE(check_out,'')='' THEN 'Manual' ELSE check_out END,
+              hours_worked=CASE WHEN (COALESCE(check_in,'')='' OR check_in='Manual')
+                AND COALESCE(check_out,'')='' THEN ? ELSE COALESCE(hours_worked,0) END
+              WHERE id=?`,
+            [dutyLocationCode,shift,dh,manualCheckInAt,dh,existing.id],function(updateError){
+              if(updateError)return res.status(500).json({error:updateError.message});
+              audit(req.user,'MANUAL_ATTENDANCE',staffId,
+                `${date}; updated existing record ${existing.id} to Present; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);
+              res.json({
+                id:existing.id,
+                message:String(existing.attendance_status||'').toLowerCase().startsWith('present')
+                  ?'Existing attendance confirmed/updated as Present'
+                  :'Existing attendance updated to Present'
+              });
+            });
+            return;
+          }
+          run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,
+              check_in,check_in_at,check_out,hours_worked,attendance_status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,
+            'Manual',manualCheckInAt,'Manual',dh,'Present - Manual Admin Entry'],
+          res,row=>{
+            audit(req.user,'MANUAL_ATTENDANCE',staffId,
+              `${date}; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);
+            res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});
+          });
         });
       });
       });
