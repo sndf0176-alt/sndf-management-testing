@@ -1,14 +1,22 @@
-function dailyCredit(records) {
+function dailySummary(records) {
   let credit = 0;
+  const shifts = [];
   for (const row of records) {
     if (!(row.check_out || row.check_out_at)) continue;
     const status = String(row.attendance_status || '').toLowerCase();
     const hours = Number(row.hours_worked || 0);
+    let shiftCredit = 0;
     if (status.startsWith('absent') || (hours > 0 && hours < 6)) continue;
-    if (status.startsWith('half day') || (hours >= 6 && hours < 12)) credit += 0.5;
-    else if (hours >= 12 || status.startsWith('present')) credit += 1;
+    if (status.startsWith('half day') || (hours >= 6 && hours < 12)) shiftCredit = 0.5;
+    else if (hours >= 12 || status.startsWith('present')) shiftCredit = 1;
+    if (shiftCredit > 0) {
+      credit += shiftCredit;
+      shifts.push(String(row.shift || 'Shift'));
+    }
   }
-  return Math.min(1, credit);
+  const payableDays = Math.min(1, credit);
+  const code = payableDays >= 1 ? 'P' : payableDays > 0 ? 'H' : 'A';
+  return { payableDays, code: shifts.length > 1 ? `${code} × ${shifts.length}` : code };
 }
 
 function groupAttendanceByStaff(rows) {
@@ -27,9 +35,9 @@ function groupAttendanceByStaff(rows) {
   }
   for (const staff of staffById.values()) {
     for (const [date, records] of staff.days) {
-      const credit = dailyCredit(records);
-      staff.days.set(date, credit >= 1 ? 'P' : credit > 0 ? 'H' : 'A');
-      staff.total += credit;
+      const summary = dailySummary(records);
+      staff.days.set(date, summary.code);
+      staff.total += summary.payableDays;
     }
   }
   return staffById;

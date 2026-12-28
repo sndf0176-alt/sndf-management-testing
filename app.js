@@ -661,7 +661,7 @@ function renderAttendance(rows){
  const [yy,mm]=month.split('-').map(Number); const days=new Date(yy,mm,0).getDate();
  const filtered=rows.filter(a=>(selectedRole==='all'||a.role===selectedRole)&&String(a.date||'').startsWith(month)&&(loc==='all'||String(a.staff_location_code||a.location_code||'').toLowerCase()===loc.toLowerCase())&&(duty==='all'||String(a.duty_hours)===duty)&&(shift==='all'||a.shift===shift)&&(!idSearch||String(a.staff_id||'').toLowerCase().includes(idSearch)));
 
- // Monthly simple P/H/A matrix: one status per calendar date and one total column.
+ // Monthly P/H/A matrix with completed multiple shifts marked in each date cell.
  if(head&&body){
    const map=new Map();
    filtered.forEach(a=>{
@@ -675,21 +675,27 @@ function renderAttendance(rows){
      for(let d=1;d<=days;d++){
        const records=(x.days[d]||[]).filter(a=>a.check_out||a.check_out_at);
        let credit=0;
+       const shifts=[];
        records.forEach(a=>{
          const status=String(a.attendance_status||'').toLowerCase();
          const hours=Number(a.hours_worked||0);
          if(status.startsWith('absent')||hours<6) return;
-         if(status.startsWith('half day')||(hours>=6&&hours<12)) credit+=0.5;
-         else if(hours>=12||status.startsWith('present')) credit+=1;
+         let shiftCredit=0;
+         if(status.startsWith('half day')||(hours>=6&&hours<12)) shiftCredit=0.5;
+         else if(hours>=12||status.startsWith('present')) shiftCredit=1;
+         if(shiftCredit>0){
+           credit+=shiftCredit;
+           shifts.push(a.shift||'Shift');
+         }
        });
-       // A calendar date can contribute at most one payable day, even if multiple shifts are recorded.
-       x.days[d]=credit>=1?'P':credit>0?'H':'A';
+       const code=credit>=1?'P':credit>0?'H':'A';
+       x.days[d]={code,shifts};
        x.total+=credit>1?1:credit;
      }
      return x;
    });
    head.innerHTML='<tr><th>Name</th><th>ID</th><th>Location</th>'+Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')+'<th>Total Working Days</th></tr>';
-   body.innerHTML=staffRows.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const code=x.days[i+1]||'A';const cls=code==='P'?'present-cell':code==='H'?'half-day-cell':'absent-cell';return `<td class="${cls}" style="text-align:center">${code}</td>`}).join('')+`<td><b>${x.total.toFixed(1).replace(/\.0$/,'')}</b></td></tr>`).join('')||`<tr><td colspan="${days+4}">No attendance found for selected month/role.</td></tr>`;
+   body.innerHTML=staffRows.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const day=x.days[i+1]||{code:'A',shifts:[]};const code=day.code;const cls=code==='P'?'present-cell':code==='H'?'half-day-cell':'absent-cell';const mark=day.shifts.length>1?`${code} × ${day.shifts.length}`:code;const title=day.shifts.length>1?` title="${escape(day.shifts.join(' + '))}"`:'';return `<td class="${cls}" style="text-align:center"${title}>${mark}</td>`}).join('')+`<td><b>${x.total.toFixed(1).replace(/\.0$/,'')}</b></td></tr>`).join('')||`<tr><td colspan="${days+4}">No attendance found for selected month/role.</td></tr>`;
  }
 
  // Detailed saved attendance records, including submitted live photo.
