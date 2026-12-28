@@ -60,6 +60,13 @@ async function main() {
     const homeHtml = await homeResponse.text();
     assert.equal(homeResponse.ok, true, 'home page loads');
     assert.match(homeHtml, /window\.location\.replace\('login\.html'\)/, 'home page opens staff login directly');
+    const adminPage = await fetch(`http://127.0.0.1:${port}/admin.html`);
+    const adminHtml = await adminPage.text();
+    assert.equal(adminPage.ok, true, 'Admin page loads');
+    assert.match(adminHtml, /id="pointGuardTransferForm"/, 'Guard transfer form is available on the Point Transfer page');
+    const guardPage = await fetch(`http://127.0.0.1:${port}/guard.html`);
+    const guardHtml = await guardPage.text();
+    assert.match(guardHtml, /id="guardNotificationRows"/, 'Guard has an in-app notification list');
 
     const db = new sqlite3.Database(path.join(base, 'sndf.db'));
     const password = await bcrypt.hash('test-password-123', 10);
@@ -234,6 +241,49 @@ async function main() {
     expireDb.close();
     const expiredTemporaryList = await request('/api/my-guards', supervisorB);
     assert.ok(!expiredTemporaryList.data.some(person => person.staff_id === 'G-TEST'));
+
+    const sourceShifts = await request('/api/duty/shifts?location_code=LOC-C', admin);
+    const destinationShifts = await request('/api/duty/shifts?location_code=LOC-B', admin);
+    assert.equal(sourceShifts.status, 200);
+    assert.equal(destinationShifts.status, 200);
+    const sourceDayShift = sourceShifts.data.find(shift => shift.name === 'Day Shift');
+    const destinationNightShift = destinationShifts.data.find(shift => shift.name === 'Night Shift');
+    assert.ok(sourceDayShift && destinationNightShift, 'test points have configured 12-hour shifts');
+    const ongoingDuty = await request('/api/duty/guard-assignments', admin, 'POST', {
+      guard_id: 'G-TEST',
+      location_code: 'LOC-C',
+      shift_type_id: sourceDayShift.shift_type_id,
+      start_date: today
+    });
+    assert.equal(ongoingDuty.status, 201, 'Guard has an ongoing duty before transfer');
+    const pointTransfer = await request('/api/duty/guard-transfers', admin, 'POST', {
+      guard_id: 'G-TEST',
+      to_supervisor_id: 'SUP-B',
+      to_location_code: 'LOC-B',
+      duty_shift: 'Night Shift',
+      transfer_date: today,
+      effective_date: today,
+      reason: 'Client point changed'
+    });
+    assert.equal(pointTransfer.status, 201, pointTransfer.data.error);
+    assert.equal(pointTransfer.data.cancelled_schedules, 1, 'old scheduled duty was cancelled');
+    const transferredGuard = (await request('/api/staff', admin)).data.find(person => person.staff_id === 'G-TEST');
+    assert.equal(transferredGuard.location_code, 'LOC-B');
+    assert.equal(transferredGuard.parent_id, 'SUP-B');
+    assert.equal(transferredGuard.assigned_shift, 'Night Shift');
+    const dutyAssignments = await request('/api/duty/guard-assignments?guard=G-TEST', admin);
+    assert.ok(dutyAssignments.data.some(assignment =>
+      assignment.location_code === 'LOC-C' && assignment.active === 0));
+    assert.ok(dutyAssignments.data.some(assignment =>
+      assignment.location_code === 'LOC-B' && assignment.active === 1));
+    const transferHistory = (await request('/api/guard-assignments', admin)).data.find(item =>
+      item.guard_id === 'G-TEST' && item.reason === 'Client point changed');
+    assert.ok(transferHistory, 'transfer reason is stored in Guard transfer history');
+    assert.equal(transferHistory.duty_shift, 'Night Shift');
+    const guardNotifications = await request('/api/notifications', guard);
+    assert.ok(guardNotifications.data.some(item =>
+      item.type === 'guard-point-transfer' && item.message.includes('Client point changed')),
+    'the Guard receives an in-app notification with the reason');
     console.log('Guard assignment integration tests passed.');
   } finally {
     if (server.exitCode === null && server.signalCode === null) {

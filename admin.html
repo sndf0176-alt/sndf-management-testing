@@ -1064,27 +1064,6 @@
             <!-- END SECTION: FORM -->
           </div>
           <div class="panel">
-            <h3>Permanent Guard Transfer</h3>
-            <p class="muted-note">Permanent transfer future Effective Date par apply hoga.</p>
-            <form id="permanentGuardTransferForm" class="grid-form">
-              <strong>Permanent Transfer</strong>
-              <select name="guard_id" id="permanentGuardId" required><option value="">Select Guard</option></select>
-              <select name="to_supervisor_id" id="permanentSupervisorId" required><option value="">New Supervisor</option></select>
-              <select name="to_location_code" id="permanentLocationCode" required><option value="">New Permanent Location</option></select>
-              <label>Transfer Date<input type="date" name="transfer_date" id="permanentTransferDate" required></label>
-              <label>Effective Date<input type="date" name="effective_date" id="permanentEffectiveDate" required></label>
-              <button class="action primary-action" type="submit">Transfer Permanently</button>
-              <div data-assignment-message class="status" role="status"></div>
-            </form>
-          </div>
-          <div class="panel table-wrap">
-            <h3>Complete Guard Transfer History — Admin / Master Admin</h3>
-            <table>
-              <thead><tr><th>Type</th><th>Guard</th><th>From Supervisor / Location</th><th>To Supervisor / Location</th><th>Duty</th><th>Transfer Date</th><th>Effective Date</th><th>End Date</th><th>Status</th><th>Created By</th></tr></thead>
-              <tbody id="guardAssignmentHistoryRows"><tr><td colspan="10">Loading history…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="panel">
             <div class="filter-row">
               <label class="filter-label">
                 Member List
@@ -1411,8 +1390,37 @@
             </form>
           </details>
           <div class="panel">
+            <h3>Guard Point Transfer — Duty + Location + Shift</h3>
+            <p class="muted-note">Transfer save karte hi purani ongoing duty stop hogi, purane scheduled duties cancel honge, aur naye point ki shift assign hogi. Reason Guard ke ID notification me jayega.</p>
+            <form id="pointGuardTransferForm" class="grid-form">
+              <label>Guard ID<select name="guard_id" id="pointGuardTransferGuardId" required><option value="">Select Guard</option></select></label>
+              <label>New Point / Location<select name="to_location_code" id="pointGuardTransferLocationCode" required><option value="">Select Location</option></select></label>
+              <label>New Supervisor<select name="to_supervisor_id" id="pointGuardTransferSupervisorId" required><option value="">Select Supervisor</option></select></label>
+              <label>Shift at New Point<select name="duty_shift" id="pointGuardTransferShift" required><option value="">Select Location First</option></select></label>
+              <label style="grid-column:1/-1">Transfer Reason<input name="reason" id="pointGuardTransferReason" maxlength="500" required placeholder="Transfer ka karan likhen"></label>
+              <input type="hidden" name="transfer_date" id="pointGuardTransferDate">
+              <input type="hidden" name="effective_date" id="pointGuardTransferEffectiveDate">
+              <button class="action primary-action" type="submit">✓ Transfer Guard & Notify</button>
+              <div id="pointGuardTransferMessage" class="status" role="status" aria-live="polite"></div>
+            </form>
+          </div>
+          <details class="panel">
+            <summary><strong>Schedule a future permanent transfer</strong></summary>
+            <p class="muted-note">Ye future date par permanent point/Parent ID change schedule karta hai. Us din duty/shift ko bhi saath badalne ke liye upar wala complete transfer form use karein.</p>
+            <form id="permanentGuardTransferForm" class="grid-form">
+              <select name="guard_id" id="permanentGuardId" required><option value="">Select Guard</option></select>
+              <select name="to_supervisor_id" id="permanentSupervisorId" required><option value="">New Supervisor</option></select>
+              <select name="to_location_code" id="permanentLocationCode" required><option value="">New Permanent Location</option></select>
+              <label>Transfer Date<input type="date" name="transfer_date" id="permanentTransferDate" required></label>
+              <label>Effective Date<input type="date" name="effective_date" id="permanentEffectiveDate" required></label>
+              <label style="grid-column:1/-1">Transfer Reason<input name="reason" maxlength="500" required placeholder="Transfer ka karan likhen"></label>
+              <button class="action primary-action" type="submit">Schedule Permanent Transfer</button>
+              <div data-assignment-message class="status" role="status"></div>
+            </form>
+          </details>
+          <div class="panel">
             <p class="muted-note">
-              Pending point transfer requests yahan show hongi. Admin/Master Admin request approve/reject kar sakte hain, ya bina request ke Staff ID dal kar direct point change kar sakte hain.
+              Pending requests yahan approve/reject karein. Field Officer, Officer aur Supervisor ka point neeche direct badlein; Guard ka point, duty aur shift upar wale Guard Transfer form se ek saath badlein.
             </p>
             <form id="directPointTransferForm" class="grid-form" style="margin-bottom:18px">
               <label>
@@ -1429,7 +1437,7 @@
                 Reason / Note
                 <input name="reason" placeholder="Optional reason for direct transfer">
               </label>
-              <button class="action primary-action" type="submit">📍 Change Point Directly</button>
+              <button class="action primary-action" type="submit">📍 Change Non-Guard Point</button>
             </form>
             <div class="panel table-wrap">
               <table>
@@ -1468,6 +1476,13 @@
                 </tbody>
               </table>
             </div>
+          </div>
+          <div class="panel table-wrap">
+            <h3>Complete Guard Transfer History</h3>
+            <table>
+              <thead><tr><th>Type</th><th>Guard</th><th>From Supervisor / Location</th><th>To Supervisor / Location</th><th>Duty</th><th>Reason</th><th>Transfer Date</th><th>Effective Date</th><th>End Date</th><th>Status</th><th>Created By</th></tr></thead>
+              <tbody id="guardAssignmentHistoryRows"><tr><td colspan="11">Loading history…</td></tr></tbody>
+            </table>
           </div>
         </section>
         <!-- END SECTION: SECTION -->

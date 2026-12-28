@@ -368,12 +368,14 @@ db.serialize(()=>{
     end_date TEXT,
     duty_shift TEXT,
     duty_hours INTEGER,
+    reason TEXT,
     status TEXT NOT NULL CHECK(status IN ('PENDING','ACTIVE','COMPLETED')),
     created_by TEXT NOT NULL REFERENCES staff(staff_id) ON UPDATE CASCADE ON DELETE RESTRICT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
   db.run('ALTER TABLE guard_assignment_history ADD COLUMN duty_shift TEXT',()=>{});
   db.run('ALTER TABLE guard_assignment_history ADD COLUMN duty_hours INTEGER',()=>{});
+  db.run('ALTER TABLE guard_assignment_history ADD COLUMN reason TEXT',()=>{});
   db.run('CREATE INDEX IF NOT EXISTS idx_guard_assignments_guard_dates ON guard_assignment_history(guard_id,assignment_type,effective_date,end_date)');
   db.run('CREATE INDEX IF NOT EXISTS idx_guard_assignments_supervisor_dates ON guard_assignment_history(to_supervisor_id,effective_date,end_date,status)');
 
@@ -1595,7 +1597,7 @@ function auth(req,res,next){
 function roles(...allowed){ return (req,res,next)=>allowed.includes(req.user.role) ? next() : res.status(403).json({error:`Only ${allowed.join(' or ')} can perform this action`}); }
 // END SECTION: FUNCTION roles
 
-installDutyRoutes(app, {db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml});
+installDutyRoutes(app, {db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml, sendPushToStaff, getLocalDate});
 
 app.get('/api/health',(req,res)=>res.json({status:'healthy',service:'SNDF backend',time:new Date().toISOString()}));
 
@@ -1728,6 +1730,8 @@ app.post('/api/guard-assignments',auth,roles('admin','master_admin'),(req,res)=>
   const endDate=String(x.end_date||'');
   const dutyHours=Number(x.duty_hours);
   const dutyShift=String(x.duty_shift||'').trim();
+  const reason=String(x.reason||'').trim();
+  if(reason.length>500)return res.status(400).json({error:'Transfer reason cannot exceed 500 characters'});
   if(!['TEMPORARY','PERMANENT'].includes(type)||!guardId||!supervisorId||!locationCode||
     !isAssignmentDate(transferDate)||!isAssignmentDate(effectiveDate)||
     (type==='TEMPORARY'&&!isAssignmentDate(endDate))||transferDate>effectiveDate||
@@ -1781,20 +1785,38 @@ app.post('/api/guard-assignments',auth,roles('admin','master_admin'),(req,res)=>
               if(lockedConflict)return db.run('ROLLBACK',()=>res.status(409).json({error:'This Guard already has a conflicting temporary or scheduled assignment'}));
               db.run(`INSERT INTO guard_assignment_history
                 (guard_id,assignment_type,from_supervisor_id,to_supervisor_id,from_location_code,to_location_code,
-                 transfer_date,effective_date,end_date,duty_shift,duty_hours,status,created_by)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                 transfer_date,effective_date,end_date,duty_shift,duty_hours,reason,status,created_by)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
               [guardId,type,guard.parent_id,supervisorId,guard.location_code,locationCode,
                 transferDate,effectiveDate,type==='TEMPORARY'?endDate:null,
-                type==='TEMPORARY'?dutyShift:null,type==='TEMPORARY'?dutyHours:null,status,req.user.staff_id],
+                type==='TEMPORARY'?dutyShift:null,type==='TEMPORARY'?dutyHours:null,reason||null,status,req.user.staff_id],
               function(insertError){
                 if(insertError)return db.run('ROLLBACK',()=>res.status(500).json({error:insertError.message}));
                 const assignmentId=this.lastID;
                 const finish=()=>{
-                  db.run('COMMIT',commitError=>{
+                  const commit=()=>db.run('COMMIT',commitError=>{
                     if(commitError)return res.status(500).json({error:commitError.message});
                     audit(req.user,type==='TEMPORARY'?'GUARD_TEMPORARY_DUTY_ASSIGNED':'GUARD_PERMANENT_TRANSFER',guardId,
                       `${guard.parent_id}/${guard.location_code} -> ${supervisorId}/${locationCode}; transfer=${transferDate}; effective=${effectiveDate}${type==='TEMPORARY'?`; end=${endDate}`:''}`);
+                    if(type==='PERMANENT'){
+                      const body=`Your permanent point transfer from ${guard.location_code} to ${locationCode} is effective ${effectiveDate}. Reason: ${reason||'Not specified'}`;
+                      sendPushToStaff(guardId,{
+                        title:'Permanent Guard Transfer Scheduled',body,
+                        type:'guard-point-transfer',tag:`sndf-guard-transfer-${assignmentId}`,
+                        url:'/guard.html',ttl:86400
+                      },pushError=>{
+                        if(pushError)console.error(`Guard transfer push failed for ${guardId}:`,pushError.message);
+                      });
+                    }
                     res.status(201).json({id:assignmentId,status,message:type==='TEMPORARY'?'Temporary duty assignment saved':'Permanent transfer saved'});
+                  });
+                  if(type!=='PERMANENT')return commit();
+                  const body=`Your permanent point transfer from ${guard.location_code} to ${locationCode} is effective ${effectiveDate}. Reason: ${reason||'Not specified'}`;
+                  db.run(`INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
+                    VALUES(?,?,?,'guard-point-transfer',0,?)`,
+                  [guardId,'Permanent Guard Transfer Scheduled',body,new Date().toISOString()],notificationError=>{
+                    if(notificationError)return db.run('ROLLBACK',()=>res.status(500).json({error:notificationError.message}));
+                    commit();
                   });
                 };
                 if(type!=='PERMANENT'||effectiveDate>today)return finish();

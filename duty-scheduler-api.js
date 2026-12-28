@@ -286,7 +286,7 @@ async function seedLocationShiftDefaults(database, locationCode) {
 
 }
 
-function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml }) {
+function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excelColumnName, excelXml, sendPushToStaff, getLocalDate }) {
   const manager = roles(...MANAGERS);
   const shiftManager = roles('master_admin', 'admin');
 
@@ -745,6 +745,158 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         WHERE ${conditions.join(' AND ')}
         ORDER BY a.active DESC,a.start_date DESC,g.name`, params));
     } catch (error) { sendError(res, error); }
+  });
+
+  app.post('/api/duty/guard-transfers', auth, shiftManager, async (req, res) => {
+    const data = req.body || {};
+    const guardId = String(data.guard_id || '').trim();
+    const supervisorId = String(data.to_supervisor_id || '').trim();
+    const locationCode = String(data.to_location_code || '').trim();
+    const shiftName = String(data.duty_shift || '').trim();
+    const reason = String(data.reason || '').trim();
+    const today = getLocalDate ? getLocalDate(new Date()) : new Date().toISOString().slice(0, 10);
+    const effectiveDate = String(data.effective_date || today);
+    if (!guardId || !supervisorId || !locationCode || !shiftName || !reason ||
+      reason.length > 500 || !validDate(effectiveDate) || effectiveDate !== today) {
+      return res.status(400).json({ error: 'Select a Guard, destination point, Supervisor, configured shift, today’s transfer date, and a reason of at most 500 characters.' });
+    }
+
+    try {
+      const transfer = await inTransaction(async transactionDb => {
+        const guard = await dbGet(transactionDb, `SELECT staff_id,name,role,status,parent_id,location_code,is_reliever,reliever_until
+          FROM staff WHERE staff_id=?`, [guardId]);
+        if (!guard || guard.role !== 'guard' || guard.status !== 'active') {
+          throw Object.assign(new Error('Select an active Guard'), { status: 404 });
+        }
+        if (Number(guard.is_reliever) === 1 && (!guard.reliever_until || guard.reliever_until >= today)) {
+          throw Object.assign(new Error('This Guard is currently marked as a legacy Reliever; end that assignment before a permanent point transfer.'), { status: 409 });
+        }
+        const supervisor = await dbGet(transactionDb, `SELECT staff_id,name,role,status,location_code
+          FROM staff WHERE staff_id=?`, [supervisorId]);
+        if (!supervisor || supervisor.role !== 'supervisor' || supervisor.status !== 'active' ||
+          supervisor.location_code !== locationCode) {
+          throw Object.assign(new Error('Select an active Supervisor assigned to the destination point'), { status: 400 });
+        }
+        const location = await dbGet(transactionDb, 'SELECT code,duty_hours FROM locations WHERE code=? AND active=1', [locationCode]);
+        if (!location) throw Object.assign(new Error('Select an active destination point'), { status: 400 });
+
+        const temporaryAssignment = await dbGet(transactionDb, `SELECT id FROM guard_assignment_history
+          WHERE guard_id=? AND assignment_type='TEMPORARY' AND status IN ('ACTIVE','PENDING')
+          AND effective_date<=? AND end_date>=? LIMIT 1`, [guardId, today, today]);
+        if (temporaryAssignment) {
+          throw Object.assign(new Error('End the Guard’s active Temporary Duty before a permanent point transfer'), { status: 409 });
+        }
+        const pendingTransfer = await dbGet(transactionDb, `SELECT id FROM guard_assignment_history
+          WHERE guard_id=? AND assignment_type='PERMANENT' AND status='PENDING' LIMIT 1`, [guardId]);
+        if (pendingTransfer) {
+          throw Object.assign(new Error('This Guard already has a pending permanent transfer'), { status: 409 });
+        }
+        const openDuty = await dbGet(transactionDb, `SELECT id FROM duty_schedules
+          WHERE guard_id=? AND (duty_status='Open' OR (actual_duty_start IS NOT NULL AND actual_duty_end IS NULL))
+          LIMIT 1`, [guardId]);
+        if (openDuty) {
+          throw Object.assign(new Error('Close the Guard’s currently started duty before transferring the point'), { status: 409 });
+        }
+
+        const sourceSupervisor = await dbGet(transactionDb, `SELECT staff_id FROM staff
+          WHERE staff_id=? AND role='supervisor'`, [guard.parent_id]);
+        const fallbackSupervisor = sourceSupervisor ? null : await dbGet(transactionDb, `SELECT staff_id FROM staff
+          WHERE role='supervisor' AND status='active' AND location_code=? ORDER BY id LIMIT 1`,
+        [guard.location_code || '']);
+        const fromSupervisorId = sourceSupervisor?.staff_id || fallbackSupervisor?.staff_id;
+        if (!fromSupervisorId || !guard.location_code) {
+          throw Object.assign(new Error('The Guard’s current point/supervisor is missing; update the Guard profile before transferring'), { status: 409 });
+        }
+
+        const selectedShift = await dbGet(transactionDb, `SELECT st.id,st.name
+          FROM location_shift_types lst JOIN shift_types st ON st.id=lst.shift_type_id
+          WHERE lst.location_code=? AND lst.active=1 AND st.active=1 AND lower(trim(st.name))=lower(trim(?))`,
+        [locationCode, shiftName]);
+        if (!selectedShift) {
+          throw Object.assign(new Error('The selected shift is not configured for the destination point'), { status: 400 });
+        }
+        const activeAssignments = await dbAll(transactionDb, `SELECT id FROM regular_duty_assignments
+          WHERE guard_id=? AND active=1`, [guardId]);
+        const now = new Date().toISOString();
+        for (const assignment of activeAssignments) {
+          await dbRun(transactionDb, `UPDATE regular_duty_assignments
+            SET active=0,stopped_by=?,stopped_at=? WHERE id=? AND active=1`,
+          [req.user.staff_id, now, assignment.id]);
+        }
+
+        const scheduledDuties = await dbAll(transactionDb, `SELECT id FROM duty_schedules
+          WHERE guard_id=? AND schedule_date>=? AND duty_status='Scheduled'`, [guardId, today]);
+        for (const schedule of scheduledDuties) {
+          await dbRun(transactionDb, `UPDATE duty_schedules SET duty_status='Cancelled',updated_at=?
+            WHERE id=? AND duty_status='Scheduled'`, [now, schedule.id]);
+          await dbRun(transactionDb, `INSERT INTO duty_status_history
+            (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+            VALUES(?,'Scheduled','Cancelled',?,?,?)`,
+          [schedule.id, req.user.staff_id, now, `Cancelled for point transfer: ${reason}`]);
+        }
+
+        const assignmentData = {
+          schedule_date: effectiveDate,
+          location_code: locationCode,
+          guard_id: guardId,
+          shift_type_id: selectedShift.id
+        };
+        const { shift, dutyHours } = await validateAssignment(req.user, assignmentData, null, transactionDb);
+        const assignment = await dbRun(transactionDb, `INSERT INTO regular_duty_assignments
+          (guard_id,location_code,shift_type_id,start_date,active,assigned_by,created_at)
+          VALUES(?,?,?,?,1,?,?)`,
+        [guardId, locationCode, shift.id, effectiveDate, req.user.staff_id, now]);
+        await dbRun(transactionDb, `UPDATE staff
+          SET parent_id=?,location_code=?,assigned_shift=?,assigned_duty_hours=?,assigned_by=?,assigned_at=?
+          WHERE staff_id=? AND role='guard'`,
+        [supervisorId, locationCode, shift.name, dutyHours, req.user.staff_id, now, guardId]);
+        await dbRun(transactionDb, `INSERT INTO guard_assignment_history
+          (guard_id,assignment_type,from_supervisor_id,to_supervisor_id,from_location_code,to_location_code,
+           transfer_date,effective_date,duty_shift,duty_hours,reason,status,created_by)
+          VALUES(?,'PERMANENT',?,?,?,?,?,?,?,?,?,'COMPLETED',?)`,
+        [guardId, fromSupervisorId, supervisorId, guard.location_code, locationCode,
+          today, effectiveDate, shift.name, dutyHours, reason, req.user.staff_id]);
+        await materializeGuardAssignments(req.user, {
+          from: effectiveDate, to: effectiveDate, location: locationCode, guard: guardId
+        }, transactionDb);
+        const message = `Your duty point has changed from ${guard.location_code} to ${locationCode}. New shift: ${shift.name}. Reason: ${reason}`;
+        await dbRun(transactionDb, `INSERT INTO notifications(staff_id,title,message,type,is_read,created_at)
+          VALUES(?,?,?,'guard-point-transfer',0,?)`,
+        [guardId, 'Guard Point Transfer', message, now]);
+
+        return {
+          guardId, guardName: guard.name, fromLocation: guard.location_code,
+          locationCode, shiftName: shift.name, dutyHours, reason,
+          cancelledSchedules: scheduledDuties.length, assignmentId: assignment.lastID, message
+        };
+      });
+
+      audit(req.user, 'GUARD_POINT_TRANSFER', transfer.guardId,
+        `${transfer.fromLocation} -> ${transfer.locationCode}; ${transfer.shiftName} • ${transfer.dutyHours}h; reason=${transfer.reason}; cancelled schedules=${transfer.cancelledSchedules}`);
+      if (typeof sendPushToStaff === 'function') {
+        sendPushToStaff(transfer.guardId, {
+          title: 'Guard Point Transfer',
+          body: transfer.message,
+          type: 'guard-point-transfer',
+          tag: `sndf-guard-point-transfer-${transfer.assignmentId}`,
+          url: '/guard.html',
+          ttl: 86400
+        }, pushError => {
+          if (pushError) console.error(`Guard point transfer push failed for ${transfer.guardId}:`, pushError.message);
+        });
+      }
+      res.status(201).json({
+        message: `${transfer.guardName} transferred successfully. Previous duty stopped, ${transfer.cancelledSchedules} scheduled duty(s) cancelled, new shift assigned, and notification sent.`,
+        staff_id: transfer.guardId,
+        location_code: transfer.locationCode,
+        shift: transfer.shiftName,
+        duty_hours: transfer.dutyHours,
+        cancelled_schedules: transfer.cancelledSchedules
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      sendError(res, error);
+    }
   });
 
   app.post('/api/duty/guard-assignments', auth, manager, async (req, res) => {

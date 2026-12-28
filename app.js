@@ -803,12 +803,12 @@ function fillGuardAssignmentOptions(list){
   const supervisors=list.filter(person=>person.role==='supervisor'&&person.status==='active');
   const guardOptions=guards.map(person=>`<option value="${escape(person.staff_id)}">${escape(person.name)} — ${escape(person.staff_id)} (${escape(person.location_code||'—')})</option>`).join('');
   const supervisorOptions=supervisors.map(person=>`<option value="${escape(person.staff_id)}">${escape(person.name)} — ${escape(person.staff_id)} (${escape(person.location_code||'—')})</option>`).join('');
-  ['temporaryGuardId','permanentGuardId'].forEach(id=>{
+  ['temporaryGuardId','permanentGuardId','pointGuardTransferGuardId'].forEach(id=>{
     const select=$('#'+id);if(!select)return;const selected=select.value;
     select.innerHTML='<option value="">Select Guard</option>'+guardOptions;
     if(guards.some(person=>person.staff_id===selected))select.value=selected;
   });
-  ['temporarySupervisorId','permanentSupervisorId'].forEach(id=>{
+  ['temporarySupervisorId','permanentSupervisorId','pointGuardTransferSupervisorId'].forEach(id=>{
     const select=$('#'+id);if(!select)return;const selected=select.value;
     select.innerHTML='<option value="">Select Supervisor</option>'+supervisorOptions;
     if(supervisors.some(person=>person.staff_id===selected))select.value=selected;
@@ -816,16 +816,25 @@ function fillGuardAssignmentOptions(list){
   const locationOptions=Object.values(locationConfigs||{}).filter(item=>item&&item.active!==0)
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
     .map(item=>`<option value="${escape(item.code)}">${escape(item.code)} — ${escape(item.name||'')}</option>`).join('');
-  ['temporaryLocationCode','permanentLocationCode'].forEach(id=>{
+  ['temporaryLocationCode','permanentLocationCode','pointGuardTransferLocationCode'].forEach(id=>{
     const select=$('#'+id);if(!select)return;const selected=select.value;
     select.innerHTML='<option value="">Select Location</option>'+locationOptions;
     if(Object.prototype.hasOwnProperty.call(locationConfigs,selected))select.value=selected;
   });
   const today=localDateInputValue();
-  ['temporaryTransferDate','temporaryEffectiveDate','permanentTransferDate','permanentEffectiveDate'].forEach(id=>{
+  ['temporaryTransferDate','temporaryEffectiveDate','permanentTransferDate','pointGuardTransferDate','pointGuardTransferEffectiveDate'].forEach(id=>{
     const input=$('#'+id);if(input&&!input.value)input.value=today;
   });
+  const tomorrowDate=new Date();tomorrowDate.setDate(tomorrowDate.getDate()+1);
+  const permanentEffectiveDate=$('#permanentEffectiveDate');
+  if(permanentEffectiveDate){
+    const tomorrow=localDateInputValue(tomorrowDate);
+    permanentEffectiveDate.min=tomorrow;
+    if(!permanentEffectiveDate.value||permanentEffectiveDate.value<tomorrow)permanentEffectiveDate.value=tomorrow;
+  }
   updateTemporaryDutyShifts();
+  updatePointGuardTransferSupervisors();
+  updatePointGuardTransferShifts();
 }
 function updateTemporaryDutyShifts(){
   const location=$('#temporaryLocationCode')?.value;
@@ -851,6 +860,47 @@ function updateTemporaryDutyShifts(){
   });
 });
 $('#temporaryLocationCode')?.addEventListener('change',updateTemporaryDutyShifts);
+function updatePointGuardTransferSupervisors(){
+  const select=$('#pointGuardTransferSupervisorId');
+  if(!select)return;
+  const location=$('#pointGuardTransferLocationCode')?.value||'';
+  const selected=select.value;
+  const supervisors=(window._guardAssignmentStaff||[]).filter(person=>
+    person.role==='supervisor'&&person.status==='active'&&(!location||person.location_code===location));
+  select.innerHTML='<option value="">Select Supervisor</option>'+supervisors.map(person=>
+    `<option value="${escape(person.staff_id)}">${escape(person.name)} — ${escape(person.staff_id)}</option>`
+  ).join('');
+  if(supervisors.some(person=>person.staff_id===selected))select.value=selected;
+  else if(supervisors.length===1)select.value=supervisors[0].staff_id;
+}
+function updatePointGuardTransferShifts(){
+  const location=$('#pointGuardTransferLocationCode')?.value||'';
+  const select=$('#pointGuardTransferShift');
+  if(!select)return;
+  const selected=select.value;
+  const dutyHours=Number(locationConfigs[location]?.duty_hours)===8?8:12;
+  const shifts=dutyHours===8
+    ?['Morning Shift','Evening Shift','Night Shift 8H']
+    :['Day Shift','Night Shift'];
+  select.innerHTML='<option value="">Select Shift</option>'+shifts.map(shift=>
+    `<option value="${escape(shift)}">${escape(shift)}</option>`
+  ).join('');
+  if(shifts.includes(selected))select.value=selected;
+}
+$('#pointGuardTransferLocationCode')?.addEventListener('change',()=>{
+  updatePointGuardTransferSupervisors();
+  updatePointGuardTransferShifts();
+});
+$('#pointGuardTransferSupervisorId')?.addEventListener('change',()=>{
+  const supervisor=(window._guardAssignmentStaff||[]).find(person=>
+    person.staff_id===$('#pointGuardTransferSupervisorId')?.value);
+  const location=$('#pointGuardTransferLocationCode');
+  if(supervisor&&location&&supervisor.location_code!==location.value){
+    location.value=supervisor.location_code||'';
+    updatePointGuardTransferSupervisors();
+    updatePointGuardTransferShifts();
+  }
+});
 
 async function loadGuardAssignmentHistory(){
   const body=$('#guardAssignmentHistoryRows');if(!body)return;
@@ -861,10 +911,11 @@ async function loadGuardAssignmentHistory(){
       <td>${escape(item.from_supervisor_name)}<small>${escape(item.from_supervisor_id)} • ${escape(item.from_location_code)}</small></td>
       <td>${escape(item.to_supervisor_name)}<small>${escape(item.to_supervisor_id)} • ${escape(item.to_location_code)}</small></td>
       <td>${item.duty_shift?`${escape(item.duty_shift)} • ${Number(item.duty_hours)}h`:'—'}</td>
+      <td>${escape(item.reason||'—')}</td>
       <td>${escape(item.transfer_date)}</td><td>${escape(item.effective_date)}</td><td>${escape(item.end_date||'—')}</td>
       <td>${escape(item.status)}</td><td>${escape(item.created_by_name||item.created_by)}</td>
-    </tr>`).join('')||'<tr><td colspan="10">No transfer history recorded.</td></tr>';
-  }catch(error){body.innerHTML=`<tr><td colspan="10">${escape(error.message)}</td></tr>`;}
+    </tr>`).join('')||'<tr><td colspan="11">No transfer history recorded.</td></tr>';
+  }catch(error){body.innerHTML=`<tr><td colspan="11">${escape(error.message)}</td></tr>`;}
 }
 
 function submitGuardAssignment(form,type){
@@ -883,6 +934,28 @@ function submitGuardAssignment(form,type){
 }
 submitGuardAssignment($('#temporaryGuardAssignmentForm'),'TEMPORARY');
 submitGuardAssignment($('#permanentGuardTransferForm'),'PERMANENT');
+$('#pointGuardTransferForm')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const message=$('#pointGuardTransferMessage');
+  const button=form.querySelector('[type="submit"]');
+  const data=Object.fromEntries(new FormData(form).entries());
+  data.transfer_date=localDateInputValue();
+  data.effective_date=data.transfer_date;
+  if(!confirm(`Transfer Guard ${data.guard_id} to ${data.to_location_code} on ${data.duty_shift} shift?`))return;
+  button.disabled=true;
+  if(message)message.textContent='Guard transfer save ho raha hai…';
+  try{
+    const result=await api('/duty/guard-transfers',{method:'POST',body:JSON.stringify(data)});
+    if(message)message.textContent=`✓ ${result.message}`;
+    form.reset();
+    await Promise.all([loadGuardAssignmentHistory(),refresh()]);
+  }catch(error){
+    if(message)message.textContent=`❌ ${error.message}`;
+  }finally{
+    button.disabled=false;
+  }
+});
 
 
 // =====================================================
@@ -2110,11 +2183,11 @@ $('#shiftAssignmentForm')?.addEventListener('submit',async event=>{
 // SECTION: FUNCTION loadNotifications
 // =====================================================
 async function loadNotifications(){
-  const box=$('#notificationRows'); if(!box)return;
+  const box=$('#notificationRows')||$('#guardNotificationRows'); if(!box)return;
   try{const rows=await api('/notifications'); box.innerHTML=rows.length?rows.map(n=>`<div class="panel" style="margin-bottom:10px;border-left:4px solid #1764b5"><b>${escape(n.title)}</b><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></div>`).join(''):'<p class="muted-note">No notifications.</p>';
   }catch(e){box.innerHTML='<p class="muted-note">'+escape(e.message)+'</p>'}
 }
-if(isAdminRole)loadNotifications();
+if(isAdminRole||$('#guardNotificationRows'))loadNotifications();
 // END SECTION: FUNCTION loadNotifications
 
 
