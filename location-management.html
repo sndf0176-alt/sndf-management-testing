@@ -289,6 +289,7 @@
       const formTitle = $('formTitle');
       const msg = $('msg');
       const saveButton = locationForm.querySelector('button[type="submit"]');
+      const locationsById = new Map();
 
       // Every protected API requires the signed Bearer token issued by /api/login.
       // x-staff-id and x-role are informational only; they are not authentication.
@@ -366,8 +367,8 @@
 
         try {
           const rows = await apiJson('/api/locations', { headers });
-
           if (!Array.isArray(rows) || !rows.length) {
+            locationsById.clear();
             body.innerHTML = `
               <tr>
                 <td colspan="9">अभी कोई Location नहीं है।</td>
@@ -376,6 +377,8 @@
             return;
           }
 
+          locationsById.clear();
+          rows.forEach(location => locationsById.set(String(location.id), location));
           body.innerHTML = rows.map(x => `
             <tr>
               <td>${esc(x.code)}</td>
@@ -387,7 +390,7 @@
               <td><b>${Number(x.duty_hours) === 8 ? 8 : 12} Hours</b></td>
               <td>${x.active ? 'Active' : 'Inactive'}</td>
               <td>
-                <button type="button" onclick='editLocation(${JSON.stringify(x)})'>Edit</button>
+                <button type="button" data-edit-location="${Number(x.id)}">Edit</button>
                 <button type="button" class="danger" onclick="deleteLocation(${Number(x.id)})">Delete</button>
               </td>
             </tr>
@@ -480,7 +483,12 @@
       // -----------------------------------------------------
       // SECTION: EDIT LOCATION
       // -----------------------------------------------------
-      function editLocation(x) {
+      function editLocation(id) {
+        const x = locationsById.get(String(id));
+        if (!x) {
+          showMessage('Selected Location could not be found. Reload the list and try again.', false);
+          return;
+        }
         locationId.value = x.id;
         codeInput.value = x.code || '';
         nameInput.value = x.name || '';
@@ -497,6 +505,11 @@
         showMessage('Edit mode: changes करने के बाद Update Location दबाएँ।');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
+      $('locationRows').addEventListener('click', event => {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest('[data-edit-location]');
+        if (button) editLocation(button.dataset.editLocation);
+      });
 
       // -----------------------------------------------------
       // SECTION: DELETE LOCATION
