@@ -163,6 +163,9 @@ function run(sql, params, res, success){ db.run(sql, params || [], function(err)
 // SECTION: FUNCTION get
 // =====================================================
 function get(sql, params, cb){ db.get(sql, params || [], cb); }
+function attendanceShiftClaimKey(staffId,date,shift){
+  return JSON.stringify([String(staffId||'').trim().toLowerCase(),String(date||''),String(shift||'').trim().toLowerCase()]);
+}
 
 function runDatabase(sql, params=[]){
   return new Promise((resolve,reject)=>db.run(sql,params,function(error){
@@ -335,7 +338,7 @@ db.serialize(()=>{
   db.run(`CREATE TABLE IF NOT EXISTS attendance (
     id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT, name TEXT, date TEXT, photo TEXT, check_out_photo TEXT,
     location TEXT, duty_location_code TEXT, shift TEXT, duty_hours INTEGER DEFAULT 12, check_in TEXT, check_in_at TEXT, check_out TEXT, scheduled_checkout_at TEXT, hours_worked REAL DEFAULT 0,
-    attendance_status TEXT DEFAULT 'Present'
+    attendance_status TEXT DEFAULT 'Present', attendance_shift_key TEXT
   )`);
   columns.attendance.forEach(([c,t])=>db.run(`ALTER TABLE attendance ADD COLUMN ${c} ${t}`,()=>{}));
   db.run(`CREATE TABLE IF NOT EXISTS photo_storage_assets (
@@ -2441,11 +2444,11 @@ app.post('/api/reliever-checkin',auth,roles('admin','master_admin'),(req,res)=>{
       db.run("UPDATE staff SET location_code=? WHERE id=? AND role!='guard'",[location,s.id],(ue)=>{
         if(ue)return res.status(500).json({error:ue.message});
         uploadPhoto(String(x.photo||''),{staffId:s.staff_id,category:'attendance-check-in',recordId:date}).then(photoAsset=>{
-          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-            [s.staff_id,s.name,date,photoAsset.value,location,location,shift,time,iso,scheduledCheckoutAt,'Present - Reliever Check-In'],function(insertError){
+          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,check_in,check_in_at,scheduled_checkout_at,attendance_status,attendance_shift_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            [s.staff_id,s.name,date,photoAsset.value,location,location,shift,time,iso,scheduledCheckoutAt,'Present - Reliever Check-In',attendanceShiftClaimKey(s.staff_id,date,shift)],function(insertError){
               if(insertError)return removePhoto(photoAsset.value).catch(cleanupError=>
                 console.error('Reliever check-in photo cleanup failed:',cleanupError.message))
-                .finally(()=>res.status(500).json({error:insertError.message}));
+                .finally(()=>res.status(insertError.code==='SQLITE_CONSTRAINT'?409:500).json({error:insertError.code==='SQLITE_CONSTRAINT'?'This shift already has attendance today':insertError.message}));
               const attendanceId=this.lastID;
               recordStoredPhoto('attendance',attendanceId,'photo',photoAsset).then(()=>{
                 audit(req.user,'RELIEVER_CHECKIN',s.staff_id,`${shift}; location=${location}`);
@@ -4088,11 +4091,11 @@ app.post('/api/attendance',auth,(req,res)=>{
         if(de)return res.status(500).json({error:de.message});
         if(existing)return res.status(409).json({error:`${shift} attendance is already completed today`});
         uploadPhoto(x.photo,{staffId:s.staff_id,category:'attendance-check-in',recordId:attendanceDate}).then(photoAsset=>{
-          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-            [s.staff_id,s.name,attendanceDate,photoAsset.value,x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started'],function(insertError){
+          db.run('INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,check_in,check_in_at,scheduled_checkout_at,attendance_status,attendance_shift_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [s.staff_id,s.name,attendanceDate,photoAsset.value,x.location||'',dutyLocationCode,shift,effectiveDutyHours,time,iso,scheduledCheckoutAt,'Present - Shift Started',attendanceShiftClaimKey(s.staff_id,attendanceDate,shift)],function(insertError){
               if(insertError)return removePhoto(photoAsset.value).catch(cleanupError=>
                 console.error('Check-in photo cleanup failed:',cleanupError.message))
-                .finally(()=>res.status(500).json({error:insertError.message}));
+                .finally(()=>res.status(insertError.code==='SQLITE_CONSTRAINT'?409:500).json({error:insertError.code==='SQLITE_CONSTRAINT'?`${shift} attendance is already completed today`:insertError.message}));
               const attendanceId=this.lastID;
               recordStoredPhoto('attendance',attendanceId,'photo',photoAsset).then(()=>{
                 audit(req.user,'ATTENDANCE_CHECKIN',s.staff_id,`${shift}; ${effectiveDutyHours} hour duty; duty location=${dutyLocationCode}`);
@@ -4484,15 +4487,18 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
             });
             return;
           }
-          run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,
-              check_in,check_in_at,check_out,hours_worked,attendance_status)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          db.run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,
+              check_in,check_in_at,check_out,hours_worked,attendance_status,attendance_shift_key)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,
-            'Manual',manualCheckInAt,'Manual',dh,'Present - Manual Admin Entry'],
-          res,row=>{
+            'Manual',manualCheckInAt,'Manual',dh,'Present - Manual Admin Entry',attendanceShiftClaimKey(s.staff_id,date,shift)],
+          function(insertError){
+            if(insertError)return res.status(insertError.code==='SQLITE_CONSTRAINT'?409:500).json({
+              error:insertError.code==='SQLITE_CONSTRAINT'?'Attendance for this shift already exists':insertError.message
+            });
             audit(req.user,'MANUAL_ATTENDANCE',staffId,
               `${date}; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);
-            res.status(201).json({id:row.lastID,message:'Manual attendance marked Present'});
+            res.status(201).json({id:this.lastID,message:'Manual attendance marked Present'});
           });
         });
       });
@@ -5383,6 +5389,14 @@ function ensureTableColumns(table,definitions,done){
         alterError?done(alterError):addNext());
     };
     addNext();
+  });
+}
+
+function ensureAttendanceShiftKeySchema(done){
+  ensureTableColumns('attendance',[['attendance_shift_key','TEXT']],columnError=>{
+    if(columnError)return done(columnError);
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_shift_key
+      ON attendance(attendance_shift_key) WHERE attendance_shift_key IS NOT NULL`,done);
   });
 }
 
@@ -6457,9 +6471,15 @@ ensureMasterAdmin((masterError)=>{
           console.error('Duty scheduler schema migration failed:',dutyMigrationError.message);
           process.exit(1);
         }
+        ensureAttendanceShiftKeySchema(attendanceSchemaError=>{
+        if(attendanceSchemaError){
+          console.error('Attendance shift protection migration failed:',attendanceSchemaError.message);
+          process.exit(1);
+        }
         app.listen(PORT,'0.0.0.0',()=>{
           console.log(`SNDF backend running on port ${PORT}`);
           startPointMonitoringScheduler();
+        });
         });
         });
       });

@@ -2852,6 +2852,9 @@ body {
   gap:8px;
   margin-bottom:12px;
 }
+.daily-location-summary {
+  grid-template-columns:repeat(auto-fit,minmax(120px,1fr));
+}
 .attendance-summary-card {
   border:1px solid #dbe3ea;
   border-radius:8px;
@@ -4520,3 +4523,9 @@ input:focus, select:focus, textarea:focus {
   background:#fff0a8;
   border-color:#e3c64f;
 }
+.daily-preview-dialog{width:min(1200px,94vw);max-height:88vh;border:0;border-radius:14px;padding:20px;background:var(--panel,#fff);color:inherit;box-shadow:0 20px 70px #0005}
+.daily-preview-dialog::backdrop{background:#10182899}
+.daily-preview-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.daily-preview-heading h2{margin:0 0 6px}
+.daily-preview-dialog .table-wrap{max-height:62vh;overflow:auto}
+.daily-preview-actions{display:flex;justify-content:flex-end;margin-top:14px}

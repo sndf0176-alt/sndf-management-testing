@@ -752,7 +752,14 @@ function renderDaily(rows){
  const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);
  const loc=($('#dailyLocation')?.value||'').trim().toLowerCase();
  const duty=$('#dailyDutyHours')?.value||'all'; const shift=$('#dailyShift')?.value||'all'; const idSearch=($('#dailyIdSearch')?.value||'').trim().toLowerCase();
- const list=rows.filter(x=>x.date===d).filter(x=>(!idSearch||String(x.staff_id||'').toLowerCase().includes(idSearch))).filter(x=>(!loc||String(x.staff_location_code||x.location_code||'').toLowerCase()===loc||String(x.location||'').toLowerCase().includes(loc))&&(duty==='all'||String(x.duty_hours)===duty)&&(shift==='all'||x.shift===shift));
+ const filtered=rows.filter(x=>x.date===d).filter(x=>(!idSearch||String(x.staff_id||'').toLowerCase().includes(idSearch))).filter(x=>(!loc||String(x.staff_location_code||x.location_code||'').toLowerCase()===loc||String(x.location||'').toLowerCase().includes(loc))&&(duty==='all'||String(x.duty_hours)===duty)&&(shift==='all'||x.shift===shift));
+ const uniqueByShift=new Map();
+ filtered.forEach(row=>{
+  const key=JSON.stringify([String(row.staff_id||'').trim().toLowerCase(),String(row.shift||'').trim().toLowerCase()]);
+  const current=uniqueByShift.get(key);
+  if(!current||(!current.check_out&&row.check_out))uniqueByShift.set(key,row);
+ });
+ const list=[...uniqueByShift.values()];
  const summary=$('#dailyLocationSummary');
  if(summary){
   const people=new Set(),byLocation=new Map();
@@ -764,7 +771,7 @@ function renderDaily(rows){
    if(!byLocation.has(location))byLocation.set(location,new Set());
    byLocation.get(location).add(staffId);
   });
-  summary.innerHTML=`<div class="attendance-summary-card"><span>Unique Staff</span><b>${people.size}</b></div>`+
+  summary.innerHTML=`<div class="attendance-summary-card"><span>Matching Staff</span><b>${people.size}</b></div><div class="attendance-summary-card"><span>Attendance Entries</span><b>${list.length}</b></div>`+
    [...byLocation.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([location,staffIds])=>
     `<div class="attendance-summary-card"><span>${escape(location)}</span><b>${staffIds.size}</b></div>`
    ).join('');
@@ -1780,6 +1787,7 @@ $('#previewDaily')?.addEventListener('click',()=>{
  const info=$('#dailyPreviewInfo');if(info)info.textContent=`Date: ${date} · ${count} attendance record(s)`;
  $('#dailyAttendancePreview')?.showModal();
 });
+$('#searchDailyAttendance')?.addEventListener('click',()=>renderDaily(window._attendanceRows||[]));
 $('#closeDailyPreview')?.addEventListener('click',()=>$('#dailyAttendancePreview')?.close());
 $('#confirmDownloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';const staffId=($('#dailyIdSearch')?.value||'').trim();downloadAttendance('',d,'',loc,duty,shift,'daily',staffId)});
 $('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const selectedRole=$('#attendanceRoleFilter')?.value||'all';const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';const staffId=($('#attendanceIdSearch')?.value||'').trim();downloadAttendance(selectedRole,'',m,loc,duty,shift,'matrix',staffId)});
