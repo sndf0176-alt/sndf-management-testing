@@ -762,7 +762,7 @@
                   </option>
                 </select>
               </label>
-              <button class="action primary-action" id="downloadDaily">
+              <button class="action primary-action" id="previewDaily">
                 ⬇ Download Daily Attendance Sheet (.xlsx)
               </button>
             </div>
@@ -811,6 +811,11 @@
               </tbody>
             </table>
           </div>
+          <dialog id="dailyAttendancePreview" class="daily-preview-dialog">
+            <div class="daily-preview-heading"><div><h2>Daily Attendance Sheet Preview</h2><p id="dailyPreviewInfo" class="muted-note"></p></div><button type="button" class="action" id="closeDailyPreview">Close</button></div>
+            <div class="panel table-wrap"><table class="daily-attendance-table"><thead><tr><th>Photo</th><th>Role</th><th>ID</th><th>Name</th><th>Location</th><th>Shift</th><th>Duty Hours</th><th>In</th><th>Out</th><th>Hours</th><th>Status</th></tr></thead><tbody id="dailyPreviewRows"></tbody></table></div>
+            <div class="daily-preview-actions"><button type="button" class="action primary-action" id="confirmDownloadDaily">Download Excel (.xlsx)</button></div>
+          </dialog>
         </section>
         <!-- END SECTION: SECTION -->
         <section id="fine" class="view hidden">

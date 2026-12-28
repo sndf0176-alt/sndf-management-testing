@@ -1770,7 +1770,18 @@ $('#suspendForm')?.addEventListener('submit',async e=>{
     msg(`ID ${target.staff_id} suspended`);e.target.reset();refresh();
   }catch(err){alert(err.message)}
 });
-$('#downloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';const staffId=($('#dailyIdSearch')?.value||'').trim();downloadAttendance('',d,'',loc,duty,shift,'daily',staffId)});
+$('#previewDaily')?.addEventListener('click',()=>{
+ const date=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);
+ const previewRows=$('#dailyPreviewRows'), sourceRows=$('#dailyRows');
+ if(!previewRows||!sourceRows)return;
+ previewRows.innerHTML=sourceRows.innerHTML;
+ const rows=sourceRows.querySelectorAll('tr');
+ const count=rows.length===1&&sourceRows.textContent.includes('No attendance')?0:rows.length;
+ const info=$('#dailyPreviewInfo');if(info)info.textContent=`Date: ${date} · ${count} attendance record(s)`;
+ $('#dailyAttendancePreview')?.showModal();
+});
+$('#closeDailyPreview')?.addEventListener('click',()=>$('#dailyAttendancePreview')?.close());
+$('#confirmDownloadDaily')?.addEventListener('click',()=>{const d=$('#dailyDate')?.value||new Date().toISOString().slice(0,10);const loc=($('#dailyLocation')?.value||'').trim();const duty=$('#dailyDutyHours')?.value||'all';const shift=$('#dailyShift')?.value||'all';const staffId=($('#dailyIdSearch')?.value||'').trim();downloadAttendance('',d,'',loc,duty,shift,'daily',staffId)});
 $('#downloadAttendanceMatrix')?.addEventListener('click',()=>{const m=$('#attendanceMonth')?.value||new Date().toISOString().slice(0,7);const selectedRole=$('#attendanceRoleFilter')?.value||'all';const loc=$('#attendanceLocation')?.value||'all';const duty=$('#attendanceDutyHours')?.value||'all';const shift=$('#attendanceShift')?.value||'all';const staffId=($('#attendanceIdSearch')?.value||'').trim();downloadAttendance(selectedRole,'',m,loc,duty,shift,'matrix',staffId)});
 $('#attendanceMonth')?.addEventListener('change',()=>{if(isAdminRole)refresh()});$('#dailyDate')?.setAttribute('value',localDateInputValue());$('#attendanceMonth')?.setAttribute('value',localDateInputValue().slice(0,7));$('#dashboardDateFilter')?.setAttribute('value',localDateInputValue());$('#dailyDate')?.addEventListener('change',()=>renderDaily(window._attendanceRows||[]));$('#dailyLocation')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#dailyIdSearch')?.addEventListener('input',()=>renderDaily(window._attendanceRows||[]));$('#attendanceIdSearch')?.addEventListener('input',()=>renderAttendance(window._attendanceRows||[]));$('#dashboardDateFilter')?.addEventListener('change',async event=>{try{const stats=await api('/stats?date='+encodeURIComponent(event.target.value));$$('[data-stat]').forEach(x=>x.textContent=stats[x.dataset.stat]??0);await loadPremiumDashboard(stats)}catch(error){msg(error.message,'error')}});window.downloadAttendanceMonth=(r)=>{const m=$('#attendanceMonth')?.value;if(!m)return alert('Select a month first');downloadAttendance(r,'',m)};
 $('form[data-type="staff"] select[name="role"]')?.addEventListener('change',()=>fillCreateParent(staff));

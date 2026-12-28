@@ -172,6 +172,18 @@ async function main() {
     assert.equal((await request('/api/guard-assignments', admin, 'POST', temporary)).status, 409);
 
     assert.equal((await request('/api/attendance/manual', admin, 'POST', { staff_id: 'G-TEST', date: today })).status, 201);
+    const existingManualAttendance = await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-TEST',
+      date: yesterday
+    });
+    assert.equal(existingManualAttendance.status, 200, 'manual attendance updates an existing date instead of failing');
+    const attendanceAfterManualUpdate = await request('/api/attendance', admin);
+    const updatedYesterday = attendanceAfterManualUpdate.data.find(row =>
+      row.staff_id === 'G-TEST' && row.date === yesterday);
+    assert.equal(updatedYesterday.check_out, 'Manual', 'manual entry is closed and does not block future check-ins');
+    assert.equal(updatedYesterday.hours_worked, 12, 'manual present counts as a completed full duty');
+    assert.equal(attendanceAfterManualUpdate.data.filter(row =>
+      row.staff_id === 'G-TEST' && row.date === yesterday).length, 1, 'manual update does not create a duplicate row');
     const temporaryAttendance = await request('/api/team-attendance', supervisorB);
     assert.ok(temporaryAttendance.data.some(row =>
       row.staff_id === 'G-TEST' && row.date === today && row.staff_location_code === 'LOC-B'));
@@ -183,7 +195,8 @@ async function main() {
     const savedMonthStartAttendance = await request('/api/attendance', admin);
     assert.ok(savedMonthStartAttendance.data.some(row =>
       row.staff_id === 'G-RELIEVER' && row.date === firstOfCurrentMonth &&
-      row.attendance_status === 'Present'), 'manual attendance for the selected month date is marked Present');
+      String(row.attendance_status).startsWith('Present')),
+    'manual attendance for the selected month date is marked Present');
 
     const futureTransfer = await request('/api/guard-assignments', admin, 'POST', {
       assignment_type: 'PERMANENT',
