@@ -770,7 +770,26 @@
               </button>
             </div>
           </div>
-<div class="panel" style="margin-bottom:18px"><h3>📝 Manual Attendance</h3><p class="muted-note">Mahine ki kisi bhi valid date par Present mark kar sakte hain. Us date ka record pehle se ho to woh duplicate banaye bina Present update hoga.</p><form id="manualAttendanceForm" class="grid-form"><label>Staff ID<input id="manualAttendanceId" required placeholder="Enter Staff ID"></label><label>Date<input id="manualAttendanceDate" type="date" required></label><button class="action" type="submit">✓ Mark Present</button></form><div id="manualAttendanceMsg" class="status"></div></div>
+          <div class="panel" style="margin-bottom:18px">
+            <h3>📝 Manual Attendance</h3>
+            <p class="muted-note">Staff ID, date aur shift select karke Present lagayen. Ek date me alag shifts ki attendance alag record hogi; same shift dobara select karne par wahi record update hoga.</p>
+            <form id="manualAttendanceForm" class="grid-form">
+              <label>Staff ID<input id="manualAttendanceId" required placeholder="Enter Staff ID"></label>
+              <label>Date<input id="manualAttendanceDate" type="date" required></label>
+              <label>Shift
+                <select id="manualAttendanceShift" required>
+                  <option value="">Select Shift</option>
+                  <option value="Day Shift">Day Shift</option>
+                  <option value="Night Shift">Night Shift</option>
+                  <option value="Morning Shift">Morning Shift</option>
+                  <option value="Evening Shift">Evening Shift</option>
+                  <option value="Night Shift 8H">Night Shift 8H</option>
+                </select>
+              </label>
+              <button class="action" type="submit">✓ Mark Present</button>
+            </form>
+            <div id="manualAttendanceMsg" class="status"></div>
+          </div>
           <div id="dailyLocationSummary" class="attendance-calendar-summary daily-location-summary" aria-live="polite"></div>
           <div class="panel table-wrap">
             <table class="daily-attendance-table">

@@ -4443,13 +4443,19 @@ app.post('/api/advances',auth,roles('admin','master_admin'),(req,res)=>{const x=
 
 app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>{
   const staffId=String(req.body?.staff_id||'').trim(), date=String(req.body?.date||'').trim();
+  const requestedShift=String(req.body?.shift||'').trim();
   if(!staffId||!isAssignmentDate(date))return res.status(400).json({error:'Staff ID and valid date are required'});
+  if(requestedShift&&!shiftForDutyHours(8).includes(requestedShift)&&!shiftForDutyHours(12).includes(requestedShift)){
+    return res.status(400).json({error:'Select a valid attendance shift'});
+  }
   get('SELECT * FROM staff WHERE staff_id=?',[staffId],(e,s)=>{
     if(e)return res.status(500).json({error:e.message}); if(!s)return res.status(404).json({error:'Staff ID not found'});
     get(`SELECT id,shift,duty_hours,check_in,check_in_at,check_out,hours_worked,attendance_status,
-        duty_location_code,location
-      FROM attendance WHERE staff_id=? AND date=? ORDER BY id DESC LIMIT 1`,
-    [staffId,date],(de,existing)=>{
+        duty_location_code,location,attendance_shift_key
+      FROM attendance WHERE staff_id=? AND date=?
+        AND (?='' OR lower(trim(COALESCE(shift,'')))=lower(trim(?)) OR trim(COALESCE(shift,''))='')
+      ORDER BY CASE WHEN ?='' OR lower(trim(COALESCE(shift,'')))=lower(trim(?)) THEN 0 ELSE 1 END,id DESC LIMIT 1`,
+    [staffId,date,requestedShift,requestedShift,requestedShift,requestedShift],(de,existing)=>{
       if(de)return res.status(500).json({error:de.message});
       get(`SELECT COALESCE(
         (SELECT h.to_location_code FROM guard_assignment_history h WHERE h.guard_id=? AND h.assignment_type='TEMPORARY'
@@ -4476,19 +4482,27 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
           ORDER BY a.start_date DESC,a.id DESC LIMIT 1`,
         [staffId,dutyLocationCode,date],(regularError,regularAssignment)=>{
           if(regularError)return res.status(500).json({error:regularError.message});
+          const activeLegacyReliever=Number(s.is_reliever)===1&&(!s.reliever_until||s.reliever_until>=date);
+          const assignedDutyHours=activeLegacyReliever?s.reliever_duty_hours:s.assigned_duty_hours;
           const dh=Number(locationHistory?.temporary_duty_hours)===8?8:
             (Number(locationHistory?.temporary_duty_hours)===12?12:
             (regularAssignment?Number(regularAssignment.duty_hours)===8?8:12:
-            (Number(loc?.duty_hours)===8?8:12)));
+            (Number(assignedDutyHours)===8?8:
+            (Number(assignedDutyHours)===12?12:(Number(loc?.duty_hours)===8?8:12)))));
           const shift=locationHistory?.temporary_shift||
             (regularAssignment&&regularAssignment.assigned_shift)||
             s.reliever_shift||s.assigned_shift||(dh===8?'Morning Shift':'Day Shift');
+          const selectedShift=requestedShift||shift;
+          if(!isShiftAllowedForDuty(selectedShift,dh)){
+            return res.status(400).json({error:`Select a valid ${dh}-hour shift: ${shiftForDutyHours(dh).join(', ')}`});
+          }
           const manualCheckInAt=new Date(`${date}T09:00:00`).toISOString();
           if(existing){
             db.run(`UPDATE attendance SET attendance_status='Present - Manual Admin Entry',
+              shift=COALESCE(NULLIF(shift,''),?),attendance_shift_key=COALESCE(attendance_shift_key,?),
               location=COALESCE(NULLIF(location,''),'Manual Admin Entry'),
               duty_location_code=COALESCE(NULLIF(duty_location_code,''),?),
-              shift=COALESCE(NULLIF(shift,''),?),duty_hours=COALESCE(NULLIF(duty_hours,0),?),
+              duty_hours=COALESCE(NULLIF(duty_hours,0),?),
               check_in=CASE WHEN COALESCE(check_in,'')='' THEN 'Manual' ELSE check_in END,
               check_in_at=CASE WHEN COALESCE(check_in_at,'')='' THEN ? ELSE check_in_at END,
               check_out=CASE WHEN (COALESCE(check_in,'')='' OR check_in='Manual')
@@ -4496,10 +4510,10 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
               hours_worked=CASE WHEN (COALESCE(check_in,'')='' OR check_in='Manual')
                 AND COALESCE(check_out,'')='' THEN ? ELSE COALESCE(hours_worked,0) END
               WHERE id=?`,
-            [dutyLocationCode,shift,dh,manualCheckInAt,dh,existing.id],function(updateError){
+            [selectedShift,attendanceShiftClaimKey(staffId,date,selectedShift),dutyLocationCode,dh,manualCheckInAt,dh,existing.id],function(updateError){
               if(updateError)return res.status(500).json({error:updateError.message});
               audit(req.user,'MANUAL_ATTENDANCE',staffId,
-                `${date}; updated existing record ${existing.id} to Present; duty location=${dutyLocationCode}; shift=${shift}; duty hours=${dh}`);
+                `${date}; updated existing record ${existing.id} to Present; duty location=${dutyLocationCode}; shift=${selectedShift}; duty hours=${dh}`);
               res.json({
                 id:existing.id,
                 message:String(existing.attendance_status||'').toLowerCase().startsWith('present')
@@ -4512,8 +4526,8 @@ app.post('/api/attendance/manual',auth,roles('admin','master_admin'),(req,res)=>
           db.run(`INSERT INTO attendance(staff_id,name,date,photo,location,duty_location_code,shift,duty_hours,
               check_in,check_in_at,check_out,hours_worked,attendance_status,attendance_shift_key)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,shift,dh,
-            'Manual',manualCheckInAt,'Manual',dh,'Present - Manual Admin Entry',attendanceShiftClaimKey(s.staff_id,date,shift)],
+          [s.staff_id,s.name,date,'','Manual Admin Entry',dutyLocationCode,selectedShift,dh,
+            'Manual',manualCheckInAt,'Manual',dh,'Present - Manual Admin Entry',attendanceShiftClaimKey(s.staff_id,date,selectedShift)],
           function(insertError){
             if(insertError)return res.status(insertError.code==='SQLITE_CONSTRAINT'?409:500).json({
               error:insertError.code==='SQLITE_CONSTRAINT'?'Attendance for this shift already exists':insertError.message

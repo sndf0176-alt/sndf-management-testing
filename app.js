@@ -1776,7 +1776,11 @@ $('#manualAttendanceForm')?.addEventListener('submit',async e=>{
   e.preventDefault();
   const form=e.currentTarget,button=form.querySelector('[type="submit"]');
   const status=$('#manualAttendanceMsg');
-  const data={staff_id:$('#manualAttendanceId').value.trim(),date:$('#manualAttendanceDate').value};
+  const data={
+    staff_id:$('#manualAttendanceId').value.trim(),
+    date:$('#manualAttendanceDate').value,
+    shift:$('#manualAttendanceShift').value
+  };
   if(!status)return;
   button.disabled=true;
   status.textContent='Attendance save ho rahi hai…';
@@ -1788,6 +1792,8 @@ $('#manualAttendanceForm')?.addEventListener('submit',async e=>{
     form.reset();
     const dailyDate=$('#dailyDate');
     if(dailyDate)dailyDate.value=data.date;
+    const dailyShift=$('#dailyShift');
+    if(dailyShift&&[...dailyShift.options].some(option=>option.value===data.shift))dailyShift.value=data.shift;
     const attendanceMonth=$('#attendanceMonth');
     if(attendanceMonth)attendanceMonth.value=data.date.slice(0,7);
     await refresh();
