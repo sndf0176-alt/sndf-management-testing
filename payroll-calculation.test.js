@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { calculateMonthlyPayroll } = require('./payroll-calculation');
+const { calculateMonthlyPayroll, calculateFullAttendanceBonus } = require('./payroll-calculation');
 
 const fullMonth = (calendarDays, extra = {}) => calculateMonthlyPayroll({
   monthlyGross: 22000,
@@ -17,8 +17,7 @@ assert.equal(month31.dailyRate, 814.81);
 assert.equal(month31.overtimeDays, 4);
 assert.equal(month31.overtimeAmount, 3259.26);
 assert.equal(month31.fullAttendanceBonusDays, 5);
-assert.equal(month31.fullAttendanceBonus, 4074.07);
-assert.equal(month31.grossWithOT, 29333.33);
+assert.equal(month31.grossWithOT, 25259.26);
 
 const month30 = fullMonth(30);
 assert.equal(month30.baseDays, 26);
@@ -26,8 +25,8 @@ assert.equal(month30.dailyRate, 846.15);
 assert.equal(month30.overtimeDays, 4);
 assert.equal(month30.overtimeAmount, 3384.62);
 assert.equal(month30.fullAttendanceBonusDays, 5);
-assert.equal(month30.fullAttendanceBonus, 4230.77);
-assert.equal(month30.grossWithOT, 29615.39);
+assert.equal(month30.grossWithOT, 25384.62);
+assert.equal(calculateFullAttendanceBonus(24700, 30, month30.fullAttendanceBonusDays), 4116.67);
 
 assert.equal(fullMonth(28).baseDays, 24);
 assert.equal(fullMonth(28).overtimeDays, 4);
@@ -57,5 +56,6 @@ const noExtraWork = calculateMonthlyPayroll({
 assert.equal(noExtraWork.overtimeDays, 0);
 assert.equal(noExtraWork.fullAttendanceBonusDays, 0);
 assert.equal(noExtraWork.grossWithOT, 22000);
+assert.equal(calculateFullAttendanceBonus(22000, 30, noExtraWork.fullAttendanceBonusDays), 0);
 
 console.log('Payroll calculation tests passed.');

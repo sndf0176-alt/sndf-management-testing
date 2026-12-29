@@ -13,8 +13,7 @@ function calculateMonthlyPayroll({ monthlyGross, calendarDays, dutyDays, fullWor
   const fullAttendanceBonusDays = hasNoLeaveOrAbsence && workedEveryCalendarDay ? 5 : 0;
   const basePay = Math.round(dailyRate * payableBaseDays * 100) / 100;
   const overtimeAmount = Math.round(dailyRate * overtimeDays * 100) / 100;
-  const fullAttendanceBonus = Math.round(dailyRate * fullAttendanceBonusDays * 100) / 100;
-  const grossWithOT = Math.round((basePay + overtimeAmount + fullAttendanceBonus) * 100) / 100;
+  const grossWithOT = Math.round((basePay + overtimeAmount) * 100) / 100;
   return {
     baseDays,
     dailyRate: Math.round(dailyRate * 100) / 100,
@@ -24,9 +23,15 @@ function calculateMonthlyPayroll({ monthlyGross, calendarDays, dutyDays, fullWor
     overtimeDays,
     overtimeAmount,
     fullAttendanceBonusDays,
-    fullAttendanceBonus,
     grossWithOT
   };
 }
 
-module.exports = { calculateMonthlyPayroll };
+function calculateFullAttendanceBonus(normalNetPayable, calendarDays, bonusDays = 5) {
+  const dailyNetPay = Number(calendarDays) > 0
+    ? Math.max(0, Number(normalNetPayable || 0)) / Number(calendarDays)
+    : 0;
+  return Math.round(dailyNetPay * Math.max(0, Number(bonusDays || 0)) * 100) / 100;
+}
+
+module.exports = { calculateMonthlyPayroll, calculateFullAttendanceBonus };

@@ -12,7 +12,7 @@ The browser's GPS API supplies coordinates, not a postal/street address. This up
 ## Confirmed payroll rule
 - For a calendar month, base duty days are the month length minus four: 31-day month = 27, 30-day month = 26, and February uses its actual 28/29 days minus four.
 - The monthly salary is prorated against those base days. Same-date attendance records contribute at most one payable day; duplicate shift entries do not add a second day.
-- Up to four additional days are paid as weekly-off overtime at the same daily rate. When every calendar day has a completed full-duty attendance record and there are no recorded absences or leaves, a separate five-day full-attendance bonus is also added at the same daily rate.
+- Up to four additional days are paid as weekly-off overtime at the same gross daily rate. When every calendar day has a completed full-duty attendance record and there are no recorded absences or leaves, a separate five-day full-attendance bonus is calculated from normal take-home pay after deductions: (normal net pay / calendar days) × 5. This bonus is added after the regular deductions.
 - Existing PF, ESIC, professional tax, fine and advance deductions continue to apply to the resulting gross amount.
 
 ## Deployment safety

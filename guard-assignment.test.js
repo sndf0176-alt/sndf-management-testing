@@ -136,8 +136,11 @@ async function main() {
     assert.equal(payroll.data[0].weekly_off_worked_days, 4, 'Four extra fully attended days are marked as OT');
     assert.equal(payroll.data[0].weekly_off_ot, 3520);
     assert.equal(payroll.data[0].full_attendance_bonus_days, 5);
-    assert.equal(payroll.data[0].full_attendance_bonus, 4400);
-    assert.equal(payroll.data[0].gross_with_ot, 29920);
+    const regularNet = payroll.data[0].gross_with_ot - payroll.data[0].full_attendance_bonus
+      - payroll.data[0].total_deductions;
+    assert.equal(payroll.data[0].full_attendance_bonus, Math.round(regularNet / 29 * 5 * 100) / 100);
+    assert.equal(payroll.data[0].gross_with_ot, 25520 + payroll.data[0].full_attendance_bonus);
+    assert.equal(payroll.data[0].net_payable, regularNet + payroll.data[0].full_attendance_bonus);
     const allLocations = (await request('/api/locations', admin)).data;
     const assignedLocationIds = allLocations
       .filter(location => ['LOC-A', 'LOC-B'].includes(location.code))
