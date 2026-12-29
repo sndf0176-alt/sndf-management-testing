@@ -41,7 +41,7 @@ function label(r){return {master_admin:'Master Admin',admin:'Admin',field_office
 
 const isAdminRole=['admin','master_admin'].includes(role);
 let dashboardFrameResizeObserver=null;
-if(!isAdminRole){
+if(!isAdminRole&&!$('#notifications')){
   document.querySelector('[data-view="notifications"]')?.remove();
   $('#notifications')?.remove();
 }
@@ -2194,9 +2194,38 @@ $('#shiftAssignmentForm')?.addEventListener('submit',async event=>{
 // =====================================================
 // SECTION: FUNCTION loadNotifications
 // =====================================================
+let notificationToastTimer;
+function showNewNotificationToast(rows){
+  if(!$('#guardNotificationRows'))return;
+  const unread=rows.filter(item=>Number(item.is_read)===0);
+  if(!unread.length)return;
+  const storageKey=`sndfLastPopupNotification:${user?.staff_id||'unknown'}`;
+  let lastPopupId=0;
+  try{lastPopupId=Number(localStorage.getItem(storageKey)||0);}
+  catch(error){console.warn('Last notification popup could not be read:',error.message);}
+  const fresh=unread.filter(item=>Number(item.id)>lastPopupId);
+  if(!fresh.length)return;
+  const newest=fresh[0];
+  try{localStorage.setItem(storageKey,String(Math.max(...fresh.map(item=>Number(item.id)||0))));}
+  catch(error){console.warn('Last notification popup could not be saved:',error.message);}
+  const toast=document.createElement('section');
+  toast.className='notification-toast';
+  toast.setAttribute('role','status');
+  toast.setAttribute('aria-live','polite');
+  toast.innerHTML=`<div class="notification-toast-heading"><b>🔔 New notification</b><button type="button" class="notification-toast-dismiss" aria-label="Dismiss notification">×</button></div><strong>${escape(newest.title)}</strong><p>${escape(newest.message)}</p>${fresh.length>1?`<small>${fresh.length} new notifications in total</small>`:''}<button type="button" class="notification-toast-view">View notifications</button>`;
+  clearTimeout(notificationToastTimer);
+  document.querySelector('.notification-toast')?.remove();
+  toast.querySelector('.notification-toast-dismiss')?.addEventListener('click',()=>toast.remove());
+  toast.querySelector('.notification-toast-view')?.addEventListener('click',()=>{
+    document.querySelector('[data-view="notifications"]')?.click();
+    toast.remove();
+  });
+  document.body.appendChild(toast);
+  notificationToastTimer=setTimeout(()=>toast.remove(),5000);
+}
 async function loadNotifications(){
   const box=$('#notificationRows')||$('#guardNotificationRows'); if(!box)return;
-  try{const rows=await api('/notifications'); box.innerHTML=rows.length?`<div class="notification-card-list">${rows.map(n=>`<details class="notification-card"><summary class="notification-card-summary"><b>${escape(n.title)}</b><span class="notification-card-preview">${escape(n.message)}</span><small>${escape(n.created_at||'')}</small></summary><div class="notification-card-full"><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></div></details>`).join('')}</div>`:'<p class="muted-note">No notifications.</p>';
+  try{const rows=await api('/notifications'); box.innerHTML=rows.length?`<div class="notification-list">${rows.map(n=>`<article class="notification-item"><div class="notification-item-heading"><b>${escape(n.title)}</b>${Number(n.is_read)===0?'<span class="notification-new-label">New</span>':''}</div><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></article>`).join('')}</div>`:'<p class="muted-note">No notifications.</p>';showNewNotificationToast(rows);
   }catch(e){box.innerHTML='<p class="muted-note">'+escape(e.message)+'</p>'}
 }
 if(isAdminRole||$('#guardNotificationRows'))loadNotifications();
