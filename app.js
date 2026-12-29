@@ -2196,7 +2196,7 @@ $('#shiftAssignmentForm')?.addEventListener('submit',async event=>{
 // =====================================================
 async function loadNotifications(){
   const box=$('#notificationRows')||$('#guardNotificationRows'); if(!box)return;
-  try{const rows=await api('/notifications'); box.innerHTML=rows.length?rows.map(n=>`<div class="panel" style="margin-bottom:10px;border-left:4px solid #1764b5"><b>${escape(n.title)}</b><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></div>`).join(''):'<p class="muted-note">No notifications.</p>';
+  try{const rows=await api('/notifications'); box.innerHTML=rows.length?`<div class="notification-card-list">${rows.map(n=>`<details class="notification-card"><summary class="notification-card-summary"><b>${escape(n.title)}</b><span class="notification-card-preview">${escape(n.message)}</span><small>${escape(n.created_at||'')}</small></summary><div class="notification-card-full"><p>${escape(n.message)}</p><small>${escape(n.created_at||'')}</small></div></details>`).join('')}</div>`:'<p class="muted-note">No notifications.</p>';
   }catch(e){box.innerHTML='<p class="muted-note">'+escape(e.message)+'</p>'}
 }
 if(isAdminRole||$('#guardNotificationRows'))loadNotifications();
