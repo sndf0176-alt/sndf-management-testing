@@ -3524,33 +3524,50 @@ body {
 }
 .point-update-alert-overlay {
   position:fixed;
-  inset:0;
+  top:16px;
+  right:16px;
+  width:min(420px,calc(100vw - 32px));
   z-index:9999;
-  display:grid;
-  place-items:center;
-  padding:24px;
-  min-height:100vh;
-  min-height:100dvh;
+  display:block;
+  padding:18px;
+  border-radius:12px;
   color:#fff;
   background:#b5121b;
   text-align:center;
+  box-shadow:0 12px 32px rgba(80,0,0,.35);
 }
 .point-update-alert-overlay.hidden {
   display:none;
 }
 .point-update-alert-overlay>div {
-  max-width:680px;
+  max-width:none;
 }
 .point-update-alert-overlay h2 {
-  font-size:clamp(32px,8vw,64px);
+  margin:0 0 8px;
+  font-size:22px;
+}
+.point-update-alert-overlay p {
+  margin:8px 0 14px;
 }
 .point-update-required-button {
-  min-width:220px;
-  min-height:64px;
+  min-width:180px;
+  min-height:44px;
+  margin:0 4px 4px;
   background:#fff;
   color:#9c1018;
-  font-size:22px;
+  font-size:15px;
   font-weight:900;
+}
+.point-alert-dismiss-button {
+  min-height:44px;
+  margin:0 4px 4px;
+  padding:0 14px;
+  border:1px solid rgba(255,255,255,.75);
+  border-radius:8px;
+  color:#fff;
+  background:transparent;
+  cursor:pointer;
+  font-weight:700;
 }
 .point-update-panel textarea {
   width:100%;

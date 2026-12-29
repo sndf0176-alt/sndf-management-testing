@@ -894,11 +894,12 @@
       </main>
       <!-- END SECTION: MAIN -->
     </div>
-    <div id="pointAlertOverlay" class="point-update-alert-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="pointAlertOverlayTitle">
+    <div id="pointAlertOverlay" class="point-update-alert-overlay hidden" role="alert" aria-live="polite" aria-labelledby="pointAlertOverlayTitle">
       <div>
         <h2 id="pointAlertOverlayTitle">POINT UPDATE REQUIRED</h2>
         <p id="pointAlertOverlayMessage">Your hourly Point Update is overdue.</p>
         <button type="button" class="action point-update-required-button" data-open-point-update>UPDATE POINT NOW</button>
+        <button type="button" class="point-alert-dismiss-button" data-dismiss-point-alert aria-label="Dismiss Point Update notification">Dismiss</button>
       </div>
     </div>
     <script src="camera-manager.js">

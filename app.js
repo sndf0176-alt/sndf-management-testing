@@ -2624,7 +2624,8 @@ async function loadPointStatus(){
     if($('#pointAlertMessage'))$('#pointAlertMessage').textContent=alertText;
     if($('#pointAlertOverlayMessage'))$('#pointAlertOverlayMessage').textContent=alertText;
     banner?.classList.toggle('hidden',!due);
-    overlay?.classList.toggle('hidden',!due||(onPointSection&&pointAlarmPromptDismissed));
+    const alertKey=`${st.attendance_id||''}:${st.due_at||''}`;
+    overlay?.classList.toggle('hidden',!due||dismissedPointAlertKey===alertKey||(onPointSection&&pointAlarmPromptDismissed));
     if(due)showPointAlarmPopup(st);
     else stopPointAlarm();
   }catch(error){
@@ -2641,6 +2642,8 @@ let pointAlarmEnabled=false;
 let pointAlarmAudio=null;
 let pointAlarmPromptDismissed=false;
 let pointAudioPlaybackBlocked=false;
+let dismissedPointAlertKey='';
+let pointAlertDismissTimer=null;
 
 
 // =====================================================
@@ -2862,7 +2865,13 @@ function showPointAlarmPopup(status){
     if(message)message.textContent=`${status?.location_name||status?.location_code||'Location'} • ${status?.shift||'Shift'}: photo update is due. Submit a live photo and GPS; the alarm continues until submission.`;
   }
   const onPointSection=!$('#point-update')?.classList.contains('hidden');
-  $('#pointAlertOverlay')?.classList.toggle('hidden',onPointSection&&pointAlarmPromptDismissed);
+  const overlay=$('#pointAlertOverlay');
+  if(overlay&&dismissedPointAlertKey!==alertKey&&!(onPointSection&&pointAlarmPromptDismissed)){
+    overlay.dataset.alertKey=alertKey;
+    overlay.classList.remove('hidden');
+    clearTimeout(pointAlertDismissTimer);
+    pointAlertDismissTimer=setTimeout(dismissPointAlertNotification,15000);
+  }
   if(pointAlarmContext===alertKey)return;
   pointAlarmContext=alertKey;
   playPointAlarmBeep();
@@ -2871,6 +2880,16 @@ function showPointAlarmPopup(status){
 }
 
 // END SECTION: FUNCTION showPointAlarmPopup
+
+function dismissPointAlertNotification(){
+  const overlay=$('#pointAlertOverlay');
+  if(overlay){
+    overlay.classList.add('hidden');
+    dismissedPointAlertKey=overlay.dataset.alertKey||dismissedPointAlertKey;
+  }
+  clearTimeout(pointAlertDismissTimer);
+  pointAlertDismissTimer=null;
+}
 
 async function openPointUpdateFromAlarm(){
   pointAlarmPromptDismissed=true;
@@ -2911,6 +2930,9 @@ function stopPointAlarm(){
   $('#pointAlertOverlay')?.classList.add('hidden');
   pointAlarmContext=null;
   pointAlarmPromptDismissed=false;
+  dismissedPointAlertKey='';
+  clearTimeout(pointAlertDismissTimer);
+  pointAlertDismissTimer=null;
 }
 
 // END SECTION: FUNCTION stopPointAlarm
@@ -3781,6 +3803,8 @@ if(['guard','supervisor'].includes(role)){
   $('#submitPointUpdateButton')?.addEventListener('click',submitPointUpdate);
   document.querySelectorAll('[data-open-point-update]').forEach(button=>
     button.addEventListener('click',openPointUpdateFromAlarm));
+  document.querySelectorAll('[data-dismiss-point-alert]').forEach(button=>
+    button.addEventListener('click',dismissPointAlertNotification));
   loadPointStatus();
   setInterval(loadPointStatus,15000);
   loadPointUpdateHistory();
