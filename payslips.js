@@ -71,10 +71,12 @@
     set('#slipCalendarDays', new Date(year, month, 0).getDate());
     set('#slipMarkedDays', Number(row.attendance_marked_days || 0));
     set('#slipDutyDays', Number(row.duty_days || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 }));
+    set('#slipBaseDays', Number(row.base_days || 0));
     set('#slipHalfDays', Number(row.half_day_count || 0));
     set('#slipAbsentDays', Number(row.absent_days || 0));
     set('#slipLeaveDays', Number(row.leave_days || 0));
     set('#slipSalary', money(row.salary));
+    set('#slipFullAttendanceBonus', money(row.full_attendance_bonus));
     set('#slipBasic', money(row.basic_salary));
     set('#slipDA', money(row.da_vda));
     set('#slipHRA', money(row.hra));

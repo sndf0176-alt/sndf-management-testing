@@ -791,11 +791,30 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         if (pendingTransfer) {
           throw Object.assign(new Error('This Guard already has a pending permanent transfer'), { status: 409 });
         }
-        const openDuty = await dbGet(transactionDb, `SELECT id FROM duty_schedules
+        const openAttendance = await dbGet(transactionDb, `SELECT id,date,shift FROM attendance
+          WHERE staff_id=? AND COALESCE(check_in,'')!='' AND COALESCE(check_out,'')='' LIMIT 1`, [guardId]);
+        if (openAttendance) {
+          throw Object.assign(new Error(`Guard ${guardId} must Check Out of ${openAttendance.shift || 'the current shift'} before transfer`), { status: 409 });
+        }
+        const openDuties = await dbAll(transactionDb, `SELECT id,schedule_date,shift_name,duty_status FROM duty_schedules
           WHERE guard_id=? AND (duty_status='Open' OR (actual_duty_start IS NOT NULL AND actual_duty_end IS NULL))
-          LIMIT 1`, [guardId]);
-        if (openDuty) {
-          throw Object.assign(new Error('Close the Guard’s currently started duty before transferring the point'), { status: 409 });
+          ORDER BY schedule_date,id`, [guardId]);
+        const now = new Date().toISOString();
+        for (const duty of openDuties) {
+          const checkedOut = await dbGet(transactionDb, `SELECT id FROM attendance
+            WHERE staff_id=? AND date=? AND lower(trim(COALESCE(shift,'')))=lower(trim(?))
+              AND COALESCE(check_in,'')!='' AND COALESCE(check_out,'')!=''
+            ORDER BY id DESC LIMIT 1`, [guardId, duty.schedule_date, duty.shift_name]);
+          if (!checkedOut) {
+            throw Object.assign(new Error(`Close the Guard’s ${duty.shift_name} duty in Duty Scheduler after Check Out before transferring the point`), { status: 409 });
+          }
+          await dbRun(transactionDb, `UPDATE duty_schedules SET duty_status='Closed',closed_by=?,
+            close_timestamp=?,actual_duty_end=COALESCE(actual_duty_end,?),updated_at=? WHERE id=?`,
+          [req.user.staff_id, now, now, now, duty.id]);
+          await dbRun(transactionDb, `INSERT INTO duty_status_history
+            (schedule_id,previous_status,new_status,changed_by,changed_at,note)
+            VALUES(?,?,'Closed',?,?,?)`,
+          [duty.id, duty.duty_status, req.user.staff_id, now, 'Closed after Guard check-out for point transfer']);
         }
 
         const sourceSupervisor = await dbGet(transactionDb, `SELECT staff_id FROM staff
@@ -817,7 +836,6 @@ function installDutyRoutes(app, { db, dbPath, auth, roles, audit, makeZip, excel
         }
         const activeAssignments = await dbAll(transactionDb, `SELECT id FROM regular_duty_assignments
           WHERE guard_id=? AND active=1`, [guardId]);
-        const now = new Date().toISOString();
         for (const assignment of activeAssignments) {
           await dbRun(transactionDb, `UPDATE regular_duty_assignments
             SET active=0,stopped_by=?,stopped_at=? WHERE id=? AND active=1`,

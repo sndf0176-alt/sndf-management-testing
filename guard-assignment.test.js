@@ -67,6 +67,9 @@ async function main() {
     const guardPage = await fetch(`http://127.0.0.1:${port}/guard.html`);
     const guardHtml = await guardPage.text();
     assert.match(guardHtml, /id="guardNotificationRows"/, 'Guard has an in-app notification list');
+    assert.match(guardHtml, /<button data-view="notifications">/, 'Guard can open a dedicated notifications section');
+    assert.match(guardHtml, /<section id="notifications" class="view hidden">[\s\S]*id="guardNotificationRows"[\s\S]*?<\/section>/,
+      'Guard notifications are separate from the Home section');
 
     const db = new sqlite3.Database(path.join(base, 'sndf.db'));
     const password = await bcrypt.hash('test-password-123', 10);
@@ -85,6 +88,16 @@ async function main() {
     }
     await dbRun(db, `INSERT INTO attendance(staff_id,name,date,location,duty_location_code,shift,attendance_status)
       VALUES('G-TEST','G-TEST',?,'legacy location',NULL,'Day Shift','Present')`, [yesterday]);
+    await dbRun(db, "UPDATE staff SET salary=22000 WHERE staff_id='G-TEST'");
+    for (let day = 1; day <= 29; day++) {
+      const date = `2024-02-${String(day).padStart(2, '0')}`;
+      await dbRun(db, `INSERT INTO attendance(staff_id,name,date,location,duty_location_code,shift,duty_hours,
+        check_out,hours_worked,attendance_status)
+        VALUES('G-TEST','G-TEST',?,'LOC-A','LOC-A','Day Shift',12,'20:00',12,'Present - Shift Completed')`, [date]);
+    }
+    await dbRun(db, `INSERT INTO attendance(staff_id,name,date,location,duty_location_code,shift,duty_hours,
+      check_out,hours_worked,attendance_status)
+      VALUES('G-TEST','G-TEST','2024-02-01','LOC-A','LOC-A','Day Shift',12,'20:00',12,'Present - Manual Admin Entry')`);
     db.close();
 
     async function request(route, token, method = 'GET', body) {
@@ -115,6 +128,16 @@ async function main() {
     const supervisorC = await login('SUP-C', 'supervisor');
     const guard = await login('G-TEST', 'guard');
     const relieverGuard = await login('G-RELIEVER', 'guard');
+    const payroll = await request('/api/account/payslip?month=2&year=2024', guard);
+    assert.equal(payroll.status, 200, 'Guard can view own monthly payslip');
+    assert.equal(payroll.data[0].daily_rate, 880, 'February base rate uses 29 days minus four');
+    assert.equal(payroll.data[0].duty_days, 29, 'Same-date duplicate shift records count once for payroll');
+    assert.equal(payroll.data[0].base_days, 25);
+    assert.equal(payroll.data[0].weekly_off_worked_days, 4, 'Four extra fully attended days are marked as OT');
+    assert.equal(payroll.data[0].weekly_off_ot, 3520);
+    assert.equal(payroll.data[0].full_attendance_bonus_days, 5);
+    assert.equal(payroll.data[0].full_attendance_bonus, 4400);
+    assert.equal(payroll.data[0].gross_with_ot, 29920);
     const allLocations = (await request('/api/locations', admin)).data;
     const assignedLocationIds = allLocations
       .filter(location => ['LOC-A', 'LOC-B'].includes(location.code))
@@ -178,10 +201,29 @@ async function main() {
       person.staff_id === 'G-TEST' && person.assignment_tag === 'RELIEVER' && person.duty_location_code === 'LOC-B'));
     assert.equal((await request('/api/guard-assignments', admin, 'POST', temporary)).status, 409);
 
-    assert.equal((await request('/api/attendance/manual', admin, 'POST', { staff_id: 'G-TEST', date: today })).status, 201);
+    const manualDayShift = await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-TEST', date: today, shift: 'Day Shift'
+    });
+    assert.equal(manualDayShift.status, 201);
+    const manualNightShift = await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-TEST', date: today, shift: 'Night Shift'
+    });
+    assert.equal(manualNightShift.status, 201, 'another shift on the same date creates a separate Present record');
+    const repeatedNightShift = await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-TEST', date: today, shift: 'Night Shift'
+    });
+    assert.equal(repeatedNightShift.status, 200, repeatedNightShift.data.error||'the same date and shift update the existing record');
+    assert.equal(repeatedNightShift.data.id, manualNightShift.data.id);
+    assert.equal((await request('/api/attendance/manual', admin, 'POST', {
+      staff_id: 'G-TEST', date: today, shift: 'Morning Shift'
+    })).status, 400, 'an 8-hour shift cannot be manually marked at a 12-hour point');
+    const sameDateManualRecords = (await request('/api/attendance', admin)).data.filter(row =>
+      row.staff_id === 'G-TEST' && row.date === today);
+    assert.deepEqual(sameDateManualRecords.map(row => row.shift).sort(), ['Day Shift', 'Night Shift']);
     const existingManualAttendance = await request('/api/attendance/manual', admin, 'POST', {
       staff_id: 'G-TEST',
-      date: yesterday
+      date: yesterday,
+      shift: 'Day Shift'
     });
     assert.equal(existingManualAttendance.status, 200, 'manual attendance updates an existing date instead of failing');
     const attendanceAfterManualUpdate = await request('/api/attendance', admin);
@@ -256,6 +298,28 @@ async function main() {
       start_date: today
     });
     assert.equal(ongoingDuty.status, 201, 'Guard has an ongoing duty before transfer');
+    const transferDb = new sqlite3.Database(path.join(base, 'sndf.db'));
+    await dbRun(transferDb, `INSERT INTO attendance(staff_id,name,date,location,duty_location_code,shift,check_in,attendance_status)
+      VALUES('G-TEST','G-TEST',?,'LOC-C','LOC-C','Day Shift','09:00','Present - Shift Started')`, [today]);
+    await dbRun(transferDb, `UPDATE duty_schedules SET duty_status='Open',actual_duty_start=?
+      WHERE guard_id='G-TEST' AND location_code='LOC-C' AND schedule_date=?`,
+    [`${today}T09:00:00.000Z`, today]);
+    transferDb.close();
+    const beforeCheckout = await request('/api/duty/guard-transfers', admin, 'POST', {
+      guard_id: 'G-TEST',
+      to_supervisor_id: 'SUP-B',
+      to_location_code: 'LOC-B',
+      duty_shift: 'Night Shift',
+      transfer_date: today,
+      effective_date: today,
+      reason: 'Client point changed'
+    });
+    assert.equal(beforeCheckout.status, 409, 'transfer waits for attendance check-out');
+    const checkoutDb = new sqlite3.Database(path.join(base, 'sndf.db'));
+    await dbRun(checkoutDb, `UPDATE attendance SET check_out='21:00',hours_worked=12,
+      attendance_status='Present - Shift Completed' WHERE staff_id='G-TEST' AND date=? AND shift='Day Shift'`,
+    [today]);
+    checkoutDb.close();
     const pointTransfer = await request('/api/duty/guard-transfers', admin, 'POST', {
       guard_id: 'G-TEST',
       to_supervisor_id: 'SUP-B',
@@ -266,7 +330,7 @@ async function main() {
       reason: 'Client point changed'
     });
     assert.equal(pointTransfer.status, 201, pointTransfer.data.error);
-    assert.equal(pointTransfer.data.cancelled_schedules, 1, 'old scheduled duty was cancelled');
+    assert.equal(pointTransfer.data.cancelled_schedules, 0, 'the checked-out open duty is closed rather than cancelled');
     const transferredGuard = (await request('/api/staff', admin)).data.find(person => person.staff_id === 'G-TEST');
     assert.equal(transferredGuard.location_code, 'LOC-B');
     assert.equal(transferredGuard.parent_id, 'SUP-B');
@@ -276,6 +340,10 @@ async function main() {
       assignment.location_code === 'LOC-C' && assignment.active === 0));
     assert.ok(dutyAssignments.data.some(assignment =>
       assignment.location_code === 'LOC-B' && assignment.active === 1));
+    const closedOldDuty = await request('/api/duty/schedules?location=LOC-C&from=' + today + '&to=' + today, admin);
+    assert.ok(closedOldDuty.data.some(schedule =>
+      schedule.guard_id === 'G-TEST' && schedule.duty_status === 'Closed'),
+    'the checked-out source duty is closed as part of transfer');
     const transferHistory = (await request('/api/guard-assignments', admin)).data.find(item =>
       item.guard_id === 'G-TEST' && item.reason === 'Client point changed');
     assert.ok(transferHistory, 'transfer reason is stored in Guard transfer history');
