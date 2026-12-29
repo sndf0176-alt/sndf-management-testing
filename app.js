@@ -674,8 +674,7 @@ function renderAttendance(rows){
    const staffRows=[...map.values()].map(x=>{
      for(let d=1;d<=days;d++){
        const records=(x.days[d]||[]).filter(a=>a.check_out||a.check_out_at);
-       let credit=0;
-       const shifts=[];
+       const shiftsByName=new Map();
        records.forEach(a=>{
          const status=String(a.attendance_status||'').toLowerCase();
          const hours=Number(a.hours_worked||0);
@@ -684,10 +683,14 @@ function renderAttendance(rows){
          if(status.startsWith('half day')||(hours>=6&&hours<12)) shiftCredit=0.5;
          else if(hours>=12||status.startsWith('present')) shiftCredit=1;
          if(shiftCredit>0){
-           credit+=shiftCredit;
-           shifts.push(a.shift||'Shift');
+           const shiftName=String(a.shift||'Shift').trim().replace(/\s+/g,' ')||'Shift';
+           const shiftKey=shiftName.toLowerCase();
+           const existing=shiftsByName.get(shiftKey);
+           if(!existing||shiftCredit>existing.credit)shiftsByName.set(shiftKey,{name:shiftName,credit:shiftCredit});
          }
        });
+       const shifts=[...shiftsByName.values()];
+       const credit=shifts.reduce((sum,shift)=>sum+shift.credit,0);
        const code=credit>=1?'P':credit>0?'H':'A';
        x.days[d]={code,shifts};
        x.total+=credit>1?1:credit;
@@ -695,7 +698,7 @@ function renderAttendance(rows){
      return x;
    });
    head.innerHTML='<tr><th>Name</th><th>ID</th><th>Location</th>'+Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')+'<th>Total Working Days</th></tr>';
-   body.innerHTML=staffRows.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const day=x.days[i+1]||{code:'A',shifts:[]};const code=day.code;const cls=code==='P'?'present-cell':code==='H'?'half-day-cell':'absent-cell';const mark=day.shifts.length>1?`${code} × ${day.shifts.length}`:code;const title=day.shifts.length>1?` title="${escape(day.shifts.join(' + '))}"`:'';return `<td class="${cls}" style="text-align:center"${title}>${mark}</td>`}).join('')+`<td><b>${x.total.toFixed(1).replace(/\.0$/,'')}</b></td></tr>`).join('')||`<tr><td colspan="${days+4}">No attendance found for selected month/role.</td></tr>`;
+   body.innerHTML=staffRows.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+escape(x.staff_id)+'</td><td>'+escape(x.location)+'</td>'+Array.from({length:days},(_,i)=>{const day=x.days[i+1]||{code:'A',shifts:[]};const code=day.code;const cls=code==='P'?'present-cell':code==='H'?'half-day-cell':'absent-cell';const mark=day.shifts.length>1?`${code} × ${day.shifts.length}`:code;const title=day.shifts.length>1?` title="${escape(day.shifts.map(shift=>shift.name).join(' + '))}"`:'';return `<td class="${cls}" style="text-align:center"${title}>${mark}</td>`}).join('')+`<td><b>${x.total.toFixed(1).replace(/\.0$/,'')}</b></td></tr>`).join('')||`<tr><td colspan="${days+4}">No attendance found for selected month/role.</td></tr>`;
  }
 
  // Detailed saved attendance records, including submitted live photo.

@@ -1,6 +1,5 @@
 function dailySummary(records) {
-  let credit = 0;
-  const shifts = [];
+  const shifts = new Map();
   for (const row of records) {
     if (!(row.check_out || row.check_out_at)) continue;
     const status = String(row.attendance_status || '').toLowerCase();
@@ -10,13 +9,16 @@ function dailySummary(records) {
     if (status.startsWith('half day') || (hours >= 6 && hours < 12)) shiftCredit = 0.5;
     else if (hours >= 12 || status.startsWith('present')) shiftCredit = 1;
     if (shiftCredit > 0) {
-      credit += shiftCredit;
-      shifts.push(String(row.shift || 'Shift'));
+      const shiftName = String(row.shift || 'Shift').trim().replace(/\s+/g, ' ') || 'Shift';
+      const shiftKey = shiftName.toLowerCase();
+      const existing = shifts.get(shiftKey);
+      if (existing === undefined || shiftCredit > existing) shifts.set(shiftKey, shiftCredit);
     }
   }
+  const credit = [...shifts.values()].reduce((sum, shiftCredit) => sum + shiftCredit, 0);
   const payableDays = Math.min(1, credit);
   const code = payableDays >= 1 ? 'P' : payableDays > 0 ? 'H' : 'A';
-  return { payableDays, code: shifts.length > 1 ? `${code} × ${shifts.length}` : code };
+  return { payableDays, code: shifts.size > 1 ? `${code} × ${shifts.size}` : code };
 }
 
 function groupAttendanceByStaff(rows) {
