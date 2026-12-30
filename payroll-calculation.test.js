@@ -1,61 +1,93 @@
 const assert = require('node:assert/strict');
-const { calculateMonthlyPayroll, calculateFullAttendanceBonus } = require('./payroll-calculation');
+const { calculateMonthlyPayroll } = require('./payroll-calculation');
 
-const fullMonth = (calendarDays, extra = {}) => calculateMonthlyPayroll({
+const fullMonth = calendarDays => calculateMonthlyPayroll({
   monthlyGross: 22000,
   calendarDays,
   dutyDays: calendarDays,
-  fullWorkedDays: calendarDays,
+  coveredDays: calendarDays,
   absentDays: 0,
-  leaveDays: 0,
-  ...extra
+  leaveDays: 0
 });
 
-const month31 = fullMonth(31);
-assert.equal(month31.baseDays, 27);
-assert.equal(month31.dailyRate, 814.81);
-assert.equal(month31.overtimeDays, 4);
-assert.equal(month31.overtimeAmount, 3259.26);
-assert.equal(month31.fullAttendanceBonusDays, 5);
-assert.equal(month31.grossWithOT, 25259.26);
+for (const [days, expectedTotal] of [
+  [31, 22000 / 31 * 39],
+  [30, 22000 / 30 * 38],
+  [29, 22000 / 29 * 37],
+  [28, 22000 / 28 * 36]
+]) {
+  const payroll = fullMonth(days);
+  assert.equal(payroll.dailyRate, Math.round(22000 / days * 100) / 100);
+  assert.equal(payroll.zeroLeaveBonusEligible, true);
+  assert.equal(payroll.salaryDays, days);
+  assert.equal(payroll.zeroLeaveBonusDays, 8);
+  assert.equal(payroll.payableDays, days + 8);
+  assert.equal(payroll.grossWithOT, Math.round(expectedTotal * 100) / 100);
+}
 
-const month30 = fullMonth(30);
-assert.equal(month30.baseDays, 26);
-assert.equal(month30.dailyRate, 846.15);
-assert.equal(month30.overtimeDays, 4);
-assert.equal(month30.overtimeAmount, 3384.62);
-assert.equal(month30.fullAttendanceBonusDays, 5);
-assert.equal(month30.grossWithOT, 25384.62);
-assert.equal(calculateFullAttendanceBonus(24700, 30, month30.fullAttendanceBonusDays), 4116.67);
+const hasAbsentDay = calculateMonthlyPayroll({
+  monthlyGross: 22000,
+  calendarDays: 30,
+  dutyDays: 25,
+  coveredDays: 30,
+  absentDays: 1,
+  leaveDays: 0
+});
+assert.equal(hasAbsentDay.zeroLeaveBonusDays, 0);
+assert.equal(hasAbsentDay.payableDays, 25);
+assert.equal(hasAbsentDay.grossWithOT, 18333.33);
+assert.equal(hasAbsentDay.zeroLeaveBonusEligible, false);
 
-assert.equal(fullMonth(28).baseDays, 24);
-assert.equal(fullMonth(28).overtimeDays, 4);
-assert.equal(fullMonth(29).baseDays, 25);
-assert.equal(fullMonth(29).overtimeDays, 4);
+for (const [calendarDays, dutyDays, expectedGross] of [
+  [31, 30, 21290.32],
+  [30, 29, 21266.67]
+]) {
+  const oneAbsentDay = calculateMonthlyPayroll({
+    monthlyGross: 22000,
+    calendarDays,
+    dutyDays,
+    coveredDays: calendarDays,
+    absentDays: 1,
+    leaveDays: 0
+  });
+  assert.equal(oneAbsentDay.zeroLeaveBonusDays, 0);
+  assert.equal(oneAbsentDay.payableDays, dutyDays);
+  assert.equal(oneAbsentDay.grossWithOT, expectedGross);
+}
 
 const hasLeave = calculateMonthlyPayroll({
   monthlyGross: 22000,
   calendarDays: 30,
-  dutyDays: 30,
-  fullWorkedDays: 30,
+  dutyDays: 29,
+  coveredDays: 30,
   absentDays: 0,
   leaveDays: 1
 });
-assert.equal(hasLeave.overtimeDays, 0);
-assert.equal(hasLeave.fullAttendanceBonusDays, 0);
-assert.equal(hasLeave.grossWithOT, 22000);
+assert.equal(hasLeave.zeroLeaveBonusDays, 0);
+assert.equal(hasLeave.payableDays, 29);
+assert.equal(hasLeave.grossWithOT, 21266.67);
 
-const noExtraWork = calculateMonthlyPayroll({
+const noAttendance = calculateMonthlyPayroll({
   monthlyGross: 22000,
   calendarDays: 30,
-  dutyDays: 26,
-  fullWorkedDays: 26,
+  dutyDays: 0,
+  coveredDays: 0,
   absentDays: 0,
   leaveDays: 0
 });
-assert.equal(noExtraWork.overtimeDays, 0);
-assert.equal(noExtraWork.fullAttendanceBonusDays, 0);
-assert.equal(noExtraWork.grossWithOT, 22000);
-assert.equal(calculateFullAttendanceBonus(22000, 30, noExtraWork.fullAttendanceBonusDays), 0);
+assert.equal(noAttendance.zeroLeaveBonusDays, 0);
+assert.equal(noAttendance.zeroLeaveBonusEligible, false);
+assert.equal(noAttendance.grossWithOT, 0);
+
+const missingAttendanceDates = calculateMonthlyPayroll({
+  monthlyGross: 22000,
+  calendarDays: 30,
+  dutyDays: 26,
+  coveredDays: 26,
+  absentDays: 0,
+  leaveDays: 0
+});
+assert.equal(missingAttendanceDates.zeroLeaveBonusDays, 0);
+assert.equal(missingAttendanceDates.grossWithOT, 19066.67);
 
 console.log('Payroll calculation tests passed.');

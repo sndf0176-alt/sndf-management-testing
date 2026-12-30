@@ -1039,7 +1039,7 @@ async function loadPayroll(){
   if(window.selectedPayrollStaffId&&!window._payrollRows.some(x=>x.staff_id===window.selectedPayrollStaffId))window.selectedPayrollStaffId='';
   renderAccountPayroll();
   await loadPaymentRecords(window.selectedPayrollStaffId||'');
- }catch(e){console.error(e);const b=$('#accountPaymentRows');if(b)b.innerHTML=`<tr><td colspan="13">${escape(e.message||'Unable to load salary status')}</td></tr>`;}
+ }catch(e){console.error(e);const b=$('#accountPaymentRows');if(b)b.innerHTML=`<tr><td colspan="15">${escape(e.message||'Unable to load salary status')}</td></tr>`;}
 }
 function payrollBalanceRows(){
  return (window._payrollRows||[]).map(s=>{
@@ -1078,9 +1078,9 @@ function renderAccountPayroll(){
  const rows=filteredPayrollRows(), b=$('#accountPaymentRows');if(!b)return;
  const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2}),period=$('#accountPeriod')?.value||currentPayrollPeriod();
  const mode=$('#salaryStatusMode')?.value||'all',selected=payrollBalanceRows().find(x=>x.staff_id===window.selectedPayrollStaffId);
- b.innerHTML=rows.map(s=>`<tr><td>${escape(s.name||'')}</td><td><b>${escape(s.staff_id||'')}</b></td><td>${escape(s.post||label(s.role))}</td><td>${escape(s.location_code||'—')}${s.location_name?`<small class="payroll-employee-id">${escape(s.location_name)}</small>`:''}</td><td>${escape(period)}</td><td>${money(s._salary)}</td><td>${money(s._fine)}</td><td>${money(s._advance)}</td><td>${money(s._netPayable)}</td><td>${money(s._paid)}</td><td>${money(s._remaining)}</td><td><span class="account-status status-${s._status.toLowerCase()}">${s._status}</span></td><td><button class="action" type="button" data-select-payroll-staff="${escape(s.staff_id)}">${mode==='single'?'Select':'History'}</button> <button class="action success" type="button" data-payroll-staff="${escape(s.staff_id)}" data-payroll-amount="${s._remaining}" ${s._remaining<=0?'disabled':''}>Pay full</button></td></tr>`).join('')||'<tr><td colspan="13">No matching active staff for this month.</td></tr>';
+ b.innerHTML=rows.map(s=>`<tr><td>${escape(s.name||'')}</td><td><b>${escape(s.staff_id||'')}</b></td><td>${escape(s.post||label(s.role))}</td><td>${escape(s.location_code||'—')}${s.location_name?`<small class="payroll-employee-id">${escape(s.location_name)}</small>`:''}</td><td>${escape(period)}</td><td>${money(s._salary)}</td><td>${s.zero_leave_bonus_eligible?'Yes':'No'}</td><td>${money(s.zero_leave_bonus)}</td><td>${money(s._fine)}</td><td>${money(s._advance)}</td><td>${money(s._netPayable)}</td><td>${money(s._paid)}</td><td>${money(s._remaining)}</td><td><span class="account-status status-${s._status.toLowerCase()}">${s._status}</span></td><td><button class="action" type="button" data-select-payroll-staff="${escape(s.staff_id)}">${mode==='single'?'Select':'History'}</button> <button class="action success" type="button" data-payroll-staff="${escape(s.staff_id)}" data-payroll-amount="${s._remaining}" ${s._remaining<=0?'disabled':''}>Pay full</button></td></tr>`).join('')||'<tr><td colspan="15">No matching active staff for this month.</td></tr>';
  const sum=k=>rows.reduce((t,s)=>t+Number(s[k]||0),0);
- const totals=$('#accountPaymentTotals');if(totals)totals.innerHTML=`<th colspan="5">TOTAL — ${rows.length} EMPLOYEES</th><th>${money(sum('_salary'))}</th><th>${money(sum('_fine'))}</th><th>${money(sum('_advance'))}</th><th>${money(sum('_netPayable'))}</th><th>${money(sum('_paid'))}</th><th>${money(sum('_remaining'))}</th><th colspan="2"></th>`;
+ const totals=$('#accountPaymentTotals');if(totals)totals.innerHTML=`<th colspan="5">TOTAL — ${rows.length} EMPLOYEES</th><th>${money(sum('_salary'))}</th><th></th><th>${money(rows.reduce((total,row)=>total+Number(row.zero_leave_bonus||0),0))}</th><th>${money(sum('_fine'))}</th><th>${money(sum('_advance'))}</th><th>${money(sum('_netPayable'))}</th><th>${money(sum('_paid'))}</th><th>${money(sum('_remaining'))}</th><th colspan="2"></th>`;
  const set=(id,v)=>{const el=$(id);if(el)el.textContent=v;};
  const allRows=payrollBalanceRows(),locationRows=locationFilteredPayrollRows(),total=k=>allRows.reduce((n,s)=>n+Number(s[k]||0),0),locationTotal=k=>locationRows.reduce((n,s)=>n+Number(s[k]||0),0);
  set('#accTotalEmployees',allRows.length);set('#accTotalSalary',money(total('_salary')));set('#accTotalPayable',money(total('_netPayable')));set('#accTotalPaid',money(total('_paid')));set('#accTotalRemaining',money(total('_remaining')));
@@ -1164,17 +1164,17 @@ function renderSalarySlipSearch(){
  const rows=(window._payrollRows||[]).filter(s=>!q||[s.name,s.staff_id].some(v=>String(v||'').toLowerCase().includes(q)));
  b.innerHTML=rows.map(s=>`<tr><td><b>${escape(s.name)}</b><small class="payroll-employee-id">${escape(s.staff_id)}</small></td><td>${escape(s.location_code||'—')}</td><td>₹${Number(s.salary||0).toLocaleString('en-IN')}</td><td><button type="button" class="action primary-action" onclick="printSalarySlip('${String(s.staff_id).replace(/'/g,"\\'")}')">PRINT</button> <button type="button" class="action success" onclick="saveSalarySlipPdf('${String(s.staff_id).replace(/'/g,"\\'")}')">SAVE PDF</button></td></tr>`).join('')||'<tr><td colspan="4">No matching employees.</td></tr>';
 }
-function openPayrollPayslip(staffId,openPrintDialog=false){
+function openPayrollPayslip(staffId,mode='view'){
   const s=(window._payrollRows||[]).find(x=>x.staff_id===staffId);
   if(!s)return alert('Employee record not found.');
   const period=$('#accountPeriod')?.value||currentPayrollPeriod();
   const query=new URLSearchParams({period,staff_id:staffId});
-  if(openPrintDialog)query.set('print','1');
+  if(mode==='print'||mode==='pdf')query.set(mode,'1');
   location.href=`payslips.html?${query.toString()}`;
 }
 
-function saveSalarySlipPdf(staffId){openPayrollPayslip(staffId,true);}
-function printSalarySlip(staffId){openPayrollPayslip(staffId);}
+function saveSalarySlipPdf(staffId){openPayrollPayslip(staffId,'pdf');}
+function printSalarySlip(staffId){openPayrollPayslip(staffId,'print');}
 // END SECTION: FUNCTION loadPayroll
 
 

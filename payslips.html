@@ -14,7 +14,8 @@
       </a>
       <div class="payslip-toolbar-actions">
         <a id="payslipBackLink" class="action" href="index.html">Back to dashboard</a>
-        <button id="printPayslipButton" class="action primary-action" type="button" hidden>Print / Save PDF</button>
+        <button id="printPayslipButton" class="action primary-action" type="button" hidden>Print Salary Slip</button>
+        <button id="downloadPayslipPdfButton" class="action success" type="button" hidden>Download PDF</button>
       </div>
     </header>
 
@@ -105,10 +106,13 @@
           <div class="payslip-attendance-grid">
             <div><span>Month days</span><strong id="slipCalendarDays">0</strong></div>
             <div><span>Attendance records</span><strong id="slipMarkedDays">0</strong></div>
-            <div><span>Payable days</span><strong id="slipDutyDays">0</strong></div>
-            <div><span>Base days</span><strong id="slipBaseDays">0</strong></div>
-            <div><span>Half days</span><strong id="slipHalfDays">0</strong></div>
+            <div><span>Present days</span><strong id="slipPresentDays">0</strong></div>
             <div><span>Absent days</span><strong id="slipAbsentDays">0</strong></div>
+            <div><span>Payable duty days</span><strong id="slipDutyDays">0</strong></div>
+            <div><span>Salary days before bonus</span><strong id="slipBaseDays">0</strong></div>
+            <div><span>Zero Leave Bonus Eligibility</span><strong id="slipBonusEligibility">No</strong></div>
+            <div><span>Zero Leave Bonus Days</span><strong id="slipZeroLeaveBonusDays">0</strong></div>
+            <div><span>Half days</span><strong id="slipHalfDays">0</strong></div>
             <div><span>Leave days</span><strong id="slipLeaveDays">0</strong></div>
             <div><span>Weekly-off OT days</span><strong id="slipWeeklyOffDays">0</strong></div>
           </div>
@@ -119,9 +123,9 @@
               <table class="payslip-ledger-table">
                 <thead><tr><th colspan="2">EARNINGS</th></tr></thead>
                 <tbody>
-                  <tr><td>Monthly gross salary</td><td id="slipSalary">₹0.00</td></tr>
-                  <tr><td>Full-attendance bonus (5 days)</td><td id="slipFullAttendanceBonus">₹0.00</td></tr>
-                  <tr><td>Basic salary</td><td id="slipBasic">₹0.00</td></tr>
+                  <tr><td>Monthly basic salary (before bonus)</td><td id="slipSalary">₹0.00</td></tr>
+                  <tr><td>Zero Leave Bonus Amount</td><td id="slipFullAttendanceBonus">₹0.00</td></tr>
+                  <tr><td>Basic salary component</td><td id="slipBasic">₹0.00</td></tr>
                   <tr><td>DA / VDA</td><td id="slipDA">₹0.00</td></tr>
                   <tr><td>HRA</td><td id="slipHRA">₹0.00</td></tr>
                   <tr><td>Conveyance allowance</td><td id="slipConveyance">₹0.00</td></tr>
@@ -142,6 +146,7 @@
                   <tr><td>Professional tax</td><td id="slipPT">₹0.00</td></tr>
                   <tr><td>Fine</td><td id="slipFine">₹0.00</td></tr>
                   <tr><td>Advance</td><td id="slipAdvance">₹0.00</td></tr>
+                  <tr><td>Other deductions</td><td id="slipOtherDeductions">₹0.00</td></tr>
                   <tr class="payslip-total"><td>Total deductions</td><td id="slipDeductions">₹0.00</td></tr>
                   <tr class="payslip-net-row"><td>Net salary payable</td><td id="slipNetPayable">₹0.00</td></tr>
                 </tbody>

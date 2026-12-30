@@ -23,7 +23,7 @@ const {
 } = require('./point-monitoring-time');
 const {ensureDutySchema, installDutyRoutes, seedLocationShiftDefaults} = require('./duty-scheduler-api');
 const {buildAttendanceMatrix,buildDailyAttendanceSheet} = require('./attendance-export');
-const {calculateMonthlyPayroll,calculateFullAttendanceBonus} = require('./payroll-calculation');
+const {calculateMonthlyPayroll} = require('./payroll-calculation');
 const {buildAlarmOccurrences,timeToMinutes} = require('./alarm-scheduler');
 const {
   configuration: getPhotoStorageConfiguration,
@@ -4642,7 +4642,17 @@ function getPayrollRows(period,cb){
           GROUP BY at.date
         )),0) duty_days,
         COALESCE((SELECT COUNT(DISTINCT at.date) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=? AND at.check_out IS NOT NULL
+            AND lower(COALESCE(at.attendance_status,'')) NOT LIKE 'absent%'
+            AND lower(COALESCE(at.attendance_status,'')) NOT LIKE 'leave%'
+            AND (at.hours_worked>=6 OR lower(COALESCE(at.attendance_status,'')) LIKE 'half day%'
+              OR lower(COALESCE(at.attendance_status,'')) LIKE 'present%'
+              OR lower(COALESCE(at.attendance_status,'')) IN ('weekly off worked','weekly off duty','wo worked','wo duty','weeklyoff worked'))),0) present_days,
+        COALESCE((SELECT COUNT(DISTINCT at.date) FROM attendance at
           WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) attendance_marked_days,
+        COALESCE((SELECT COUNT(DISTINCT at.date) FROM attendance at
+          WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?
+            AND (at.check_out IS NOT NULL OR lower(COALESCE(at.attendance_status,''))='weekly off')),0) attendance_covered_days,
         COALESCE((SELECT COUNT(DISTINCT CASE WHEN lower(COALESCE(at.attendance_status,'')) LIKE 'absent%' THEN at.date END) FROM attendance at
           WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) absent_days,
         COALESCE((SELECT COUNT(DISTINCT CASE WHEN at.attendance_status LIKE 'Half Day%' THEN at.date END) FROM attendance at
@@ -4654,13 +4664,6 @@ function getPayrollRows(period,cb){
         COALESCE((SELECT COUNT(DISTINCT CASE WHEN lower(at.attendance_status) IN
           ('weekly off worked','weekly off duty','wo worked','wo duty','weeklyoff worked') THEN at.date END)
           FROM attendance at WHERE at.staff_id=s.staff_id AND substr(at.date,1,7)=?),0) weekly_off_worked_days,
-        COALESCE((SELECT COUNT(DISTINCT at.date) FROM attendance at
-          WHERE at.staff_id=s.staff_id AND at.check_out IS NOT NULL AND substr(at.date,1,7)=?
-            AND lower(COALESCE(at.attendance_status,'')) NOT LIKE 'absent%'
-            AND lower(COALESCE(at.attendance_status,'')) NOT LIKE 'leave%'
-            AND (lower(COALESCE(at.attendance_status,'')) LIKE 'present%'
-              OR at.hours_worked>=COALESCE(NULLIF(at.duty_hours,0),12)
-              OR lower(COALESCE(at.attendance_status,'')) IN ('weekly off worked','weekly off duty','wo worked','wo duty','weeklyoff worked'))),0) full_worked_days,
         COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.staff_id=s.staff_id
           AND COALESCE(NULLIF(pay.payroll_period,''),substr(pay.paid_at,1,7))=?),0) paid
       FROM staff s
@@ -4668,7 +4671,7 @@ function getPayrollRows(period,cb){
         AND s.role IN ('field_officer','officer','supervisor','guard')
     ) p LEFT JOIN locations l ON upper(trim(l.code))=upper(trim(p.location_code))
     ORDER BY CASE p.role WHEN 'field_officer' THEN 1 WHEN 'supervisor' THEN 2 ELSE 3 END,p.name`;
-  db.all(sql,[payrollPeriodEnd(period),period,period,period,period,period,period,period,period,period,period,period],(err,rows)=>{
+  db.all(sql,[payrollPeriodEnd(period),period,period,period,period,period,period,period,period,period,period,period,period],(err,rows)=>{
      if(err)return cb(err);
      const [year,month]=period.split('-').map(Number);
      const calendarDays=new Date(year,month,0).getDate();
@@ -4676,37 +4679,34 @@ function getPayrollRows(period,cb){
        const monthlyGross=Math.max(0,Number(row.salary||0));
        const payroll=calculateMonthlyPayroll({
          monthlyGross,calendarDays,dutyDays:row.duty_days,
-         fullWorkedDays:row.full_worked_days,absentDays:row.absent_days,leaveDays:row.leave_days
+         coveredDays:row.attendance_covered_days,absentDays:row.absent_days,leaveDays:row.leave_days
        });
-       const {
-         dailyRate,dutyDays,overtimeDays,overtimeAmount:weeklyOffOT,
-         fullAttendanceBonusDays
-       }=payroll;
-       const regularGross=payroll.grossWithOT;
-       const payableDays=payroll.payableBaseDays+overtimeDays;
-       const weeklyOffWorkedDays=overtimeDays;
-       const proration=monthlyGross?regularGross/monthlyGross:0;
+       const {dailyRate,dutyDays,zeroLeaveBonusDays,zeroLeaveBonus}=payroll;
+       const grossWithOT=payroll.grossWithOT;
+       const payableDays=payroll.payableDays;
+       const weeklyOffWorkedDays=Math.max(0,Number(row.weekly_off_worked_days||0));
+       const weeklyOffOT=0;
+       const proration=monthlyGross?grossWithOT/monthlyGross:0;
        const basic=Math.round(monthlyGross*(10021/22000)*proration*100)/100;
        const da=Math.round(monthlyGross*(4134/22000)*proration*100)/100;
        const hra=Math.round(monthlyGross*(4225/22000)*proration*100)/100;
        const conveyance=Math.round(monthlyGross*(1100/22000)*proration*100)/100;
        const washing=Math.round(monthlyGross*(660/22000)*proration*100)/100;
-       const bonusLeave=Math.round((regularGross-basic-da-hra-conveyance-washing)*100)/100;
+       const bonusLeave=Math.round((grossWithOT-basic-da-hra-conveyance-washing-zeroLeaveBonus)*100)/100;
        const pfWages=basic+da;
        const employeePF=Math.round(pfWages*0.12);
-       const employeeESIC=regularGross<=21000?Math.round(regularGross*0.0075):0;
-       const employerESIC=regularGross<=21000?Math.round(regularGross*0.0325):0;
-       const professionalTax=regularGross>0?(month===2?300:200):0;
+       const employeeESIC=grossWithOT<=21000?Math.round(grossWithOT*0.0075):0;
+       const employerESIC=grossWithOT<=21000?Math.round(grossWithOT*0.0325):0;
+       const professionalTax=grossWithOT>0?(month===2?300:200):0;
        const fine=Number(row.fine||0),advance=Number(row.advance||0),paid=Number(row.paid||0);
        const totalDeductions=employeePF+employeeESIC+professionalTax+fine+advance;
-       const regularNetPayable=Math.max(0,regularGross-totalDeductions);
-       const fullAttendanceBonus=calculateFullAttendanceBonus(regularNetPayable,calendarDays,fullAttendanceBonusDays);
-       const grossWithOT=regularGross+fullAttendanceBonus;
-       const netPayable=regularNetPayable+fullAttendanceBonus;
+       const netPayable=Math.max(0,grossWithOT-totalDeductions);
        const remaining=Math.max(0,netPayable-paid);
        return {...row,duty_days:dutyDays,payable_days:payableDays,calendar_days:calendarDays,
-         base_days:payroll.baseDays,overtime_days:overtimeDays,daily_rate:dailyRate,
-         full_attendance_bonus_days:fullAttendanceBonusDays,full_attendance_bonus:fullAttendanceBonus,
+         base_days:payroll.salaryDays,overtime_days:0,daily_rate:dailyRate,
+         zero_leave_bonus_eligible:payroll.zeroLeaveBonusEligible,
+         zero_leave_bonus_days:zeroLeaveBonusDays,zero_leave_bonus:zeroLeaveBonus,
+         other_deductions:0,
          basic_salary:basic,da_vda:da,hra,conveyance_allowance:conveyance,washing_allowance:washing,
          bonus_leave_wages:bonusLeave,pf_wages:Math.round(pfWages*100)/100,
          employee_pf:employeePF,employer_pf:employeePF,employee_esic:employeeESIC,
@@ -4744,6 +4744,87 @@ app.get('/api/account/payslip',auth,(req,res)=>{
   });
 });
 
+app.get('/api/account/payslip/pdf',auth,(req,res)=>{
+  const period=parsePayrollPeriod(req.query.month,req.query.year);
+  if(!period)return res.status(400).json({error:'A valid month and year are required'});
+  const isAdmin=['admin','master_admin'].includes(req.user.role);
+  const staffId=isAdmin?String(req.query.staff_id||'').trim():req.user.staff_id;
+  if(isAdmin&&!staffId)return res.status(400).json({error:'A Staff ID is required'});
+  getPayrollRows(period,(err,rows)=>{
+    if(err)return res.status(500).json({error:err.message});
+    const row=(rows||[]).find(item=>item.staff_id.toLowerCase()===staffId.toLowerCase());
+    if(!row)return res.status(404).json({error:'No active payslip found for this Staff ID and month'});
+    const filename=`sndf-salary-slip-${String(row.staff_id).replace(/[^a-zA-Z0-9_-]/g,'_')}-${period}.pdf`;
+    res.setHeader('Content-Type','application/pdf');
+    res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+    const doc=new PDFDocument({size:'A4',margin:42,info:{Title:`SNDF Salary Slip - ${row.staff_id} - ${period}`,Author:'SNDF Management'}});
+    doc.on('error',pdfErr=>{
+      console.error('Salary slip PDF generation failed:',pdfErr.message);
+      if(!res.headersSent)res.status(500).json({error:'Unable to generate salary slip PDF'});
+      else res.destroy(pdfErr);
+    });
+    doc.pipe(res);
+    const left=42,right=doc.page.width-42,width=right-left;
+    const logoPath=path.join(__dirname,'assets-logo.png');
+    if(fs.existsSync(logoPath))doc.image(logoPath,left,42,{fit:[58,58]});
+    doc.fillColor('#153f60').font('Helvetica-Bold').fontSize(17)
+      .text('SNDF SECURITY SERVICES',left+(fs.existsSync(logoPath)?70:0),46,{width:width-70});
+    doc.fillColor('#536b7e').font('Helvetica').fontSize(10)
+      .text('Salary and Payment Statement',left+(fs.existsSync(logoPath)?70:0),70);
+    doc.fillColor('#173f5f').font('Helvetica-Bold').fontSize(13)
+      .text(`Salary Slip — ${period}`,left,116,{width,align:'right'});
+    doc.moveTo(left,137).lineTo(right,137).strokeColor('#15466e').lineWidth(2).stroke();
+
+    const money=value=>`INR ${Number(value||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+    let y=151;
+    const rowLine=(label,value,{bold=false,fill=null}={})=>{
+      const height=23;
+      if(y+height>doc.page.height-48){doc.addPage();y=42;}
+      if(fill)doc.rect(left,y,width,height).fill(fill);
+      doc.fillColor('#21394b').font(bold?'Helvetica-Bold':'Helvetica').fontSize(9)
+        .text(label,left+7,y+7,{width:width*0.65-10,lineBreak:false,ellipsis:true});
+      doc.text(String(value),left+width*0.65,y+7,{width:width*0.35-8,align:'right',lineBreak:false,ellipsis:true});
+      if(!fill)doc.moveTo(left,y+height).lineTo(right,y+height).strokeColor('#d5e0e8').lineWidth(0.5).stroke();
+      y+=height;
+    };
+    const section=title=>{
+      if(y+25>doc.page.height-48){doc.addPage();y=42;}
+      doc.rect(left,y,width,20).fill('#173f5f');
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9).text(title,left+7,y+6);
+      y+=20;
+    };
+    section('EMPLOYEE DETAILS');
+    rowLine('Employee Full Name',row.name||'—');
+    rowLine('Employee ID / Staff ID',row.staff_id||'—');
+    rowLine('Designation / Post',row.post||row.role||'—');
+    rowLine('Location',[row.location_code,row.location_name].filter(Boolean).join(' — ')||'—');
+    rowLine('Salary Month and Year',period);
+    section('ATTENDANCE AND PAY');
+    rowLine('Monthly Basic Salary',money(row.salary));
+    rowLine('Total Calendar Days',Number(row.calendar_days||0));
+    rowLine('Present Days',Number(row.present_days||0));
+    rowLine('Absent Days',Number(row.absent_days||0));
+    rowLine('Payable Duty Days',Number(row.duty_days||0).toLocaleString('en-IN',{maximumFractionDigits:1}));
+    rowLine('Zero Leave Bonus Eligibility',row.zero_leave_bonus_eligible?'Yes':'No');
+    rowLine('Bonus Days',Number(row.zero_leave_bonus_days||0));
+    rowLine('Bonus Amount',money(row.zero_leave_bonus));
+    rowLine('Gross Salary',money(row.gross_with_ot),{bold:true,fill:'#e8f0f7'});
+    section('DEDUCTIONS AND NET PAY');
+    rowLine('PF Deduction',money(row.employee_pf));
+    rowLine('ESIC Deduction',money(row.employee_esic));
+    rowLine('Professional Tax',money(row.professional_tax));
+    rowLine('Fine',money(row.fine));
+    rowLine('Advance',money(row.advance));
+    rowLine('Other Deductions',money(row.other_deductions));
+    rowLine('Total Deductions',money(row.total_deductions),{bold:true,fill:'#e8f0f7'});
+    rowLine('Final Net Payable Salary',money(row.net_payable),{bold:true,fill:'#e5f1df'});
+    rowLine('Amount Paid',money(row.paid));
+    rowLine('Remaining Balance',money(row.remaining));
+    rowLine('Payment Status',String(row.payment_status||'PENDING').toUpperCase());
+    doc.end();
+  });
+});
+
 app.get('/api/account/payroll',auth,roles('admin','master_admin'),(req,res)=>{
   const period=parsePayrollPeriod(req.query.month,req.query.year);
   if(!period)return res.status(400).json({error:'A valid month and year are required'});
@@ -4765,11 +4846,10 @@ app.post('/api/payments',auth,roles('admin','master_admin'),(req,res)=>{
     const paidAt=new Date().toISOString(),note=x.note||'Salary payment';
     db.run(`INSERT INTO payments(staff_id,amount,paid_by,paid_at,note,payroll_period)
       SELECT ?,?,?,?,?,? WHERE ?<=MAX(0,
-        COALESCE((SELECT salary FROM staff WHERE staff_id=?),0)
-        -COALESCE((SELECT SUM(amount) FROM fines WHERE guard_id=? AND substr(created_at,1,7)=?),0)
-        -COALESCE((SELECT SUM(amount) FROM advances WHERE staff_id=? AND substr(created_at,1,7)=?),0)
-        -COALESCE((SELECT SUM(amount) FROM payments WHERE staff_id=? AND substr(COALESCE(NULLIF(payroll_period,''),paid_at),1,7)=?),0)
-      )`,[staffId,amount,req.user.staff_id,paidAt,note,payrollPeriod,amount,staffId,staffId,payrollPeriod,staffId,payrollPeriod,staffId,payrollPeriod],function(writeErr){
+        ?-COALESCE((SELECT SUM(amount) FROM payments
+          WHERE staff_id=? AND COALESCE(NULLIF(payroll_period,''),substr(paid_at,1,7))=?),0)
+      )`,[staffId,amount,req.user.staff_id,paidAt,note,payrollPeriod,amount,
+      a.payable_before_payment,staffId,payrollPeriod],function(writeErr){
       if(writeErr)return res.status(500).json({error:writeErr.message});
       if(!this.changes)return res.status(400).json({error:'The remaining salary changed. Reload payroll and try again.'});
       audit(req.user,'PAYMENT_COMPLETED',staffId,`₹${amount} for ${payrollPeriod}`);
@@ -4783,33 +4863,23 @@ app.post('/api/payments/location',auth,roles('admin','master_admin'),(req,res)=>
   const payrollPeriod=parsePayrollPeriod(periodMonth,periodYear);
   if(!locationCode || locationCode.length>100)return res.status(400).json({error:'A valid location is required'});
   if(!payrollPeriod)return res.status(400).json({error:'A valid payroll month is required'});
-  const paidAt=new Date().toISOString(),note=`Location payroll payment - ${locationCode}`;
-  const locationAtPeriod=`COALESCE(
-    (SELECT NULLIF(trim(pt.to_location),'') FROM point_transfer_requests pt
-      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
-        AND date(COALESCE(pt.reviewed_at,pt.requested_at))<=date(?)
-      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) DESC,pt.id DESC LIMIT 1),
-    (SELECT NULLIF(trim(pt.from_location),'') FROM point_transfer_requests pt
-      WHERE pt.staff_id=s.staff_id AND pt.status IN ('Approved','Direct')
-      ORDER BY COALESCE(pt.reviewed_at,pt.requested_at) ASC,pt.id ASC LIMIT 1),
-    s.location_code
-  )`;
-  db.run(`INSERT INTO payments(staff_id,amount,paid_by,paid_at,note,payroll_period)
-    SELECT p.staff_id,p.remaining,?,?,?,?
-    FROM (
-      SELECT s.staff_id,${locationAtPeriod} AS location_code,MAX(0,COALESCE(s.salary,0)
-        -COALESCE((SELECT SUM(amount) FROM fines f WHERE f.guard_id=s.staff_id AND substr(f.created_at,1,7)=?),0)
-        -COALESCE((SELECT SUM(amount) FROM advances a WHERE a.staff_id=s.staff_id AND substr(a.created_at,1,7)=?),0)
-        -COALESCE((SELECT SUM(amount) FROM payments old WHERE old.staff_id=s.staff_id AND substr(COALESCE(NULLIF(old.payroll_period,''),old.paid_at),1,7)=?),0)
-      ) AS remaining
-      FROM staff s WHERE lower(COALESCE(s.status,'active'))='active'
-        AND s.role IN ('field_officer','officer','supervisor','guard')
-    ) p WHERE p.location_code=? AND p.remaining>0`,
-  [req.user.staff_id,paidAt,note,payrollPeriod,payrollPeriodEnd(payrollPeriod),payrollPeriod,payrollPeriod,payrollPeriod,locationCode],function(writeErr){
-    if(writeErr)return res.status(500).json({error:writeErr.message});
-    if(!this.changes)return res.status(400).json({error:'No outstanding payroll balance at this location for the selected month'});
-    audit(req.user,'LOCATION_PAYMENTS_COMPLETED',locationCode,`${this.changes} employees paid for ${payrollPeriod}`);
-    res.status(201).json({message:'Location payroll payments completed',location_code:locationCode,period:payrollPeriod,count:this.changes});
+  getPayrollRows(payrollPeriod,(payrollErr,rows)=>{
+    if(payrollErr)return res.status(500).json({error:payrollErr.message});
+    const dueRows=(rows||[]).filter(row=>row.location_code===locationCode&&Number(row.remaining||0)>0);
+    if(!dueRows.length)return res.status(400).json({error:'No outstanding payroll balance at this location for the selected month'});
+    const paidAt=new Date().toISOString(),note=`Location payroll payment - ${locationCode}`;
+    const source=dueRows.map((_,index)=>`SELECT ? staff_id,? amount,? net_payable${index<dueRows.length-1?' UNION ALL ':''}`).join('');
+    const rowParams=dueRows.flatMap(row=>[row.staff_id,row.remaining,row.net_payable]);
+    db.run(`INSERT INTO payments(staff_id,amount,paid_by,paid_at,note,payroll_period)
+      SELECT p.staff_id,p.amount,?,?,?,? FROM (${source}) p
+      WHERE p.amount<=MAX(0,p.net_payable-COALESCE((SELECT SUM(old.amount) FROM payments old
+        WHERE old.staff_id=p.staff_id AND COALESCE(NULLIF(old.payroll_period,''),substr(old.paid_at,1,7))=?),0))`,
+    [req.user.staff_id,paidAt,note,payrollPeriod,...rowParams,payrollPeriod],function(writeErr){
+      if(writeErr)return res.status(500).json({error:writeErr.message});
+      if(!this.changes)return res.status(400).json({error:'No outstanding payroll balance at this location for the selected month'});
+      audit(req.user,'LOCATION_PAYMENTS_COMPLETED',locationCode,`${this.changes} employees paid for ${payrollPeriod}`);
+      res.status(201).json({message:'Location payroll payments completed',location_code:locationCode,period:payrollPeriod,count:this.changes});
+    });
   });
 });
 

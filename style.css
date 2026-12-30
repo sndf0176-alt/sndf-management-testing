@@ -4302,7 +4302,7 @@ input:focus, select:focus, textarea:focus {
 #account .account-filter-panel>.muted-note{margin:10px 0}
 #account .account-bulk-note{font-size:12px;color:#607487;flex:1 1 260px}
 #account .account-summary-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
-#account .account-payment-table{min-width:1420px}
+#account .account-payment-table{min-width:1700px}
 #account #paymentRecordsSection .payroll-table{min-width:900px}
 #account .salary-status-filters{grid-template-columns:repeat(3,minmax(170px,1fr))}
 #account .report-filter-grid{grid-template-columns:repeat(2,minmax(180px,1fr));max-width:620px}

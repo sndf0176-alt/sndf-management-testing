@@ -12,6 +12,7 @@
   }[char]));
   const money = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const currentPeriod = () => new Date().toISOString().slice(0, 7);
+  let currentSlipStaffId = '';
   const labelRole = role => ({
     field_officer: 'Field Officer', officer: 'Officer', supervisor: 'Supervisor',
     guard: 'Guard', admin: 'Admin', master_admin: 'Master Admin'
@@ -62,7 +63,6 @@
     const [year, month] = period.split('-').map(Number);
     const set = (selector, value) => { $(selector).textContent = value; };
     const status = String(row.payment_status || 'PENDING').toUpperCase();
-    const deductions = Number(row.fine || 0) + Number(row.advance || 0);
     set('#slipPeriodLabel', new Date(year, month - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }));
     set('#slipEmployeeName', row.name || '—');
     set('#slipStaffId', row.staff_id || '—');
@@ -70,13 +70,16 @@
     set('#slipLocation', [row.location_code, row.location_name].filter(Boolean).join(' — ') || '—');
     set('#slipCalendarDays', new Date(year, month, 0).getDate());
     set('#slipMarkedDays', Number(row.attendance_marked_days || 0));
+    set('#slipPresentDays', Number(row.present_days || 0));
     set('#slipDutyDays', Number(row.duty_days || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 }));
     set('#slipBaseDays', Number(row.base_days || 0));
+    set('#slipBonusEligibility', row.zero_leave_bonus_eligible ? 'Yes' : 'No');
+    set('#slipZeroLeaveBonusDays', Number(row.zero_leave_bonus_days || 0));
     set('#slipHalfDays', Number(row.half_day_count || 0));
     set('#slipAbsentDays', Number(row.absent_days || 0));
     set('#slipLeaveDays', Number(row.leave_days || 0));
     set('#slipSalary', money(row.salary));
-    set('#slipFullAttendanceBonus', money(row.full_attendance_bonus));
+    set('#slipFullAttendanceBonus', money(row.zero_leave_bonus));
     set('#slipBasic', money(row.basic_salary));
     set('#slipDA', money(row.da_vda));
     set('#slipHRA', money(row.hra));
@@ -94,6 +97,7 @@
     set('#slipEmployerESIC', money(row.employer_esic));
     set('#slipFine', money(row.fine));
     set('#slipAdvance', money(row.advance));
+    set('#slipOtherDeductions', money(row.other_deductions));
     set('#slipDeductions', money(row.total_deductions));
     set('#slipNetPayable', money(row.net_payable));
     set('#slipPaid', money(row.paid));
@@ -101,6 +105,7 @@
     const statusElement = $('#slipStatus');
     statusElement.textContent = status;
     statusElement.className = `payslip-status status-${status.toLowerCase()}`;
+    currentSlipStaffId = row.staff_id;
 
     const paymentBody = $('#slipPaymentRows');
     $('#slipPaymentHistory').hidden = payments.length === 0;
@@ -114,6 +119,7 @@
       : '<tr><td colspan="4" class="payslip-empty">No payments recorded for this month.</td></tr>';
     $('#payslipPanel').hidden = false;
     $('#printPayslipButton').hidden = false;
+    $('#downloadPayslipPdfButton').hidden = false;
   }
 
   function renderResults(rows, period) {
@@ -144,6 +150,7 @@
     if (!/^\d{4}-\d{2}$/.test(period)) throw new Error('Select a valid salary month.');
     $('#payslipPanel').hidden = true;
     $('#printPayslipButton').hidden = true;
+    $('#downloadPayslipPdfButton').hidden = true;
     showMessage(`Loading payslip for ${staffId}…`);
     const [year, month] = period.split('-');
     const rows = await api(`/account/payslip?${periodQuery(period, staffId)}`);
@@ -160,6 +167,7 @@
     if (!/^\d{4}-\d{2}$/.test(period)) return showMessage('Select a valid salary month.', true);
     $('#payslipPanel').hidden = true;
     $('#printPayslipButton').hidden = true;
+    $('#downloadPayslipPdfButton').hidden = true;
     showMessage('Loading your payslip…');
     try {
       const rows = await api(`/account/payslip?${periodQuery(period)}`);
@@ -195,6 +203,7 @@
     if (!staffId && !locationCode) return showMessage('Enter a Staff ID or select a location.', true);
     $('#payslipPanel').hidden = true;
     $('#printPayslipButton').hidden = true;
+    $('#downloadPayslipPdfButton').hidden = true;
     showMessage('Searching salary records…');
     try {
       const rows = await api(`/account/payslip?${periodQuery(period, staffId, locationCode)}`);
@@ -215,6 +224,39 @@
     window.print();
   }
 
+  async function downloadPayslipPdf() {
+    const period = selectedPeriod();
+    if (!/^\d{4}-\d{2}$/.test(period) || !currentSlipStaffId) {
+      return showMessage('Load a salary slip before downloading its PDF.', true);
+    }
+    const query = periodQuery(period, isAdmin ? currentSlipStaffId : '');
+    try {
+      const response = await fetch(`/api/account/payslip/pdf?${query}`, {
+        headers: { 'Authorization': `Bearer ${user.auth_token || ''}`, 'x-staff-id': user.staff_id, 'x-role': user.role }
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401) window.SNDFSession?.expire();
+        throw new Error(data.error || `PDF download failed (HTTP ${response.status})`);
+      }
+      const blob = await response.blob();
+      if (!blob.size || blob.type !== 'application/pdf') throw new Error('The server returned an invalid salary slip PDF.');
+      const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/i)?.[1]
+        || `sndf-salary-slip-${currentSlipStaffId}-${period}.pdf`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showMessage(`Salary slip PDF downloaded for ${currentSlipStaffId} — ${period}.`);
+    } catch (error) {
+      showMessage(error.message, true);
+    }
+  }
+
   function setup() {
     const params = new URLSearchParams(location.search);
     const period = params.get('period') || currentPeriod();
@@ -232,6 +274,7 @@
         $('#payslipResultsPanel').hidden = true;
         $('#payslipPanel').hidden = true;
         $('#printPayslipButton').hidden = true;
+        $('#downloadPayslipPdfButton').hidden = true;
         showMessage('Search by Staff ID or location to view salary slips.');
       });
       $('#payslipStaffId').addEventListener('keydown', event => {
@@ -241,6 +284,7 @@
       if (staffId) {
         loadSlip(staffId, period).then(() => {
           if (params.get('print') === '1') window.setTimeout(openPrintDialog, 150);
+          if (params.get('pdf') === '1') downloadPayslipPdf();
         }).catch(error => showMessage(error.message, true));
       }
     } else {
@@ -250,6 +294,7 @@
       loadMySlip();
     }
     $('#printPayslipButton').addEventListener('click', openPrintDialog);
+    $('#downloadPayslipPdfButton').addEventListener('click', downloadPayslipPdf);
   }
 
   setup();
